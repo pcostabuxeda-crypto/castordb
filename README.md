@@ -75,7 +75,7 @@ crates/
 
 ## Build
 
-Requires a stable Rust toolchain (1.88+) and a C compiler (SQLite is bundled):
+Requires a stable Rust toolchain (1.94+) and a C compiler (SQLite is bundled):
 MSVC Build Tools on Windows, Xcode command-line tools on macOS, `build-essential` on Linux.
 
 ```sh
