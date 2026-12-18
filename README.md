@@ -1,46 +1,119 @@
-# castordb
+<h1 align="center">
+  <img src="docs/assets/readme-banner.svg" alt="CastorDB — A desktop SQL client built in Rust" width="100%">
+</h1>
 
-[![CI](https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml)
+<p align="center">
+  <a href="#build"><b>Build</b></a>
+  &nbsp;·&nbsp;
+  <a href="#try-it"><b>Try it</b></a>
+  &nbsp;·&nbsp;
+  <a href="#features"><b>Features</b></a>
+  &nbsp;·&nbsp;
+  <a href="#shortcuts"><b>Shortcuts</b></a>
+  &nbsp;·&nbsp;
+  <a href="#contributing"><b>Contributing</b></a>
+</p>
 
-Lightweight cross-platform SQL client in pure Rust (SQLite &amp; PostgreSQL) — no JVM, Electron, or WebView.
+<p align="center">
+  Browse SQLite and PostgreSQL, run queries and export results on Windows, macOS and Linux.
+</p>
 
-## Status: v0.1 (MVP)
+<p align="center">
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml"><img src="https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml/badge.svg?branch=develop" alt="CI on develop"></a>
+  &nbsp;
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.1.0">v0.1.0 release notes</a>
+  &nbsp;·&nbsp;
+  <a href="LICENSE">MIT license</a>
+</p>
 
-### Try it in ten seconds
+## Build
 
-Start the app and press **Open sample SQLite DB**: it generates (once) a database with customers, products,
-orders and order items, about 800 000 rows (around 5 seconds the first time, instant afterwards), then
-click any table to browse it.
+Version 0.1.0 is available as source code. Install stable Rust 1.94 or newer and a C compiler
+for the bundled SQLite library.
 
-### Features
+| Platform | Build tools |
+| --- | --- |
+| Windows | Visual Studio Build Tools with **Desktop development with C++** |
+| macOS | Xcode Command Line Tools |
+| Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
-- **Connect**
-  - SQLite: pick a file, drop it on the window, or pass it on the command line (`castordb shop.db`).
-  - PostgreSQL: host, port, database, user, password and SSL mode, or paste a `postgres://` URL
-    (also accepted on the command line). Network and authentication errors are reported at once.
-  - Saved connections: settings in a `connections.toml` file in your config directory, passwords only in
-    the OS keychain (Windows Credential Manager, macOS Keychain, Secret Service on Linux), never on disk.
-- **Explore**: tables and views in the sidebar; click one to preview its rows (streamed, no `LIMIT`
-  needed), press **+** to see its columns and types.
-- **Query**
-  - Tabs (**Ctrl/Cmd+T** new, **Ctrl/Cmd+W** close), each with its own editor and results.
-  - SQL syntax highlighting. **Ctrl/Cmd+Enter** runs the selection or the statement under the cursor;
-    **F5** or **Ctrl/Cmd+Shift+Enter** runs the whole script.
-  - **Esc** or *Cancel* really stops the query: the row stream is dropped, and on PostgreSQL the server is
-    told to cancel the statement (`pg_cancel_backend`).
-  - The status bar shows the number of rows (or rows affected) and the execution time.
-- **Results**
-  - Paged grid: 500-row blocks fetched as you scroll; only the visible cells are rendered, so memory
-    stays flat whatever the result size.
-  - `NULL` is shown in italics on a tinted background.
-  - Click a cell, or a row number for the whole row, then **Ctrl/Cmd+C**: rows are copied as
-    tab-separated values that paste straight into spreadsheet cells.
-  - *Export CSV* streams the full result to disk.
+```sh
+git clone --branch v0.1.0 https://github.com/pcostabuxeda-crypto/castordb.git
+cd castordb
+cargo run --release --locked -p castordb-ui
+```
 
-Not in v0.1: SSH tunnels, advanced SSL certificate handling, inline editing of rows, autocompletion,
-themes and plugins.
+The executable is in `target/release/`. You can also launch it with a SQLite file or a
+PostgreSQL URL, for example `castordb shop.db` or `castordb postgres://localhost/shop`.
 
-## Layout
+## Try it
+
+1. Click **Open sample SQLite DB**. CastorDB creates a local shop database with 810,500 rows
+   across four tables on the first run and reuses it next time.
+2. Click **products** in the sidebar to browse the inventory. Open a new tab with
+   **Ctrl+T** (**Cmd+T** on macOS).
+3. Paste this query and press **Ctrl+Enter** (**Cmd+Enter** on macOS) to find the five
+   products with the least stock.
+
+```sql
+SELECT name, category, stock
+FROM products
+ORDER BY stock, id
+LIMIT 5;
+```
+
+| name | category | stock |
+| --- | --- | ---: |
+| Eco backpack | Home | 0 |
+| Smart bottle | Office | 1 |
+| Classic headphones | Outdoor | 2 |
+| Smart keyboard | Electronics | 3 |
+| Classic notebook | Kitchen | 4 |
+
+Remove `LIMIT 5` and run the query again. Choose **Export CSV** to save the full inventory.
+
+## Features
+
+- **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
+  paste a URL or enter the host, port, database, user, password and SSL mode.
+- **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
+  Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
+- **Explore the schema.** Click a table or view to preview rows. Expand it with **+** to see
+  column names and types.
+- **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
+  a single statement or a script. The status bar shows elapsed time and row counts.
+  Cancelling stops the row stream and requests server-side cancellation on PostgreSQL.
+- **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
+  cells. A tinted background and italics distinguish `NULL` from text.
+- **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
+  spreadsheets as tab-separated values. **Export CSV** streams the remaining pages to disk.
+
+Version 0.1.0 does not support SSH tunnels, advanced SSL certificate settings, inline row
+editing, autocomplete, themes or plugins.
+
+## Shortcuts
+
+Use **Cmd** in place of **Ctrl** on macOS.
+
+| Action | Keys |
+| --- | --- |
+| Open or close a query tab | **Ctrl+T** / **Ctrl+W** |
+| Run the selection or the statement at the cursor | **Ctrl+Enter** |
+| Run the entire script | **F5** or **Ctrl+Shift+Enter** |
+| Cancel a running query | **Esc** |
+| Copy a selected cell or row | **Ctrl+C** |
+
+## Contributing
+
+Start from `develop` for contributions. [CONTRIBUTING.md](CONTRIBUTING.md) covers Git Flow,
+Conventional Commits, pull requests and the [quality gates](CONTRIBUTING.md#quality-gates).
+See the [changelog](CHANGELOG.md) for release history.
+
+- [castordb-core](crates/core) contains the SQL drivers, query engine and CSV export.
+- [castordb-ui](crates/ui) provides the Iced desktop app and talks to the engine over channels.
+
+<details>
+<summary>Source tree</summary>
 
 ```
 Cargo.toml                 workspace, shared dependency versions, release profile
@@ -75,33 +148,21 @@ crates/
       grid.rs              virtualised result grid
 ```
 
-## Build
+</details>
 
-Requires a stable Rust toolchain (1.94+) and a C compiler (SQLite is bundled):
-MSVC Build Tools on Windows, Xcode command-line tools on macOS, `build-essential` on Linux.
+### Tests
 
 ```sh
-cargo run --release -p castordb-ui    # the app
-cargo test --workspace                # tests (PostgreSQL ones are skipped without a server)
+cargo test --workspace --locked
 ```
 
-### PostgreSQL tests
+PostgreSQL tests skip when `CASTORDB_PG_URL` is unset. To run them with Docker in a POSIX shell:
 
 ```sh
 docker run -d --name castordb-pg -e POSTGRES_PASSWORD=castordb -e POSTGRES_DB=castordb_test \
     -p 127.0.0.1:55432:5432 postgres:17-alpine
-CASTORDB_PG_URL=postgres://postgres:castordb@127.0.0.1:55432/castordb_test cargo test --workspace
+CASTORDB_PG_URL=postgres://postgres:castordb@127.0.0.1:55432/castordb_test cargo test --workspace --locked
 ```
 
-The keychain test touches the real OS credential store, so it only runs on request:
+The optional keychain test uses your real OS credential store. Run it explicitly with
 `cargo test -p castordb-ui -- --ignored`.
-
-## Contributing
-
-We use Git Flow (`develop` + `feature/*`, `release/*`, `hotfix/*`), Conventional Commits and pull
-requests for every change. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening one; the changes
-are listed in [CHANGELOG.md](CHANGELOG.md).
-
-## License
-
-MIT
