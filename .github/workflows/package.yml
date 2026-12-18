@@ -26,7 +26,7 @@ jobs:
         include:
           - { runner: windows-2022, platform: windows-x86_64 }
           - { runner: ubuntu-22.04, platform: linux-x86_64 }
-          - { runner: macos-15, platform: macos-arm64 }
+          - { runner: macos-latest, platform: macos-arm64 }
           - { runner: macos-15-intel, platform: macos-x86_64 }
     steps:
       - uses: actions/checkout@v6
@@ -54,7 +54,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri \
-            pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev \
             libxi-dev libxrandr-dev libdbus-1-dev
       - name: Build the release binary
         working-directory: source

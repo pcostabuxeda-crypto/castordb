@@ -39,6 +39,7 @@ against the connected database and can change or delete data.
 | [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
 | [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
+On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
 Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
@@ -111,7 +112,7 @@ Install stable Rust 1.94 or newer and a C compiler for the bundled SQLite librar
 | --- | --- |
 | Windows | Visual Studio Build Tools with **Desktop development with C++** |
 | macOS | Xcode Command Line Tools |
-| Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
+| Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
 ```sh
 git clone --branch v0.1.0 https://github.com/pcostabuxeda-crypto/castordb.git
