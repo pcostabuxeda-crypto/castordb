@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use castordb_core::{ColumnMeta, Page, Row as DataRow};
 use iced::alignment::Vertical;
-use iced::font::Weight;
+use iced::font::{Style, Weight};
 use iced::widget::operation::scroll_to;
 use iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
@@ -36,6 +36,21 @@ const BOLD: Font = Font {
     ..Font::DEFAULT
 };
 
+const ITALIC: Font = Font {
+    style: Style::Italic,
+    ..Font::DEFAULT
+};
+
+/// Quotes a field for tab-separated text if it contains a tab, a line break
+/// or a quote (the convention spreadsheets use when pasting).
+fn tsv_field(value: &str) -> String {
+    if value.contains(['\t', '\n', '\r', '"']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
 fn header_id() -> Id {
     Id::new("result-grid-header")
 }
@@ -55,7 +70,18 @@ pub struct ResultGrid {
     scroll_x: f32,
     scroll_y: f32,
     viewport_height: f32,
-    selected: Option<(usize, usize)>,
+    selected: Option<Selection>,
+}
+
+/// What Ctrl/Cmd+C copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    Cell {
+        row: usize,
+        column: usize,
+    },
+    /// A whole row, selected by clicking its number.
+    Row(usize),
 }
 
 impl Default for ResultGrid {
@@ -135,6 +161,27 @@ impl ResultGrid {
         }
     }
 
+    /// Scrolls the (shared) grid widgets back to this grid's position, used
+    /// when switching tabs.
+    pub fn restore_scroll(&self) -> Task<Message> {
+        Task::batch([
+            scroll_to(
+                body_id(),
+                AbsoluteOffset {
+                    x: self.scroll_x,
+                    y: self.scroll_y,
+                },
+            ),
+            scroll_to(
+                header_id(),
+                AbsoluteOffset {
+                    x: Some(self.scroll_x),
+                    y: None,
+                },
+            ),
+        ])
+    }
+
     /// Updates the virtual window and keeps the sticky header aligned.
     pub fn on_scroll(&mut self, viewport: Viewport) -> Task<Message> {
         let offset = viewport.absolute_offset();
@@ -155,14 +202,24 @@ impl ResultGrid {
         }
     }
 
-    pub fn select(&mut self, row: usize, column: usize) {
-        self.selected = Some((row, column));
+    pub fn select(&mut self, selection: Selection) {
+        self.selected = Some(selection);
     }
 
-    pub fn selected_text(&self) -> Option<String> {
-        let (row, column) = self.selected?;
-        let value = self.rows.get(row)?.get(column)?;
-        Some(value.to_text().into_owned())
+    /// Text for the clipboard: a cell's full value, or a row as
+    /// tab-separated values (pastes into spreadsheet cells), plus what was copied.
+    pub fn selected_text(&self) -> Option<(String, &'static str)> {
+        match self.selected? {
+            Selection::Cell { row, column } => {
+                let value = self.rows.get(row)?.get(column)?;
+                Some((value.to_text().into_owned(), "Cell"))
+            }
+            Selection::Row(row) => {
+                let values = self.rows.get(row)?;
+                let fields: Vec<_> = values.iter().map(|value| tsv_field(&value.to_text())).collect();
+                Some((fields.join("\t"), "Row"))
+            }
+        }
     }
 
     pub fn columns(&self) -> &Arc<[ColumnMeta]> {
@@ -247,29 +304,37 @@ impl ResultGrid {
             return space().height(ROW_HEIGHT).into();
         };
         let striped = index % 2 == 1;
-        let number = cell(
+        let row_selected = self.selected == Some(Selection::Row(index));
+        let number = mouse_area(cell(
             text((index + 1).to_string()).size(12),
             ROW_NUMBER_WIDTH,
-            CellStyle::RowNumber,
-        );
+            if row_selected {
+                CellStyle::Selected
+            } else {
+                CellStyle::RowNumber
+            },
+        ))
+        .on_press(Message::GridSelect(Selection::Row(index)));
         values
             .iter()
             .zip(&self.widths)
             .enumerate()
             .fold(Row::new().push(number), |row, (column, (value, width))| {
-                let style = if self.selected == Some((index, column)) {
+                let selection = Selection::Cell { row: index, column };
+                let style = if row_selected || self.selected == Some(selection) {
                     CellStyle::Selected
                 } else if value.is_null() {
-                    CellStyle::Null { striped }
+                    CellStyle::Null
                 } else {
                     CellStyle::Normal { striped }
                 };
-                let content = text(value.preview(PREVIEW_CHARS))
+                let mut content = text(value.preview(PREVIEW_CHARS))
                     .size(13)
                     .wrapping(Wrapping::None);
-                row.push(
-                    mouse_area(cell(content, *width, style)).on_press(Message::CellClicked(index, column)),
-                )
+                if value.is_null() {
+                    content = content.font(ITALIC);
+                }
+                row.push(mouse_area(cell(content, *width, style)).on_press(Message::GridSelect(selection)))
             })
             .height(ROW_HEIGHT)
             .into()
@@ -279,7 +344,7 @@ impl ResultGrid {
 #[derive(Debug, Clone, Copy)]
 enum CellStyle {
     Normal { striped: bool },
-    Null { striped: bool },
+    Null,
     Selected,
     RowNumber,
 }
@@ -296,9 +361,11 @@ fn cell<'a>(content: impl Into<Element<'a, Message>>, width: f32, style: CellSty
             let stripe = palette.background.weak.color.scale_alpha(0.35);
             let (background, text_color) = match style {
                 CellStyle::Normal { striped } => (striped.then_some(stripe), None),
-                CellStyle::Null { striped } => {
-                    (striped.then_some(stripe), Some(palette.background.strong.color))
-                }
+                // NULL: muted italic text on a faint tint, never mistaken for the string "NULL".
+                CellStyle::Null => (
+                    Some(palette.secondary.weak.color.scale_alpha(0.25)),
+                    Some(palette.background.strong.color),
+                ),
                 CellStyle::Selected => (Some(palette.primary.weak.color), Some(palette.primary.weak.text)),
                 CellStyle::RowNumber => (
                     Some(palette.background.weak.color),
@@ -363,4 +430,59 @@ fn column_widths(columns: &[ColumnMeta], rows: &[DataRow]) -> Vec<f32> {
             (widest as f32 * CHAR_WIDTH + 16.0).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use castordb_core::Value;
+
+    fn grid_with(rows: Vec<DataRow>) -> ResultGrid {
+        let mut grid = ResultGrid::default();
+        grid.append(Page {
+            columns: Arc::from(vec![
+                ColumnMeta {
+                    name: "id".into(),
+                    type_name: "INTEGER".into(),
+                },
+                ColumnMeta {
+                    name: "note".into(),
+                    type_name: "TEXT".into(),
+                },
+            ]),
+            rows,
+            done: true,
+            rows_affected: None,
+        });
+        grid
+    }
+
+    #[test]
+    fn copies_a_cell_or_a_whole_row() {
+        let mut grid = grid_with(vec![
+            vec![Value::Int(1), Value::Text("plain".into())],
+            vec![Value::Int(2), Value::Null],
+            vec![
+                Value::Int(3),
+                Value::Text("tab\there, \"quoted\"\nnext line".into()),
+            ],
+        ]);
+        assert_eq!(grid.selected_text(), None);
+
+        grid.select(Selection::Cell { row: 0, column: 1 });
+        assert_eq!(grid.selected_text(), Some(("plain".into(), "Cell")));
+
+        grid.select(Selection::Row(1));
+        // NULL copies as an empty field.
+        assert_eq!(grid.selected_text(), Some(("2\t".into(), "Row")));
+
+        grid.select(Selection::Row(2));
+        assert_eq!(
+            grid.selected_text(),
+            Some(("3\t\"tab\there, \"\"quoted\"\"\nnext line\"".into(), "Row"))
+        );
+
+        grid.select(Selection::Row(9));
+        assert_eq!(grid.selected_text(), None);
+    }
 }

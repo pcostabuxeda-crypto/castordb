@@ -233,3 +233,66 @@ async fn engine_round_trip_over_channels() {
     handle.send(Request::Cancel { id: 7 }).expect("send");
     assert!(matches!(next(&mut events).await, Event::QueryCancelled { id: 7 }));
 }
+
+/// One query per editor tab: starting a second query must not stop the first.
+#[tokio::test]
+async fn engine_keeps_several_queries_open() {
+    let fx = fixture().await;
+    let (handle, mut events) = engine::spawn(100);
+    async fn next(events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Event {
+        tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await
+            .expect("event in time")
+            .expect("engine alive")
+    }
+    let send = |request| handle.send(request).expect("send");
+
+    send(Request::Connect(ConnectionConfig::Sqlite {
+        path: fx.path.clone(),
+    }));
+    assert!(matches!(next(&mut events).await, Event::Connected { .. }));
+
+    send(Request::Execute {
+        id: 1,
+        sql: "SELECT id FROM people ORDER BY id".into(),
+    });
+    send(Request::Execute {
+        id: 2,
+        sql: "SELECT name FROM people ORDER BY id DESC".into(),
+    });
+    let mut first_pages = 0;
+    for _ in 0..2 {
+        match next(&mut events).await {
+            Event::Page { id: 1 | 2, page } => {
+                assert_eq!(page.rows.len(), 100);
+                first_pages += 1;
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!(first_pages, 2);
+
+    // Both cursors are still open: each can page further on its own.
+    send(Request::FetchMore { id: 1 });
+    match next(&mut events).await {
+        Event::Page { id: 1, page } => assert_eq!(page.rows[0], vec![Value::Int(101)]),
+        other => panic!("unexpected event: {other:?}"),
+    }
+    send(Request::FetchMore { id: 2 });
+    match next(&mut events).await {
+        Event::Page { id: 2, page } => {
+            assert_eq!(page.rows[0], vec![Value::Text(format!("person {}", ROWS - 100))]);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    // A released query is forgotten silently: fetching more does nothing,
+    // and the other query is unaffected.
+    send(Request::Release { id: 1 });
+    send(Request::FetchMore { id: 1 });
+    send(Request::FetchMore { id: 2 });
+    match next(&mut events).await {
+        Event::Page { id: 2, page } => assert_eq!(page.rows.len(), 100),
+        other => panic!("unexpected event: {other:?}"),
+    }
+}

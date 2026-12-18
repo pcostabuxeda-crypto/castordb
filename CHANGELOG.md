@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-18
+
+First public version. Requires Rust 1.94 or newer to build from source.
+
+### Added
+
+- Connect to SQLite files (file picker, drag and drop onto the window, or command-line argument)
+  and to PostgreSQL (form with host, port, database, user, password and SSL mode, or a
+  `postgres://` URL), with clear network and authentication errors.
+- Saved connections in `connections.toml`; passwords stored only in the OS keychain.
+- "Open sample SQLite DB": a generated database with related tables and about 800 000 rows.
+- Schema sidebar: tables and views; click to preview rows, expand to see columns and types.
+- SQL editor with syntax highlighting, query tabs, Ctrl/Cmd+Enter to run the statement under the
+  cursor or the selection, F5 to run the whole script.
+- Real cancellation: the row stream stops, and PostgreSQL statements are cancelled on the server.
+- Paged result grid (500-row blocks, only visible rows rendered), distinct NULL display, cell and
+  row copy as tab-separated values, streaming CSV export.
+- Status bar with row counts, affected rows and execution time.
+
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.1.0

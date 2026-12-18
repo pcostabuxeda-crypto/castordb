@@ -8,6 +8,8 @@ pub mod engine;
 pub mod error;
 pub mod export;
 pub mod query;
+pub mod sample;
+pub mod sql;
 pub mod types;
 
 pub use config::{ConnectionConfig, DriverKind, PostgresConfig, SslMode};
