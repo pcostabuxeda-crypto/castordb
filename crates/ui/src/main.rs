@@ -8,10 +8,11 @@ mod sidebar;
 use app::App;
 
 fn main() -> iced::Result {
-    iced::application(App::title, App::update, App::view)
+    iced::application(App::new, App::update, App::view)
+        .title(App::title)
         .subscription(App::subscription)
         .theme(App::theme)
         .window_size((1200.0, 720.0))
         .antialiasing(true)
-        .run_with(App::new)
+        .run()
 }

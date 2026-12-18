@@ -11,13 +11,12 @@ use std::time::{Duration, Instant};
 
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
 use castordb_core::{ConnectionConfig, DriverKind, Page};
+use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::scrollable::Viewport;
 use iced::widget::text_editor::{self, Binding, KeyPress};
-use iced::widget::{
-    button, column, container, horizontal_rule, row, text, text_editor as editor, vertical_rule, Space,
-};
+use iced::widget::{button, column, container, row, rule, space, text, text_editor as editor};
 use iced::{Element, Fill, Font, Subscription, Task, Theme};
 
 use crate::grid::ResultGrid;
@@ -115,7 +114,7 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             Subscription::run(engine_events),
-            keyboard::on_key_press(global_shortcut),
+            keyboard::listen().filter_map(global_shortcut),
         ])
     }
 
@@ -402,7 +401,7 @@ impl App {
             button(text("Cancel").size(13))
                 .style(button::danger)
                 .on_press_maybe(self.is_busy().then_some(Message::Cancel)),
-            Space::with_width(16),
+            space().width(16),
             button(text("Copy cell").size(13))
                 .style(button::secondary)
                 .on_press(Message::CopyCell),
@@ -420,15 +419,15 @@ impl App {
         let main = column![
             sql_editor,
             toolbar,
-            horizontal_rule(1),
+            rule::horizontal(1),
             self.grid.view(),
-            horizontal_rule(1),
+            rule::horizontal(1),
             self.status_bar(),
         ]
         .spacing(6)
         .padding(8);
 
-        row![sidebar, vertical_rule(1), main].into()
+        row![sidebar, rule::vertical(1), main].into()
     }
 
     fn status_bar(&self) -> Element<'_, Message> {
@@ -469,7 +468,7 @@ impl App {
 /// Bridges the core engine into Iced: starts it on Iced's tokio executor,
 /// hands its request sender to the app, then forwards every engine event.
 fn engine_events() -> impl Stream<Item = Message> {
-    iced::stream::channel(64, |mut output| async move {
+    iced::stream::channel(64, async move |mut output: Sender<Message>| {
         let (handle, mut events) = engine::spawn(PAGE_SIZE);
         if output.send(Message::EngineReady(handle)).await.is_err() {
             return;
@@ -494,7 +493,10 @@ fn editor_key_binding(key_press: KeyPress) -> Option<Binding<Message>> {
 }
 
 /// Shortcuts that work when no widget captured the key.
-fn global_shortcut(key: Key, modifiers: keyboard::Modifiers) -> Option<Message> {
+fn global_shortcut(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+        return None;
+    };
     match key.as_ref() {
         Key::Named(Named::F5) => Some(Message::Execute),
         Key::Named(Named::Enter) if modifiers.command() => Some(Message::Execute),

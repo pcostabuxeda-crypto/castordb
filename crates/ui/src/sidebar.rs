@@ -1,9 +1,7 @@
 //! Left panel: connection form and schema tree (tables → columns).
 
 use castordb_core::{ColumnInfo, DriverKind, TableInfo, TableKind};
-use iced::widget::{
-    button, column, container, horizontal_rule, radio, row, scrollable, text, text_input, Column,
-};
+use iced::widget::{button, column, container, radio, row, rule, scrollable, text, text_input, Column};
 use iced::{Element, Fill, Padding};
 
 use crate::app::Message;
@@ -122,7 +120,7 @@ pub fn view<'a>(
 
     column![
         header,
-        horizontal_rule(1),
+        rule::horizontal(1),
         scrollable(table_tree(tables)).height(Fill)
     ]
     .spacing(10)

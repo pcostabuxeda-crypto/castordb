@@ -10,9 +10,10 @@ use std::sync::Arc;
 use castordb_core::{ColumnMeta, Page, Row as DataRow};
 use iced::alignment::Vertical;
 use iced::font::Weight;
-use iced::widget::scrollable::{self, AbsoluteOffset, Direction, Scrollbar, Viewport};
+use iced::widget::operation::scroll_to;
+use iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
-use iced::widget::{column, container, mouse_area, text, Column, Row, Scrollable, Space};
+use iced::widget::{column, container, mouse_area, space, text, Column, Id, Row, Scrollable};
 use iced::{Border, Element, Fill, Font, Task, Theme};
 
 use crate::app::Message;
@@ -35,12 +36,12 @@ const BOLD: Font = Font {
     ..Font::DEFAULT
 };
 
-fn header_id() -> scrollable::Id {
-    scrollable::Id::new("result-grid-header")
+fn header_id() -> Id {
+    Id::new("result-grid-header")
 }
 
-fn body_id() -> scrollable::Id {
-    scrollable::Id::new("result-grid-body")
+fn body_id() -> Id {
+    Id::new("result-grid-body")
 }
 
 #[derive(Debug)]
@@ -82,8 +83,8 @@ impl ResultGrid {
             ..Self::default()
         };
         Task::batch([
-            scrollable::scroll_to(body_id(), AbsoluteOffset { x: 0.0, y: 0.0 }),
-            scrollable::scroll_to(header_id(), AbsoluteOffset { x: 0.0, y: 0.0 }),
+            scroll_to(body_id(), AbsoluteOffset { x: 0.0, y: 0.0 }),
+            scroll_to(header_id(), AbsoluteOffset { x: 0.0, y: 0.0 }),
         ])
     }
 
@@ -141,7 +142,14 @@ impl ResultGrid {
         self.viewport_height = viewport.bounds().height;
         if (offset.x - self.scroll_x).abs() > f32::EPSILON {
             self.scroll_x = offset.x;
-            scrollable::scroll_to(header_id(), AbsoluteOffset { x: offset.x, y: 0.0 })
+            // Only the horizontal offset is synchronised; `None` leaves y alone.
+            scroll_to(
+                header_id(),
+                AbsoluteOffset {
+                    x: Some(offset.x),
+                    y: None,
+                },
+            )
         } else {
             Task::none()
         }
@@ -215,11 +223,11 @@ impl ResultGrid {
         let (start, end) = self.visible_range();
         let mut body = Column::new()
             .width(total_width)
-            .push(Space::with_height(start as f32 * ROW_HEIGHT));
+            .push(space().height(start as f32 * ROW_HEIGHT));
         for index in start..end {
             body = body.push(self.row_view(index));
         }
-        body = body.push(Space::with_height((self.rows.len() - end) as f32 * ROW_HEIGHT));
+        body = body.push(space().height((self.rows.len() - end) as f32 * ROW_HEIGHT));
 
         let body = Scrollable::new(body)
             .id(body_id())
@@ -236,7 +244,7 @@ impl ResultGrid {
 
     fn row_view(&self, index: usize) -> Element<'_, Message> {
         let Some(values) = self.rows.get(index) else {
-            return Space::with_height(ROW_HEIGHT).into();
+            return space().height(ROW_HEIGHT).into();
         };
         let striped = index % 2 == 1;
         let number = cell(

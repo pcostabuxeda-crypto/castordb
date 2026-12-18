@@ -9,7 +9,9 @@
 use std::sync::Arc;
 
 use futures_util::TryStreamExt;
-use sqlx::{Column, Database, Either, Executor, Row as _, TypeInfo};
+use sqlx::{
+    AssertSqlSafe, Column, Database, Either, Executor, Row as _, SqlSafeStr, Statement as _, TypeInfo,
+};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -132,13 +134,18 @@ where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
 {
     let page_size = page_size.max(1);
+    // Running arbitrary user SQL is the purpose of a SQL editor, so it is
+    // explicitly marked as trusted. `Arc<str>` makes the clones below free.
+    let sql = AssertSqlSafe(Arc::<str>::from(sql)).into_sql_str();
     let mut columns: Option<Arc<[ColumnMeta]>> = None;
     let mut buffer: Vec<Row> = Vec::with_capacity(page_size);
     let mut rows_affected: u64 = 0;
     let mut first_result_set_closed = false;
+    // Rows returned by the statement currently executing.
+    let mut statement_returned_rows = false;
 
     {
-        let mut stream = Executor::fetch_many(&mut *conn, sqlx::raw_sql(sql));
+        let mut stream = Executor::fetch_many(&mut *conn, sqlx::raw_sql(sql.clone()));
         loop {
             let item = tokio::select! {
                 biased;
@@ -148,13 +155,19 @@ where
             match item {
                 None => break,
                 Some(Either::Left(result)) => {
-                    rows_affected = rows_affected.saturating_add((codec.rows_affected)(&result));
+                    // PostgreSQL reports the row count of a SELECT as "affected"
+                    // rows: only count statements that returned no rows (DML/DDL).
+                    if !statement_returned_rows {
+                        rows_affected = rows_affected.saturating_add((codec.rows_affected)(&result));
+                    }
+                    statement_returned_rows = false;
                     if columns.is_some() {
                         first_result_set_closed = true;
                     }
                 }
-                Some(Either::Right(_)) if first_result_set_closed => {}
+                Some(Either::Right(_)) if first_result_set_closed => statement_returned_rows = true,
                 Some(Either::Right(row)) => {
+                    statement_returned_rows = true;
                     let page_columns =
                         Arc::clone(columns.get_or_insert_with(|| column_meta::<DB>(row.columns())));
                     buffer.push((codec.decode_row)(&row)?);
@@ -177,8 +190,8 @@ where
     // engine can describe it (a failure here is not an error for the user).
     let columns = match columns {
         Some(columns) => columns,
-        None => match Executor::describe(&mut *conn, sql).await {
-            Ok(describe) => column_meta::<DB>(describe.columns()),
+        None => match Executor::prepare(&mut *conn, sql).await {
+            Ok(statement) => column_meta::<DB>(statement.columns()),
             Err(_) => Arc::from(Vec::new()),
         },
     };

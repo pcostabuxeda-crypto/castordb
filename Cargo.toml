@@ -13,27 +13,34 @@ license = "MIT"
 castordb-core = { path = "crates/core" }
 
 # Async runtime and cancellation
-tokio = { version = "1.41", features = ["rt-multi-thread", "macros", "sync", "fs"] }
+tokio = { version = "1.41", features = ["rt-multi-thread", "macros", "sync", "fs", "time"] }
 tokio-util = "0.7"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 async-trait = "0.1"
 
 # Database access: no default features, so no `any`, `macros` or `migrate`.
 # `sqlite` builds SQLite from source (bundled); TLS uses rustls + ring (no OpenSSL, no CMake).
-sqlx = { version = "0.8", default-features = false, features = [
+sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls-ring",
     "sqlite",
     "postgres",
 ] }
 
-# Errors and export
+# Errors, export and URLs
+url = "2.5"
 thiserror = "2"
 csv = "1.3"
 
 # GUI
-iced = { version = "0.13", features = ["tokio"] }
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+iced = { version = "0.14", features = ["tokio"] }
+rfd = "0.18"
+
+# Saved connections: config files and OS credential store
+directories = "6"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+keyring = "4.2"
 
 # Tests
 tempfile = "3"
