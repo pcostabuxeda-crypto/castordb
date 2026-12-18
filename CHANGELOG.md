@@ -7,7 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-First public version (to be released as 0.1.0).
+## [0.1.0] - 2026-12-18
+
+First public version. Requires Rust 1.94 or newer to build from source.
 
 ### Added
 
@@ -23,3 +25,6 @@ First public version (to be released as 0.1.0).
 - Paged result grid (500-row blocks, only visible rows rendered), distinct NULL display, cell and
   row copy as tab-separated values, streaming CSV export.
 - Status bar with row counts, affected rows and execution time.
+
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.1.0
