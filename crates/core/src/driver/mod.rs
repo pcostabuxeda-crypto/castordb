@@ -47,6 +47,6 @@ pub trait DatabaseDriver: Send + Sync + 'static {
 pub async fn connect(config: &ConnectionConfig) -> Result<Arc<dyn DatabaseDriver>, DbError> {
     match config {
         ConnectionConfig::Sqlite { path } => Ok(Arc::new(SqliteDriver::open(path).await?)),
-        ConnectionConfig::Postgres { url } => Ok(Arc::new(PostgresDriver::connect(url).await?)),
+        ConnectionConfig::Postgres(config) => Ok(Arc::new(PostgresDriver::connect(config).await?)),
     }
 }

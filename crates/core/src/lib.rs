@@ -10,7 +10,7 @@ pub mod export;
 pub mod query;
 pub mod types;
 
-pub use config::{ConnectionConfig, DriverKind};
+pub use config::{ConnectionConfig, DriverKind, PostgresConfig, SslMode};
 pub use driver::{connect, DatabaseDriver};
 pub use error::DbError;
 pub use query::{QueryCursor, QueryOptions};

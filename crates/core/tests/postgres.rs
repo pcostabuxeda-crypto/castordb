@@ -14,7 +14,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use castordb_core::{
-    connect, ConnectionConfig, DatabaseDriver, DbError, Page, QueryOptions, TableKind, TableRef, Value,
+    connect, ConnectionConfig, DatabaseDriver, DbError, Page, PostgresConfig, QueryOptions, TableKind,
+    TableRef, Value,
 };
 
 const ROWS: i64 = 1234;
@@ -38,8 +39,12 @@ macro_rules! require_pg {
     };
 }
 
+fn config(url: &str) -> PostgresConfig {
+    PostgresConfig::from_url(url).expect("CASTORDB_PG_URL must be a valid postgres:// URL")
+}
+
 async fn driver(url: &str) -> Arc<dyn DatabaseDriver> {
-    connect(&ConnectionConfig::Postgres { url: url.to_owned() })
+    connect(&ConnectionConfig::Postgres(config(url)))
         .await
         .expect("connect")
 }
@@ -93,16 +98,42 @@ async fn fixture(url: &str, schema: &str) -> Arc<dyn DatabaseDriver> {
 #[tokio::test]
 async fn wrong_password_is_reported() {
     let url = require_pg!();
-    let Some((head, tail)) = url.split_once('@') else {
-        panic!("CASTORDB_PG_URL must contain user:password@host");
+    let bad = PostgresConfig {
+        password: Some("definitely-wrong".into()),
+        ..config(&url)
     };
-    let user = head.rsplit_once(':').map_or(head, |(user, _)| user);
-    let bad = format!("{user}:definitely-wrong@{tail}");
-    let result = connect(&ConnectionConfig::Postgres { url: bad }).await;
+    let started = Instant::now();
+    let result = connect(&ConnectionConfig::Postgres(bad)).await;
     let Err(error) = result else {
         panic!("connecting with a wrong password must fail");
     };
+    // The real cause is reported at once, not hidden behind a pool timeout.
     assert!(error.to_string().contains("password"), "{error}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn unreachable_server_fails_fast_with_the_real_cause() {
+    let _url = require_pg!();
+    // Nothing listens on port 1 of localhost: the connection is refused.
+    let unreachable = PostgresConfig {
+        port: 1,
+        ..PostgresConfig::default()
+    };
+    let started = Instant::now();
+    let Err(error) = connect(&ConnectionConfig::Postgres(unreachable)).await else {
+        panic!("connecting to a closed port must fail");
+    };
+    assert!(!error.to_string().contains("pool timed out"), "{error}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        started.elapsed()
+    );
 }
 
 #[tokio::test]

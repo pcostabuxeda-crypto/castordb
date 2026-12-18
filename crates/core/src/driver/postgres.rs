@@ -6,22 +6,24 @@
 //! (`DECLARE ... CURSOR` + `FETCH n`) so that the server, not the TCP buffer,
 //! holds back the rows of huge results.
 
-use std::str::FromStr;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgQueryResult, PgRow};
-use sqlx::{Postgres, Row as _, TypeInfo, ValueRef};
+use sqlx::postgres::{
+    PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgQueryResult, PgRow, PgSslMode,
+};
+use sqlx::{Connection as _, Postgres, Row as _, TypeInfo, ValueRef};
 use tokio_util::sync::CancellationToken;
 
 use super::DatabaseDriver;
-use crate::config::DriverKind;
+use crate::config::{DriverKind, PostgresConfig, SslMode};
 use crate::error::DbError;
 use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
 use crate::types::{ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
 
 const MAX_CONNECTIONS: u32 = 4;
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const APPLICATION_NAME: &str = "castordb";
 
 const CODEC: RowCodec<Postgres> = RowCodec {
@@ -36,22 +38,39 @@ pub struct PostgresDriver {
 }
 
 impl PostgresDriver {
-    pub async fn connect(url: &str) -> Result<Self, DbError> {
-        let options = PgConnectOptions::from_str(url)?.application_name(APPLICATION_NAME);
-        // Built before connecting so the password never reaches the label.
-        let label = format!(
-            "{}@{}:{}/{}",
-            options.get_username(),
-            options.get_host(),
-            options.get_port(),
-            options.get_database().unwrap_or("postgres"),
-        );
+    pub async fn connect(config: &PostgresConfig) -> Result<Self, DbError> {
+        // `new()` also honours PGPASSWORD / .pgpass when no password is given.
+        let mut options = PgConnectOptions::new()
+            .host(&config.host)
+            .port(config.port)
+            .username(&config.user)
+            .database(&config.database)
+            .ssl_mode(match config.ssl_mode {
+                SslMode::Disable => PgSslMode::Disable,
+                SslMode::Prefer => PgSslMode::Prefer,
+                SslMode::Require => PgSslMode::Require,
+            })
+            .application_name(APPLICATION_NAME);
+        if let Some(password) = &config.password {
+            options = options.password(password);
+        }
+
+        // Open one connection up front: a pool would hide "connection refused"
+        // or "password authentication failed" behind a generic timeout.
+        let probe = tokio::time::timeout(CONNECT_TIMEOUT, PgConnection::connect_with(&options))
+            .await
+            .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??;
+        // Closing is best effort: the connection was only a check.
+        let _ = probe.close().await;
+
         let pool = PgPoolOptions::new()
             .max_connections(MAX_CONNECTIONS)
             .acquire_timeout(ACQUIRE_TIMEOUT)
-            .connect_with(options)
-            .await?;
-        Ok(Self { pool, label })
+            .connect_lazy_with(options);
+        Ok(Self {
+            pool,
+            label: config.label(),
+        })
     }
 }
 

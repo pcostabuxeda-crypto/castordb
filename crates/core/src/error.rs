@@ -12,6 +12,12 @@ pub enum DbError {
     #[error("not connected to a database")]
     NotConnected,
 
+    #[error("{0}")]
+    InvalidConfig(String),
+
+    #[error("could not reach the server within {0} seconds")]
+    ConnectTimeout(u64),
+
     #[error("query cancelled")]
     Cancelled,
 

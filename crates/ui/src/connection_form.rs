@@ -1,0 +1,407 @@
+//! The connection form: editable fields, validation, and conversion to a
+//! saved [`Profile`] or a [`ConnectionConfig`].
+
+use std::path::PathBuf;
+
+use castordb_core::{ConnectionConfig, DriverKind, PostgresConfig, SslMode};
+use iced::widget::{button, checkbox, column, pick_list, radio, row, text, text_input, TextInput};
+use iced::{Element, Fill};
+
+use crate::app::Message;
+use crate::profiles::{Profile, Target};
+
+#[derive(Debug, Clone)]
+pub enum FormMessage {
+    Name(String),
+    Kind(DriverKind),
+    SqlitePath(String),
+    Host(String),
+    Port(String),
+    Database(String),
+    User(String),
+    Password(String),
+    SslMode(SslMode),
+    SavePassword(bool),
+    Url(String),
+    ApplyUrl,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConnectionForm {
+    /// The saved profile being edited, if any.
+    pub profile_id: Option<String>,
+    pub name: String,
+    pub kind: DriverKind,
+    pub sqlite_path: String,
+    pub host: String,
+    pub port: String,
+    pub database: String,
+    pub user: String,
+    /// Typed by the user. Empty with `save_password` means "use the stored one".
+    pub password: String,
+    pub ssl_mode: SslMode,
+    pub save_password: bool,
+    pub url: String,
+}
+
+impl Default for ConnectionForm {
+    fn default() -> Self {
+        let pg = PostgresConfig::default();
+        Self {
+            profile_id: None,
+            name: String::new(),
+            kind: DriverKind::Sqlite,
+            sqlite_path: String::new(),
+            host: pg.host,
+            port: pg.port.to_string(),
+            database: pg.database,
+            user: pg.user,
+            password: String::new(),
+            ssl_mode: pg.ssl_mode,
+            save_password: false,
+            url: String::new(),
+        }
+    }
+}
+
+impl ConnectionForm {
+    pub fn from_profile(profile: &Profile) -> Self {
+        let mut form = Self {
+            profile_id: Some(profile.id.clone()),
+            name: profile.name.clone(),
+            kind: profile.kind(),
+            save_password: profile.save_password,
+            ..Self::default()
+        };
+        match &profile.target {
+            Target::Sqlite { path } => form.sqlite_path = path.display().to_string(),
+            Target::Postgres {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+            } => {
+                form.host = host.clone();
+                form.port = port.to_string();
+                form.database = database.clone();
+                form.user = user.clone();
+                form.ssl_mode = *ssl_mode;
+            }
+        }
+        form
+    }
+
+    /// Applies a field change. Returns a message for the status bar, if any.
+    pub fn update(&mut self, message: FormMessage) -> Option<String> {
+        match message {
+            FormMessage::Name(name) => self.name = name,
+            FormMessage::Kind(kind) => self.kind = kind,
+            FormMessage::SqlitePath(path) => self.sqlite_path = path,
+            FormMessage::Host(host) => self.host = host,
+            FormMessage::Port(port) => {
+                // Digits only, so the field can never hold an unusable value.
+                if port.chars().all(|c| c.is_ascii_digit()) && port.len() <= 5 {
+                    self.port = port;
+                }
+            }
+            FormMessage::Database(database) => self.database = database,
+            FormMessage::User(user) => self.user = user,
+            FormMessage::Password(password) => self.password = password,
+            FormMessage::SslMode(mode) => self.ssl_mode = mode,
+            FormMessage::SavePassword(save) => self.save_password = save,
+            FormMessage::Url(url) => self.url = url,
+            FormMessage::ApplyUrl => return Some(self.apply_url()),
+        }
+        None
+    }
+
+    /// Fills the PostgreSQL fields from a pasted `postgres://` URL.
+    fn apply_url(&mut self) -> String {
+        match PostgresConfig::from_url(&self.url) {
+            Ok(config) => {
+                self.kind = DriverKind::Postgres;
+                self.host = config.host;
+                self.port = config.port.to_string();
+                self.database = config.database;
+                self.user = config.user;
+                self.ssl_mode = config.ssl_mode;
+                if let Some(password) = config.password {
+                    self.password = password;
+                }
+                // The URL may contain a password: do not keep it on screen.
+                self.url.clear();
+                String::from("Fields filled from the URL")
+            }
+            Err(error) => error.to_string(),
+        }
+    }
+
+    fn port(&self) -> Result<u16, String> {
+        match self.port.parse::<u16>() {
+            Ok(port) if port > 0 => Ok(port),
+            _ => Err(String::from("Port must be a number between 1 and 65535")),
+        }
+    }
+
+    fn target(&self) -> Result<Target, String> {
+        match self.kind {
+            DriverKind::Sqlite => {
+                let path = self.sqlite_path.trim();
+                if path.is_empty() {
+                    return Err(String::from("Choose a SQLite file first"));
+                }
+                Ok(Target::Sqlite {
+                    path: PathBuf::from(path),
+                })
+            }
+            DriverKind::Postgres => {
+                let host = self.host.trim();
+                if host.is_empty() {
+                    return Err(String::from("Host is required"));
+                }
+                Ok(Target::Postgres {
+                    host: host.to_owned(),
+                    port: self.port()?,
+                    database: non_empty_or(&self.database, "postgres"),
+                    user: non_empty_or(&self.user, "postgres"),
+                    ssl_mode: self.ssl_mode,
+                })
+            }
+        }
+    }
+
+    /// Builds the profile to save under `id`; the name defaults to the target.
+    pub fn to_profile(&self, id: String) -> Result<Profile, String> {
+        let target = self.target()?;
+        let mut profile = Profile {
+            id,
+            name: self.name.trim().to_owned(),
+            target,
+            save_password: self.save_password && self.kind == DriverKind::Postgres,
+        };
+        if profile.name.is_empty() {
+            profile.name = profile.detail();
+        }
+        Ok(profile)
+    }
+
+    /// `true` when connecting must first read the password from the OS store.
+    pub fn needs_stored_password(&self) -> bool {
+        self.kind == DriverKind::Postgres
+            && self.save_password
+            && self.password.is_empty()
+            && self.profile_id.is_some()
+    }
+
+    /// Builds the configuration to connect with. `stored_password` is used
+    /// when the password field is empty.
+    pub fn to_config(&self, stored_password: Option<String>) -> Result<ConnectionConfig, String> {
+        let typed = (!self.password.is_empty()).then(|| self.password.clone());
+        let profile = self.to_profile(String::new())?;
+        Ok(profile.to_config(typed.or(stored_password)))
+    }
+
+    pub fn view(&self, busy: bool) -> Element<'_, Message> {
+        let kind_picker = row![
+            radio("SQLite", DriverKind::Sqlite, Some(self.kind), |kind| {
+                Message::Form(FormMessage::Kind(kind))
+            })
+            .size(14),
+            radio("PostgreSQL", DriverKind::Postgres, Some(self.kind), |kind| {
+                Message::Form(FormMessage::Kind(kind))
+            })
+            .size(14),
+        ]
+        .spacing(16);
+
+        let target: Element<'_, Message> = match self.kind {
+            DriverKind::Sqlite => field(
+                "Database file",
+                row![
+                    input("path/to/database.db", &self.sqlite_path, FormMessage::SqlitePath),
+                    button(text("Browse").size(12)).on_press(Message::BrowseSqlite),
+                ]
+                .spacing(4),
+            ),
+            DriverKind::Postgres => {
+                let remember = checkbox(self.save_password)
+                    .label("Remember password in the OS keychain")
+                    .size(14)
+                    .text_size(12)
+                    .on_toggle(|save| Message::Form(FormMessage::SavePassword(save)));
+                let password_hint = if self.needs_stored_password() {
+                    "saved in keychain"
+                } else {
+                    "password"
+                };
+                column![
+                    row![
+                        field("Host", input("localhost", &self.host, FormMessage::Host)),
+                        field("Port", input("5432", &self.port, FormMessage::Port).width(64)),
+                    ]
+                    .spacing(6),
+                    row![
+                        field(
+                            "Database",
+                            input("postgres", &self.database, FormMessage::Database)
+                        ),
+                        field("User", input("postgres", &self.user, FormMessage::User)),
+                    ]
+                    .spacing(6),
+                    field(
+                        "Password",
+                        input(password_hint, &self.password, FormMessage::Password).secure(true)
+                    ),
+                    remember,
+                    row![
+                        text("SSL").size(12),
+                        pick_list(&SslMode::ALL[..], Some(self.ssl_mode), |mode| {
+                            Message::Form(FormMessage::SslMode(mode))
+                        })
+                        .text_size(12),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                    text_input("…or paste a postgres:// URL and press Enter", &self.url)
+                        .on_input(|url| Message::Form(FormMessage::Url(url)))
+                        .on_submit(Message::Form(FormMessage::ApplyUrl))
+                        .size(12),
+                ]
+                .spacing(6)
+                .into()
+            }
+        };
+
+        let actions = row![
+            button(text(if busy { "Connecting…" } else { "Connect" }).size(13))
+                .on_press_maybe((!busy).then_some(Message::Connect)),
+            button(text("Save").size(13))
+                .style(button::secondary)
+                .on_press(Message::SaveProfile),
+        ]
+        .spacing(8);
+
+        column![
+            field("Name", input("My database", &self.name, FormMessage::Name)),
+            kind_picker,
+            target,
+            actions,
+        ]
+        .spacing(8)
+        .width(Fill)
+        .into()
+    }
+}
+
+/// A small caption above an input.
+fn field<'a>(label: &'a str, input: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    column![text(label).size(11), input.into()].spacing(2).into()
+}
+
+/// A form text input that submits the connection on Enter.
+fn input<'a>(
+    placeholder: &'a str,
+    value: &'a str,
+    on_input: fn(String) -> FormMessage,
+) -> TextInput<'a, Message> {
+    text_input(placeholder, value)
+        .on_input(move |value| Message::Form(on_input(value)))
+        .on_submit(Message::Connect)
+        .size(13)
+}
+
+fn non_empty_or(value: &str, fallback: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        fallback.to_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn port_accepts_only_digits() {
+        let mut form = ConnectionForm::default();
+        form.update(FormMessage::Port("54a".into()));
+        assert_eq!(form.port, "5432");
+        form.update(FormMessage::Port("6543".into()));
+        assert_eq!(form.port, "6543");
+        form.update(FormMessage::Port(String::new()));
+        assert!(form.port().is_err());
+    }
+
+    #[test]
+    fn pasted_url_fills_fields_and_is_cleared() {
+        let mut form = ConnectionForm::default();
+        form.update(FormMessage::Url(
+            "postgres://app:s3cret@db.example.com:6543/sales?sslmode=require".into(),
+        ));
+        form.update(FormMessage::ApplyUrl);
+        assert_eq!(form.kind, DriverKind::Postgres);
+        assert_eq!(
+            (
+                form.host.as_str(),
+                form.port.as_str(),
+                form.database.as_str(),
+                form.user.as_str()
+            ),
+            ("db.example.com", "6543", "sales", "app")
+        );
+        assert_eq!(form.password, "s3cret");
+        assert_eq!(form.ssl_mode, SslMode::Require);
+        assert!(form.url.is_empty());
+    }
+
+    #[test]
+    fn profile_name_defaults_to_target_and_never_holds_password() {
+        let mut form = ConnectionForm {
+            kind: DriverKind::Postgres,
+            password: "s3cret".into(),
+            save_password: true,
+            ..ConnectionForm::default()
+        };
+        let profile = form.to_profile("c1".into()).expect("valid");
+        assert_eq!(profile.name, "postgres@localhost:5432/postgres");
+        assert!(profile.save_password);
+
+        // Back in the form, the password is not there: it must come from the keychain.
+        form = ConnectionForm::from_profile(&profile);
+        assert!(form.password.is_empty());
+        assert!(form.needs_stored_password());
+        let ConnectionConfig::Postgres(config) = form.to_config(Some("from-keychain".into())).expect("valid")
+        else {
+            panic!("expected PostgreSQL");
+        };
+        assert_eq!(config.password.as_deref(), Some("from-keychain"));
+    }
+
+    #[test]
+    fn typed_password_wins_over_stored_one() {
+        let form = ConnectionForm {
+            kind: DriverKind::Postgres,
+            password: "typed".into(),
+            ..ConnectionForm::default()
+        };
+        let ConnectionConfig::Postgres(config) = form.to_config(Some("stored".into())).expect("valid") else {
+            panic!("expected PostgreSQL");
+        };
+        assert_eq!(config.password.as_deref(), Some("typed"));
+    }
+
+    #[test]
+    fn validation_errors() {
+        let sqlite = ConnectionForm::default();
+        assert_eq!(sqlite.to_config(None).unwrap_err(), "Choose a SQLite file first");
+        let pg = ConnectionForm {
+            kind: DriverKind::Postgres,
+            host: "  ".into(),
+            ..ConnectionForm::default()
+        };
+        assert_eq!(pg.to_config(None).unwrap_err(), "Host is required");
+    }
+}

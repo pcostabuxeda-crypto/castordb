@@ -2,7 +2,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod connection_form;
 mod grid;
+mod profiles;
 mod sidebar;
 
 use app::App;

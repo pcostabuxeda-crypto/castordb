@@ -5,7 +5,7 @@ members = ["crates/core", "crates/ui"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.88"
 license = "MIT"
 
 [workspace.dependencies]
@@ -29,6 +29,7 @@ sqlx = { version = "0.9", default-features = false, features = [
 
 # Errors, export and URLs
 url = "2.5"
+percent-encoding = "2.3"
 thiserror = "2"
 csv = "1.3"
 

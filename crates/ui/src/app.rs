@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
-use castordb_core::{ConnectionConfig, DriverKind, Page};
+use castordb_core::Page;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
@@ -19,12 +19,14 @@ use iced::widget::text_editor::{self, Binding, KeyPress};
 use iced::widget::{button, column, container, row, rule, space, text, text_editor as editor};
 use iced::{Element, Fill, Font, Subscription, Task, Theme};
 
+use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::grid::ResultGrid;
-use crate::sidebar::{self, ColumnsState, ConnectionForm, ConnectionState, TableNode};
+use crate::profiles::{self, Profile, ProfileStore};
+use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
-const SIDEBAR_WIDTH: f32 = 290.0;
+const SIDEBAR_WIDTH: f32 = 300.0;
 const EDITOR_HEIGHT: f32 = 190.0;
 
 #[derive(Debug, Clone)]
@@ -32,13 +34,25 @@ pub enum Message {
     EngineReady(EngineHandle),
     Engine(Event),
 
-    DriverSelected(DriverKind),
-    SqlitePathChanged(String),
-    PostgresUrlChanged(String),
+    Form(FormMessage),
     BrowseSqlite,
     SqliteFilePicked(Option<PathBuf>),
     Connect,
+    StoredPasswordLoaded(Result<Option<String>, String>),
     Disconnect,
+    ToggleConnectionForm,
+
+    ProfilesLoaded(Result<Vec<Profile>, String>),
+    ProfileConnect(String),
+    ProfileEdit(String),
+    NewProfile,
+    SaveProfile,
+    /// Updated list, plus a warning if the password could not be stored.
+    ProfilesSaved(Result<(Vec<Profile>, Option<String>), String>),
+    DeleteProfile(String),
+    ConfirmDeleteProfile(String),
+    CancelDeleteProfile,
+
     RefreshTables,
     ToggleTable(usize),
 
@@ -70,7 +84,11 @@ enum QueryStatus {
 
 pub struct App {
     engine: Option<EngineHandle>,
+    store: Option<ProfileStore>,
+    profiles: Vec<Profile>,
+    pending_delete: Option<String>,
     form: ConnectionForm,
+    form_open: bool,
     connection: ConnectionState,
     tables: Vec<TableNode>,
     editor: text_editor::Content,
@@ -84,9 +102,24 @@ pub struct App {
 
 impl App {
     pub fn new() -> (Self, Task<Message>) {
+        let (store, notice) = match ProfileStore::default_location() {
+            Ok(store) => (Some(store), None),
+            Err(error) => (None, Some(format!("Saved connections unavailable: {error}"))),
+        };
+        let load = match store.clone() {
+            Some(store) => Task::perform(
+                profiles::run_blocking(move || store.load()),
+                Message::ProfilesLoaded,
+            ),
+            None => Task::none(),
+        };
         let app = Self {
             engine: None,
+            store,
+            profiles: Vec::new(),
+            pending_delete: None,
             form: ConnectionForm::default(),
+            form_open: true,
             connection: ConnectionState::Disconnected,
             tables: Vec::new(),
             editor: text_editor::Content::new(),
@@ -95,9 +128,9 @@ impl App {
             status: QueryStatus::Idle,
             grid: ResultGrid::default(),
             exporting: false,
-            notice: None,
+            notice,
         };
-        (app, Task::none())
+        (app, load)
     }
 
     pub fn title(&self) -> String {
@@ -126,16 +159,10 @@ impl App {
             }
             Message::Engine(event) => self.on_engine_event(event),
 
-            Message::DriverSelected(kind) => {
-                self.form.kind = kind;
-                Task::none()
-            }
-            Message::SqlitePathChanged(path) => {
-                self.form.sqlite_path = path;
-                Task::none()
-            }
-            Message::PostgresUrlChanged(url) => {
-                self.form.postgres_url = url;
+            Message::Form(message) => {
+                if let Some(notice) = self.form.update(message) {
+                    self.notice = Some(notice);
+                }
                 Task::none()
             }
             Message::BrowseSqlite => Task::perform(pick_sqlite_file(), Message::SqliteFilePicked),
@@ -145,10 +172,76 @@ impl App {
             }
             Message::SqliteFilePicked(None) => Task::none(),
             Message::Connect => self.connect(),
+            Message::StoredPasswordLoaded(Ok(password)) => {
+                if password.is_none() {
+                    self.notice = Some(String::from("No saved password found: type it and connect again"));
+                }
+                self.connect_with(password);
+                Task::none()
+            }
+            Message::StoredPasswordLoaded(Err(error)) => {
+                self.connection = ConnectionState::Disconnected;
+                self.notice = Some(format!("Could not read the saved password: {error}"));
+                Task::none()
+            }
             Message::Disconnect => {
                 self.send(Request::Disconnect);
                 Task::none()
             }
+            Message::ToggleConnectionForm => {
+                self.form_open = !self.form_open;
+                Task::none()
+            }
+
+            Message::ProfilesLoaded(Ok(profiles)) => {
+                self.profiles = profiles;
+                Task::none()
+            }
+            Message::ProfilesLoaded(Err(error)) => {
+                self.notice = Some(format!("Could not load saved connections: {error}"));
+                Task::none()
+            }
+            Message::ProfileConnect(id) => {
+                let Some(profile) = self.profiles.iter().find(|profile| profile.id == id) else {
+                    return Task::none();
+                };
+                self.form = ConnectionForm::from_profile(profile);
+                self.pending_delete = None;
+                self.connect()
+            }
+            Message::ProfileEdit(id) => {
+                if let Some(profile) = self.profiles.iter().find(|profile| profile.id == id) {
+                    self.form = ConnectionForm::from_profile(profile);
+                    self.form_open = true;
+                    self.pending_delete = None;
+                }
+                Task::none()
+            }
+            Message::NewProfile => {
+                self.form = ConnectionForm::default();
+                self.form_open = true;
+                self.pending_delete = None;
+                Task::none()
+            }
+            Message::SaveProfile => self.save_profile(),
+            Message::ProfilesSaved(Ok((profiles, warning))) => {
+                self.profiles = profiles;
+                self.notice = Some(warning.unwrap_or_else(|| String::from("Saved connections updated")));
+                Task::none()
+            }
+            Message::ProfilesSaved(Err(error)) => {
+                self.notice = Some(format!("Could not save connections: {error}"));
+                Task::none()
+            }
+            Message::DeleteProfile(id) => {
+                self.pending_delete = Some(id);
+                Task::none()
+            }
+            Message::CancelDeleteProfile => {
+                self.pending_delete = None;
+                Task::none()
+            }
+            Message::ConfirmDeleteProfile(id) => self.delete_profile(&id),
             Message::RefreshTables => {
                 self.send(Request::RefreshTables);
                 Task::none()
@@ -208,6 +301,8 @@ impl App {
             Event::Connected { kind, label, tables } => {
                 self.notice = Some(format!("Connected to {kind}: {} objects", tables.len()));
                 self.connection = ConnectionState::Connected { label };
+                // Give the schema tree the room once connected.
+                self.form_open = false;
                 self.tables = tables.into_iter().map(TableNode::new).collect();
             }
             Event::ConnectFailed(error) => {
@@ -286,26 +381,106 @@ impl App {
     }
 
     fn connect(&mut self) -> Task<Message> {
-        let config = match self.form.kind {
-            DriverKind::Sqlite => {
-                let path = self.form.sqlite_path.trim();
-                if path.is_empty() {
-                    self.notice = Some(String::from("Choose a SQLite file first"));
-                    return Task::none();
-                }
-                ConnectionConfig::Sqlite {
-                    path: PathBuf::from(path),
+        if self.form.needs_stored_password() {
+            if let Some(id) = self.form.profile_id.clone() {
+                self.connection = ConnectionState::Connecting;
+                return Task::perform(
+                    profiles::run_blocking(move || profiles::load_password(&id)),
+                    Message::StoredPasswordLoaded,
+                );
+            }
+        }
+        self.connect_with(None);
+        Task::none()
+    }
+
+    fn connect_with(&mut self, stored_password: Option<String>) {
+        match self.form.to_config(stored_password) {
+            Ok(config) => {
+                if self.send(Request::Connect(config)) {
+                    self.connection = ConnectionState::Connecting;
+                    self.tables.clear();
+                    return;
                 }
             }
-            DriverKind::Postgres => ConnectionConfig::Postgres {
-                url: self.form.postgres_url.trim().to_owned(),
-            },
-        };
-        if self.send(Request::Connect(config)) {
-            self.connection = ConnectionState::Connecting;
-            self.tables.clear();
+            Err(error) => self.notice = Some(error),
         }
-        Task::none()
+        if matches!(self.connection, ConnectionState::Connecting) {
+            self.connection = ConnectionState::Disconnected;
+        }
+    }
+
+    /// Saves the form as a new profile or over the one being edited. The
+    /// password goes to the OS credential store, never to the file.
+    fn save_profile(&mut self) -> Task<Message> {
+        let Some(store) = self.store.clone() else {
+            self.notice = Some(String::from("Saved connections are unavailable on this system"));
+            return Task::none();
+        };
+        let id = self.form.profile_id.clone().unwrap_or_else(profiles::new_id);
+        let profile = match self.form.to_profile(id.clone()) {
+            Ok(profile) => profile,
+            Err(error) => {
+                self.notice = Some(error);
+                return Task::none();
+            }
+        };
+        let had_password = self.profiles.iter().any(|p| p.id == id && p.save_password);
+        let save_password = profile.save_password;
+        let password = self.form.password.clone();
+
+        let mut updated = self.profiles.clone();
+        match updated.iter_mut().find(|existing| existing.id == id) {
+            Some(existing) => *existing = profile,
+            None => updated.push(profile),
+        }
+        self.form.profile_id = Some(id.clone());
+
+        Task::perform(
+            profiles::run_blocking(move || {
+                store.save(&updated)?;
+                // The file is saved: a credential store failure is only a warning.
+                let secret = if save_password && !password.is_empty() {
+                    profiles::store_password(&id, &password)
+                } else if !save_password && had_password {
+                    profiles::delete_password(&id)
+                } else {
+                    Ok(())
+                };
+                let warning = secret
+                    .err()
+                    .map(|error| format!("Saved, but the password was not stored: {error}"));
+                Ok((updated, warning))
+            }),
+            Message::ProfilesSaved,
+        )
+    }
+
+    fn delete_profile(&mut self, id: &str) -> Task<Message> {
+        self.pending_delete = None;
+        let Some(store) = self.store.clone() else {
+            return Task::none();
+        };
+        let had_password = self.profiles.iter().any(|p| p.id == id && p.save_password);
+        let updated: Vec<Profile> = self.profiles.iter().filter(|p| p.id != id).cloned().collect();
+        if self.form.profile_id.as_deref() == Some(id) {
+            self.form.profile_id = None;
+        }
+        let id = id.to_owned();
+        Task::perform(
+            profiles::run_blocking(move || {
+                store.save(&updated)?;
+                let warning = if had_password {
+                    profiles::delete_password(&id)
+                        .err()
+                        .map(|error| format!("Deleted, but the stored password was not removed: {error}"))
+                } else {
+                    None
+                };
+                Ok((updated, warning))
+            }),
+            Message::ProfilesSaved,
+        )
     }
 
     fn toggle_table(&mut self, index: usize) {
@@ -383,9 +558,15 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let sidebar = container(sidebar::view(&self.form, &self.connection, &self.tables))
-            .width(SIDEBAR_WIDTH)
-            .height(Fill);
+        let sidebar = SidebarView {
+            profiles: &self.profiles,
+            pending_delete: self.pending_delete.as_deref(),
+            form: &self.form,
+            form_open: self.form_open,
+            state: &self.connection,
+            tables: &self.tables,
+        };
+        let sidebar = container(sidebar.view()).width(SIDEBAR_WIDTH).height(Fill);
 
         let sql_editor = editor(&self.editor)
             .placeholder("SELECT * FROM …   (Ctrl+Enter or F5 to run, Esc to cancel)")
