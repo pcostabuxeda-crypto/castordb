@@ -1,0 +1,19 @@
+# Guard common command prefixes outside the sandbox. See AGENTS.md for all tools.
+prefix_rule(pattern = ["git", ["push", "tag"]], decision = "prompt")
+prefix_rule(pattern = ["git", "branch", ["-d", "-D", "--delete"]], decision = "prompt")
+prefix_rule(pattern = ["gh", "pr", ["create", "merge"]], decision = "prompt")
+prefix_rule(pattern = ["gh", "release"], decision = "prompt")
+
+force = ["-f", "--force", "--force-with-lease", "--mirror"]
+protected = ["main", "develop", "HEAD:main", "HEAD:develop", ":main", ":develop"]
+delete = ["--delete", "-d"]
+
+prefix_rule(pattern = ["git", "push", force], decision = "forbidden")
+prefix_rule(pattern = ["git", "push", "origin", force], decision = "forbidden")
+prefix_rule(pattern = ["git", "push", "origin", protected], decision = "forbidden")
+prefix_rule(pattern = ["git", "push", ["-u", "--set-upstream"], "origin", protected], decision = "forbidden")
+prefix_rule(pattern = ["git", "push", delete, "origin", protected], decision = "forbidden")
+prefix_rule(pattern = ["git", "push", "origin", delete, protected], decision = "forbidden")
+prefix_rule(pattern = ["git", "branch", ["-d", "-D", "--delete"], protected], decision = "forbidden")
+prefix_rule(pattern = ["git", "reset", "--hard"], decision = "forbidden")
+prefix_rule(pattern = ["git", "clean", ["-f", "-fd", "-df", "-fdx", "--force"]], decision = "forbidden")
