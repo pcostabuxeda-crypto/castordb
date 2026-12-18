@@ -1,5 +1,7 @@
 # castordb
 
+[![CI](https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml)
+
 Lightweight cross-platform SQL client in pure Rust (SQLite &amp; PostgreSQL) — no JVM, Electron, or WebView.
 
 ## Status: v0.1 (MVP)
@@ -75,7 +77,7 @@ crates/
 
 ## Build
 
-Requires a stable Rust toolchain (1.88+) and a C compiler (SQLite is bundled):
+Requires a stable Rust toolchain (1.94+) and a C compiler (SQLite is bundled):
 MSVC Build Tools on Windows, Xcode command-line tools on macOS, `build-essential` on Linux.
 
 ```sh
