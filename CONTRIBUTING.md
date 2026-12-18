@@ -1,8 +1,7 @@
 # Contributing to CastorDB
 
 Thanks for helping! This guide is the single source of truth for how we work: branches, commits,
-pull requests, releases and hotfixes. Humans and AI assistants (Claude Code reads `CLAUDE.md`, which
-points here) follow the same rules.
+pull requests, releases and hotfixes. Claude Code and Codex follow the same rules as contributors.
 
 - [Branching model](#branching-model)
 - [Day-to-day workflow](#day-to-day-workflow)
@@ -15,6 +14,7 @@ points here) follow the same rules.
 - [Code guidelines](#code-guidelines)
 - [Repository settings (maintainers)](#repository-settings-maintainers)
 - [Working with Claude Code](#working-with-claude-code)
+- [Working with Codex](#working-with-codex)
 
 ---
 
@@ -296,3 +296,19 @@ The repository ships a shared Claude Code configuration so assistants follow thi
 | `.claude/skills/hotfix/` | `/hotfix <version>`: run the hotfix procedure step by step. |
 
 Personal overrides go in `.claude/settings.local.json`, which is git-ignored.
+
+## Working with Codex
+
+[AGENTS.md](AGENTS.md) gives Codex the project instructions. The [repository skills](.agents/skills)
+use the same step-by-step procedures as Claude Code so both assistants follow changes to Git Flow.
+
+| Task | Example Codex prompt |
+|---|---|
+| Start a branch | `$feature start docs/postgres-setup` |
+| Check a branch and prepare its PR | `$feature finish` |
+| Prepare a release | `$release 0.2.0` |
+| Patch a released version | `$hotfix 0.2.1 fix cancellation on PostgreSQL` |
+
+In a trusted checkout, restart Codex to load the [command rules](.codex/rules/git-flow.rules).
+They prompt for publishing commands and block common destructive Git commands outside the sandbox.
+They match command prefixes only. Keep branch protection enabled on GitHub.
