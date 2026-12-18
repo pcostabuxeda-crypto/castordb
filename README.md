@@ -3,13 +3,15 @@
 </h1>
 
 <p align="center">
-  <a href="#build"><b>Build</b></a>
+  <a href="#download"><b>Download</b></a>
   &nbsp;·&nbsp;
   <a href="#try-it"><b>Try it</b></a>
   &nbsp;·&nbsp;
   <a href="#features"><b>Features</b></a>
   &nbsp;·&nbsp;
   <a href="#shortcuts"><b>Shortcuts</b></a>
+  &nbsp;·&nbsp;
+  <a href="#build"><b>Build</b></a>
   &nbsp;·&nbsp;
   <a href="#contributing"><b>Contributing</b></a>
 </p>
@@ -26,25 +28,20 @@
   <a href="LICENSE">MIT license</a>
 </p>
 
-## Build
+## Download
 
-Version 0.1.0 is available as source code. Install stable Rust 1.94 or newer and a C compiler
-for the bundled SQLite library.
+**CastorDB v0.1.0** is an early desktop release. Try the sample database first. SQL runs
+against the connected database and can change or delete data.
 
-| Platform | Build tools |
+| Download | Start CastorDB |
 | --- | --- |
-| Windows | Visual Studio Build Tools with **Desktop development with C++** |
-| macOS | Xcode Command Line Tools |
-| Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
+| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
+| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
+| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
-```sh
-git clone --branch v0.1.0 https://github.com/pcostabuxeda-crypto/castordb.git
-cd castordb
-cargo run --release --locked -p castordb-ui
-```
-
-The executable is in `target/release/`. You can also launch it with a SQLite file or a
-PostgreSQL URL, for example `castordb shop.db` or `castordb postgres://localhost/shop`.
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/SHA256SUMS).
+Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
+If your system blocks the app, [build from source](#build).
 
 ## Try it
 
@@ -71,6 +68,9 @@ LIMIT 5;
 | Classic notebook | Kitchen | 4 |
 
 Remove `LIMIT 5` and run the query again. Choose **Export CSV** to save the full inventory.
+
+Unexpected result? [Report what you saw](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=bug.yml)
+with your OS and the step that failed. Please use sample data only.
 
 ## Features
 
@@ -103,7 +103,33 @@ Use **Cmd** in place of **Ctrl** on macOS.
 | Cancel a running query | **Esc** |
 | Copy a selected cell or row | **Ctrl+C** |
 
+## Build
+
+Install stable Rust 1.94 or newer and a C compiler for the bundled SQLite library.
+
+| Platform | Build tools |
+| --- | --- |
+| Windows | Visual Studio Build Tools with **Desktop development with C++** |
+| macOS | Xcode Command Line Tools |
+| Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
+
+```sh
+git clone --branch v0.1.0 https://github.com/pcostabuxeda-crypto/castordb.git
+cd castordb
+cargo run --release --locked -p castordb-ui
+```
+
+The executable is in `target/release/`. You can also launch it with a SQLite file or a
+PostgreSQL URL, for example `castordb shop.db` or `castordb postgres://localhost/shop`.
+
 ## Contributing
+
+- **Test the app.** Try [the sample query](#try-it), copy a row into a spreadsheet and
+  check whether the exported CSV includes all 500 products.
+- **Suggest an improvement.** [Describe your workflow](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=idea.yml)
+  and what would make it easier.
+- **Write code or docs.** See [your first contribution](CONTRIBUTING.md#your-first-contribution)
+  for small tasks, fork setup and a focused test command.
 
 Start from `develop` for contributions. [CONTRIBUTING.md](CONTRIBUTING.md) covers Git Flow,
 Conventional Commits, pull requests and the [quality gates](CONTRIBUTING.md#quality-gates).

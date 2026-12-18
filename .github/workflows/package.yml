@@ -1,0 +1,71 @@
+name: Desktop packages
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/package.yml
+      - .github/scripts/package.py
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+        type: string
+
+# Produce reviewable artifacts. Only maintainers publish them to a release.
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, platform: windows-x86_64 }
+          - { runner: ubuntu-22.04, platform: linux-x86_64 }
+          - { runner: macos-15, platform: macos-arm64 }
+          - { runner: macos-15-intel, platform: macos-x86_64 }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the tagged source
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          # Packaging PRs exercise the latest release reachable from the base branch.
+          tag="${TAG:-$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^1)}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "Building $tag at $(git rev-parse "refs/tags/$tag^{commit}")"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          git worktree add --detach source "refs/tags/$tag"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Linux libraries and virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri \
+            pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxi-dev libxrandr-dev libdbus-1-dev
+      - name: Build the release binary
+        working-directory: source
+        run: cargo build --release --locked -p castordb-ui
+      - name: Package, extract and check startup
+        shell: bash
+        run: |
+          python .github/scripts/package.py "$TAG" "${{ matrix.platform }}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: castordb-${{ env.TAG }}-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
