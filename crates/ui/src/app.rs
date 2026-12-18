@@ -16,10 +16,11 @@ use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::scrollable::Viewport;
 use iced::widget::text_editor::{self, Binding, KeyPress};
-use iced::widget::{button, column, container, row, rule, space, text, text_editor as editor};
+use iced::widget::{button, column, container, row, rule, space, text, text_editor as editor_widget};
 use iced::{Element, Fill, Font, Subscription, Task, Theme};
 
 use crate::connection_form::{ConnectionForm, FormMessage};
+use crate::editor::{self, RunScope};
 use crate::grid::ResultGrid;
 use crate::highlighter::{self, SqlHighlighter};
 use crate::profiles::{self, Profile, ProfileStore};
@@ -58,7 +59,7 @@ pub enum Message {
     ToggleTable(usize),
 
     EditorAction(text_editor::Action),
-    Execute,
+    Run(RunScope),
     Cancel,
 
     GridScrolled(Viewport),
@@ -256,7 +257,7 @@ impl App {
                 self.editor.perform(action);
                 Task::none()
             }
-            Message::Execute => self.execute(),
+            Message::Run(scope) => self.execute(scope),
             Message::Cancel => {
                 if let Some(id) = self.current_query.filter(|_| self.is_busy()) {
                     self.send(Request::Cancel { id });
@@ -496,11 +497,13 @@ impl App {
         }
     }
 
-    fn execute(&mut self) -> Task<Message> {
-        let sql = self.editor.text();
-        if sql.trim().is_empty() {
+    fn execute(&mut self, scope: RunScope) -> Task<Message> {
+        let text = self.editor.text();
+        let cursor = editor::cursor_offset(&self.editor);
+        let Some(sql) = editor::sql_to_run(&text, self.editor.selection(), cursor, scope) else {
+            self.notice = Some(String::from("Nothing to run"));
             return Task::none();
-        }
+        };
         let id = self.next_query_id;
         self.next_query_id += 1;
         if !self.send(Request::Execute { id, sql }) {
@@ -569,8 +572,10 @@ impl App {
         };
         let sidebar = container(sidebar.view()).width(SIDEBAR_WIDTH).height(Fill);
 
-        let sql_editor = editor(&self.editor)
-            .placeholder("SELECT * FROM …   (Ctrl+Enter or F5 to run, Esc to cancel)")
+        let sql_editor = editor_widget(&self.editor)
+            .placeholder(
+                "SELECT * FROM …   Ctrl+Enter: run statement or selection · F5: run all · Esc: cancel",
+            )
             .on_action(Message::EditorAction)
             .font(Font::MONOSPACE)
             .size(14)
@@ -580,7 +585,11 @@ impl App {
 
         let has_results = !self.grid.columns().is_empty();
         let toolbar = row![
-            button(text("Run").size(13)).on_press_maybe(self.engine.is_some().then_some(Message::Execute)),
+            button(text("Run").size(13))
+                .on_press_maybe(self.engine.is_some().then_some(Message::Run(RunScope::Current))),
+            button(text("Run all").size(13))
+                .style(button::secondary)
+                .on_press_maybe(self.engine.is_some().then_some(Message::Run(RunScope::All))),
             button(text("Cancel").size(13))
                 .style(button::danger)
                 .on_press_maybe(self.is_busy().then_some(Message::Cancel)),
@@ -667,11 +676,20 @@ fn engine_events() -> impl Stream<Item = Message> {
 /// Ctrl/Cmd+Enter runs the query from inside the editor; every other key
 /// keeps its default editing behaviour.
 fn editor_key_binding(key_press: KeyPress) -> Option<Binding<Message>> {
-    let run = matches!(key_press.key.as_ref(), Key::Named(Named::Enter)) && key_press.modifiers.command();
-    if run {
-        Some(Binding::Custom(Message::Execute))
-    } else {
-        Binding::from_key_press(key_press)
+    match run_shortcut(&key_press.key, key_press.modifiers) {
+        Some(scope) => Some(Binding::Custom(Message::Run(scope))),
+        None => Binding::from_key_press(key_press),
+    }
+}
+
+/// Ctrl/Cmd+Enter runs the current statement (or the selection);
+/// Ctrl/Cmd+Shift+Enter and F5 run the whole script.
+fn run_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<RunScope> {
+    match key.as_ref() {
+        Key::Named(Named::F5) => Some(RunScope::All),
+        Key::Named(Named::Enter) if modifiers.command() && modifiers.shift() => Some(RunScope::All),
+        Key::Named(Named::Enter) if modifiers.command() => Some(RunScope::Current),
+        _ => None,
     }
 }
 
@@ -680,9 +698,10 @@ fn global_shortcut(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
         return None;
     };
+    if let Some(scope) = run_shortcut(&key, modifiers) {
+        return Some(Message::Run(scope));
+    }
     match key.as_ref() {
-        Key::Named(Named::F5) => Some(Message::Execute),
-        Key::Named(Named::Enter) if modifiers.command() => Some(Message::Execute),
         Key::Named(Named::Escape) => Some(Message::Cancel),
         Key::Character("c") if modifiers.command() => Some(Message::CopyCell),
         _ => None,

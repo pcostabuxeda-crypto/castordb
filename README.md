@@ -9,7 +9,8 @@ Lightweight cross-platform SQL client in pure Rust (SQLite &amp; PostgreSQL) —
 - Saved connections: settings in a `connections.toml` file in your config directory, passwords only in the
   OS keychain (Windows Credential Manager, macOS Keychain, Secret Service on Linux), never on disk.
 - Sidebar with tables/views; expand a table to see its columns.
-- SQL editor: **Ctrl/Cmd+Enter** or **F5** runs, **Esc** or the *Cancel* button stops the query
+- SQL editor with syntax highlighting: **Ctrl/Cmd+Enter** runs the selection or the statement under the
+  cursor, **F5** or **Ctrl/Cmd+Shift+Enter** runs the whole script, **Esc** or *Cancel* stops the query
   (on PostgreSQL the server-side query is cancelled too).
 - Paged result grid (500-row blocks, fetched on demand while scrolling) that only renders visible rows.
 - Click a cell and press **Ctrl/Cmd+C** (or *Copy cell*); *Export CSV* streams the full result to disk.
