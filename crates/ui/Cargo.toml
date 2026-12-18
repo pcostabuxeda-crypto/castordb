@@ -1,0 +1,16 @@
+[package]
+name = "castordb-ui"
+description = "Native desktop GUI for CastorDB, built with Iced"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "castordb"
+path = "src/main.rs"
+
+[dependencies]
+castordb-core.workspace = true
+iced.workspace = true
+rfd.workspace = true

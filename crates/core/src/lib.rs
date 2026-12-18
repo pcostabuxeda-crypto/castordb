@@ -1,0 +1,21 @@
+//! CastorDB core: database drivers, schema introspection and paged, cancellable
+//! query execution. This crate has no GUI dependencies; front-ends talk to it
+//! through the asynchronous [`engine`] (request/event channels).
+
+pub mod config;
+pub mod driver;
+pub mod engine;
+pub mod error;
+pub mod export;
+pub mod query;
+pub mod types;
+
+pub use config::{ConnectionConfig, DriverKind};
+pub use driver::{connect, DatabaseDriver};
+pub use error::DbError;
+pub use query::{QueryCursor, QueryOptions};
+pub use types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
+
+/// Default number of rows per page. Large enough to keep round-trips low,
+/// small enough to keep memory flat while browsing.
+pub const DEFAULT_PAGE_SIZE: usize = 500;

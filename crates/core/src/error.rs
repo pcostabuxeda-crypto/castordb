@@ -1,0 +1,32 @@
+use std::path::PathBuf;
+
+/// Every fallible operation in the core returns this error type.
+#[derive(Debug, thiserror::Error)]
+pub enum DbError {
+    #[error("{0}")]
+    Sqlx(#[from] sqlx::Error),
+
+    #[error("database file not found: {}", .0.display())]
+    FileNotFound(PathBuf),
+
+    #[error("not connected to a database")]
+    NotConnected,
+
+    #[error("query cancelled")]
+    Cancelled,
+
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("CSV error: {0}")]
+    Csv(#[from] csv::Error),
+
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
+impl DbError {
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Cancelled)
+    }
+}

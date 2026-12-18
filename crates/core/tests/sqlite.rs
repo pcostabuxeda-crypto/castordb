@@ -1,0 +1,235 @@
+//! End-to-end tests of the SQLite driver, the paged cursor, cancellation,
+//! CSV export and the channel-based engine.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use castordb_core::engine::{self, Event, Request};
+use castordb_core::export::export_csv;
+use castordb_core::{
+    connect, ColumnMeta, ConnectionConfig, DatabaseDriver, DbError, QueryOptions, TableKind, TableRef, Value,
+};
+use tokio::sync::Mutex;
+
+const ROWS: i64 = 1234;
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+    driver: Arc<dyn DatabaseDriver>,
+}
+
+/// Creates a database with `people` (ROWS rows) and a view.
+async fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("test.db");
+    // An empty file is a valid, empty SQLite database.
+    std::fs::File::create(&path).expect("create db file");
+
+    let driver = connect(&ConnectionConfig::Sqlite { path: path.clone() })
+        .await
+        .expect("connect");
+    let setup = format!(
+        "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL, score REAL, avatar BLOB);
+         CREATE VIEW top_people AS SELECT * FROM people WHERE score > 100;
+         INSERT INTO people (id, name, score, avatar)
+           WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < {ROWS})
+           SELECT x, 'person ' || x, x * 0.5, CASE WHEN x = 1 THEN x'CAFE' END FROM seq;"
+    );
+    let mut cursor = driver.execute(setup, QueryOptions::new(100));
+    let last = cursor.next_page().await.expect("setup").expect("page");
+    assert!(last.done);
+    assert_eq!(last.rows_affected, Some(ROWS as u64));
+
+    Fixture {
+        _dir: dir,
+        path,
+        driver,
+    }
+}
+
+#[tokio::test]
+async fn missing_file_is_an_error_not_a_new_database() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("nope.db");
+    let result = connect(&ConnectionConfig::Sqlite { path: path.clone() }).await;
+    assert!(matches!(result, Err(DbError::FileNotFound(_))));
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn introspection_lists_tables_and_columns() {
+    let fx = fixture().await;
+
+    let tables = fx.driver.list_tables().await.expect("tables");
+    let names: Vec<_> = tables.iter().map(|t| (t.table.name.as_str(), t.kind)).collect();
+    assert_eq!(
+        names,
+        [("people", TableKind::Table), ("top_people", TableKind::View)]
+    );
+
+    let table = TableRef {
+        schema: None,
+        name: "people".into(),
+    };
+    let columns = fx.driver.list_columns(&table).await.expect("columns");
+    let summary: Vec<_> = columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.data_type.as_str(), c.nullable, c.primary_key))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("id", "INTEGER", true, true),
+            ("name", "TEXT", false, false),
+            ("score", "REAL", true, false),
+            ("avatar", "BLOB", true, false),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn results_arrive_in_pages() {
+    let fx = fixture().await;
+    let mut cursor = fx
+        .driver
+        .execute("SELECT * FROM people ORDER BY id".into(), QueryOptions::new(500));
+
+    let mut sizes = Vec::new();
+    let mut first_row = None;
+    while let Some(page) = cursor.next_page().await.expect("page") {
+        if first_row.is_none() {
+            first_row = page.rows.first().cloned();
+            let names: Vec<_> = page.columns.iter().map(|c| c.name.as_str()).collect();
+            assert_eq!(names, ["id", "name", "score", "avatar"]);
+        }
+        sizes.push(page.rows.len());
+    }
+    assert_eq!(sizes, [500, 500, 234]);
+    assert_eq!(
+        first_row,
+        Some(vec![
+            Value::Int(1),
+            Value::Text("person 1".into()),
+            Value::Float(0.5),
+            Value::Bytes(vec![0xCA, 0xFE]),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn empty_result_still_has_columns() {
+    let fx = fixture().await;
+    let mut cursor = fx.driver.execute(
+        "SELECT id, name FROM people WHERE id < 0".into(),
+        QueryOptions::new(200),
+    );
+    let page = cursor.next_page().await.expect("page").expect("last page");
+    assert!(page.done);
+    assert!(page.rows.is_empty());
+    let names: Vec<_> = page.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["id", "name"]);
+}
+
+#[tokio::test]
+async fn sql_errors_are_reported_through_the_cursor() {
+    let fx = fixture().await;
+    let mut cursor = fx
+        .driver
+        .execute("SELECT * FROM does_not_exist".into(), QueryOptions::new(200));
+    let error = cursor.next_page().await.expect_err("must fail");
+    assert!(error.to_string().contains("does_not_exist"), "{error}");
+}
+
+#[tokio::test]
+async fn infinite_query_streams_and_can_be_cancelled() {
+    let fx = fixture().await;
+    // This query never ends: it only works because rows are streamed.
+    let options = QueryOptions::new(200);
+    let cancel = options.cancel.clone();
+    let mut cursor = fx.driver.execute(
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT x FROM n".into(),
+        options,
+    );
+    let first = cursor.next_page().await.expect("first page").expect("page");
+    assert_eq!(first.rows.len(), 200);
+    assert!(!first.done);
+
+    cancel.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(5), cursor.next_page())
+        .await
+        .expect("cancellation must be prompt");
+    assert!(matches!(result, Err(DbError::Cancelled)));
+}
+
+#[tokio::test]
+async fn csv_export_writes_loaded_and_pending_rows() {
+    let fx = fixture().await;
+    let mut cursor = fx.driver.execute(
+        "SELECT id, name, avatar FROM people ORDER BY id".into(),
+        QueryOptions::new(300),
+    );
+    let first = cursor.next_page().await.expect("page").expect("page");
+    let columns: Arc<[ColumnMeta]> = Arc::clone(&first.columns);
+    let loaded = Arc::new(first.rows);
+
+    let out = fx.path.with_file_name("out.csv");
+    let summary = export_csv(out.clone(), columns, loaded, Some(Arc::new(Mutex::new(cursor))))
+        .await
+        .expect("export");
+    assert_eq!(summary.rows_written, ROWS as u64);
+    assert!(summary.cursor_drained);
+
+    let text = std::fs::read_to_string(&out).expect("read csv");
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("id,name,avatar"));
+    assert_eq!(lines.next(), Some("1,person 1,0xcafe"));
+    assert_eq!(lines.next(), Some("2,person 2,"));
+    assert_eq!(text.lines().count(), ROWS as usize + 1);
+}
+
+#[tokio::test]
+async fn engine_round_trip_over_channels() {
+    let fx = fixture().await;
+    let (handle, mut events) = engine::spawn(500);
+    async fn next(events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Event {
+        tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await
+            .expect("event in time")
+            .expect("engine alive")
+    }
+
+    handle
+        .send(Request::Connect(ConnectionConfig::Sqlite {
+            path: fx.path.clone(),
+        }))
+        .expect("send");
+    match next(&mut events).await {
+        Event::Connected { tables, .. } => assert_eq!(tables.len(), 2),
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    handle
+        .send(Request::Execute {
+            id: 7,
+            sql: "SELECT * FROM people".into(),
+        })
+        .expect("send");
+    match next(&mut events).await {
+        Event::Page { id: 7, page } => {
+            assert_eq!(page.rows.len(), 500);
+            assert!(!page.done);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    handle.send(Request::FetchMore { id: 7 }).expect("send");
+    match next(&mut events).await {
+        Event::Page { id: 7, page } => assert_eq!(page.rows.len(), 500),
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    handle.send(Request::Cancel { id: 7 }).expect("send");
+    assert!(matches!(next(&mut events).await, Event::QueryCancelled { id: 7 }));
+}

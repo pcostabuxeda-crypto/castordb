@@ -1,0 +1,23 @@
+[package]
+name = "castordb-core"
+description = "Database drivers, schema introspection and paged query execution for CastorDB"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "castordb_core"
+
+[dependencies]
+async-trait.workspace = true
+csv.workspace = true
+futures-util.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["time"] }

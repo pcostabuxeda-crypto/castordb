@@ -1,0 +1,174 @@
+use std::path::Path;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteQueryResult, SqliteRow};
+use sqlx::{Row as _, Sqlite, TypeInfo, ValueRef};
+
+use super::DatabaseDriver;
+use crate::config::DriverKind;
+use crate::error::DbError;
+use crate::query::{self, QueryCursor, QueryOptions, RowCodec};
+use crate::types::{ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
+
+const MAX_CONNECTIONS: u32 = 4;
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+
+const CODEC: RowCodec<Sqlite> = RowCodec {
+    decode_row,
+    rows_affected,
+};
+
+/// Driver for local SQLite files.
+pub struct SqliteDriver {
+    pool: SqlitePool,
+    label: String,
+}
+
+impl SqliteDriver {
+    /// Opens an existing SQLite file. The journal mode is left untouched so
+    /// that opening a database never changes it on disk.
+    pub async fn open(path: &Path) -> Result<Self, DbError> {
+        if !tokio::fs::try_exists(path).await? {
+            return Err(DbError::FileNotFound(path.to_path_buf()));
+        }
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(false);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(MAX_CONNECTIONS)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
+            .connect_with(options)
+            .await?;
+        let label = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        Ok(Self { pool, label })
+    }
+}
+
+#[async_trait]
+impl DatabaseDriver for SqliteDriver {
+    fn kind(&self) -> DriverKind {
+        DriverKind::Sqlite
+    }
+
+    fn label(&self) -> &str {
+        &self.label
+    }
+
+    async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {
+        let rows = sqlx::query(
+            "SELECT name, type FROM sqlite_master \
+             WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
+             ORDER BY name COLLATE NOCASE",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                let name: String = row.try_get_unchecked(0)?;
+                let kind: String = row.try_get_unchecked(1)?;
+                Ok(TableInfo {
+                    table: TableRef { schema: None, name },
+                    kind: if kind == "view" {
+                        TableKind::View
+                    } else {
+                        TableKind::Table
+                    },
+                })
+            })
+            .collect()
+    }
+
+    async fn list_columns(&self, table: &TableRef) -> Result<Vec<ColumnInfo>, DbError> {
+        let rows = sqlx::query(r#"SELECT name, type, "notnull", pk FROM pragma_table_info(?1)"#)
+            .bind(&table.name)
+            .fetch_all(&self.pool)
+            .await?;
+
+        rows.iter()
+            .map(|row| {
+                let not_null: i64 = row.try_get_unchecked(2)?;
+                let pk_position: i64 = row.try_get_unchecked(3)?;
+                Ok(ColumnInfo {
+                    name: row.try_get_unchecked(0)?,
+                    data_type: row.try_get_unchecked(1)?,
+                    nullable: not_null == 0,
+                    primary_key: pk_position > 0,
+                })
+            })
+            .collect()
+    }
+
+    fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor {
+        let (tx, cursor) = QueryCursor::channel(options.cancel.clone());
+        let pool = self.pool.clone();
+        tokio::spawn(async move {
+            let QueryOptions { page_size, cancel } = options;
+            let result = async {
+                let mut conn = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(DbError::Cancelled),
+                    conn = pool.acquire() => conn.map_err(DbError::from)?,
+                };
+                // Dropping the row stream stops SQLite between two rows. A single
+                // long `step` (e.g. a huge sort) runs to completion in the worker
+                // thread, but its rows are discarded.
+                query::run_query::<Sqlite>(&mut conn, &sql, page_size, &tx, &cancel, &CODEC).await
+            }
+            .await;
+            query::report_failure(&tx, result).await;
+        });
+        cursor
+    }
+
+    async fn close(&self) {
+        self.pool.close().await;
+    }
+}
+
+/// SQLite is dynamically typed: decode each value by its *storage class*,
+/// not by the declared column type.
+fn decode_row(row: &SqliteRow) -> Result<Row, DbError> {
+    (0..row.len()).map(|index| decode_value(row, index)).collect()
+}
+
+fn decode_value(row: &SqliteRow, index: usize) -> Result<Value, DbError> {
+    let raw = row.try_get_raw(index)?;
+    if raw.is_null() {
+        return Ok(Value::Null);
+    }
+    let storage = StorageClass::of(raw.type_info().name());
+    let value = match storage {
+        StorageClass::Integer => Value::Int(row.try_get_unchecked(index)?),
+        StorageClass::Real => Value::Float(row.try_get_unchecked(index)?),
+        StorageClass::Blob => Value::Bytes(row.try_get_unchecked(index)?),
+        StorageClass::Text => Value::Text(row.try_get_unchecked(index)?),
+    };
+    Ok(value)
+}
+
+fn rows_affected(result: &SqliteQueryResult) -> u64 {
+    result.rows_affected()
+}
+
+enum StorageClass {
+    Integer,
+    Real,
+    Text,
+    Blob,
+}
+
+impl StorageClass {
+    fn of(type_name: &str) -> Self {
+        match type_name {
+            "INTEGER" | "BOOLEAN" => Self::Integer,
+            "REAL" | "NUMERIC" => Self::Real,
+            "BLOB" => Self::Blob,
+            _ => Self::Text,
+        }
+    }
+}

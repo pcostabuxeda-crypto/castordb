@@ -1,0 +1,367 @@
+//! Asynchronous façade used by front-ends.
+//!
+//! The UI never awaits database work: it sends [`Request`]s through an
+//! [`EngineHandle`] and receives [`Event`]s on a channel. Each request is
+//! handled by a short-lived tokio task, so a slow query never blocks
+//! introspection, cancellation or the UI thread.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use tokio::sync::{mpsc, Mutex};
+use tokio_util::sync::CancellationToken;
+
+use crate::config::{ConnectionConfig, DriverKind};
+use crate::driver::{self, DatabaseDriver};
+use crate::error::DbError;
+use crate::export;
+use crate::query::{QueryCursor, QueryOptions};
+use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableRef};
+
+/// Identifier chosen by the front-end for each query it runs. Events of stale
+/// queries can be recognised and ignored with it.
+pub type QueryId = u64;
+
+#[derive(Debug, Clone)]
+pub enum Request {
+    /// Connects, replacing (and closing) any current connection.
+    Connect(ConnectionConfig),
+    Disconnect,
+    /// Lists tables again (e.g. after running DDL).
+    RefreshTables,
+    LoadColumns(TableRef),
+    /// Runs `sql`; the first page is sent automatically. Starting a query
+    /// cancels the previous one.
+    Execute {
+        id: QueryId,
+        sql: String,
+    },
+    /// Asks for the next page of query `id`.
+    FetchMore {
+        id: QueryId,
+    },
+    Cancel {
+        id: QueryId,
+    },
+    /// Writes `loaded` rows plus the rest of query `id` (if still open) to CSV.
+    ExportCsv {
+        id: QueryId,
+        path: PathBuf,
+        columns: Arc<[ColumnMeta]>,
+        loaded: Arc<Vec<Row>>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum Event {
+    Connected {
+        kind: DriverKind,
+        label: String,
+        tables: Vec<TableInfo>,
+    },
+    ConnectFailed(String),
+    Disconnected,
+    Tables(Vec<TableInfo>),
+    TablesFailed(String),
+    Columns {
+        table: TableRef,
+        columns: Vec<ColumnInfo>,
+    },
+    ColumnsFailed {
+        table: TableRef,
+        error: String,
+    },
+    /// A page of query `id`. `Arc` keeps cloning cheap for UI message types.
+    Page {
+        id: QueryId,
+        page: Arc<Page>,
+    },
+    QueryFailed {
+        id: QueryId,
+        error: String,
+    },
+    QueryCancelled {
+        id: QueryId,
+    },
+    ExportFinished {
+        id: QueryId,
+        path: PathBuf,
+        rows_written: u64,
+        cursor_drained: bool,
+    },
+    ExportFailed {
+        id: QueryId,
+        error: String,
+    },
+}
+
+/// Error returned when the engine task is gone.
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[error("the database engine has stopped")]
+pub struct EngineClosed;
+
+/// Cheap, cloneable sender of requests to the engine.
+#[derive(Debug, Clone)]
+pub struct EngineHandle {
+    requests: mpsc::UnboundedSender<Request>,
+}
+
+impl EngineHandle {
+    pub fn send(&self, request: Request) -> Result<(), EngineClosed> {
+        self.requests.send(request).map_err(|_| EngineClosed)
+    }
+}
+
+/// Starts the engine on the current tokio runtime.
+///
+/// The engine stops when every [`EngineHandle`] has been dropped.
+pub fn spawn(page_size: usize) -> (EngineHandle, mpsc::UnboundedReceiver<Event>) {
+    let (request_tx, request_rx) = mpsc::unbounded_channel();
+    let (event_tx, event_rx) = mpsc::unbounded_channel();
+    let engine = Engine {
+        events: event_tx,
+        page_size,
+        driver: None,
+        generation: 0,
+        active: None,
+    };
+    tokio::spawn(engine.run(request_rx));
+    (EngineHandle { requests: request_tx }, event_rx)
+}
+
+type SharedCursor = Arc<Mutex<QueryCursor>>;
+
+struct ActiveQuery {
+    id: QueryId,
+    cursor: SharedCursor,
+    cancel: CancellationToken,
+}
+
+/// Results of background tasks that must update engine state.
+enum Internal {
+    Connected {
+        generation: u64,
+        result: Result<(Arc<dyn DatabaseDriver>, Vec<TableInfo>), DbError>,
+    },
+}
+
+struct Engine {
+    events: mpsc::UnboundedSender<Event>,
+    page_size: usize,
+    driver: Option<Arc<dyn DatabaseDriver>>,
+    /// Bumped on every connect/disconnect so late connection results are dropped.
+    generation: u64,
+    active: Option<ActiveQuery>,
+}
+
+impl Engine {
+    async fn run(mut self, mut requests: mpsc::UnboundedReceiver<Request>) {
+        let (internal_tx, mut internal_rx) = mpsc::unbounded_channel();
+        loop {
+            tokio::select! {
+                request = requests.recv() => match request {
+                    Some(request) => self.handle(request, &internal_tx),
+                    None => break,
+                },
+                Some(internal) = internal_rx.recv() => self.handle_internal(internal),
+            }
+        }
+        self.cancel_active();
+        if let Some(driver) = self.driver.take() {
+            driver.close().await;
+        }
+    }
+
+    fn handle(&mut self, request: Request, internal: &mpsc::UnboundedSender<Internal>) {
+        match request {
+            Request::Connect(config) => self.connect(config, internal.clone()),
+            Request::Disconnect => {
+                self.drop_connection();
+                self.emit(Event::Disconnected);
+            }
+            Request::RefreshTables => self.refresh_tables(),
+            Request::LoadColumns(table) => self.load_columns(table),
+            Request::Execute { id, sql } => self.execute(id, sql),
+            Request::FetchMore { id } => {
+                if let Some(active) = self.active.as_ref().filter(|active| active.id == id) {
+                    tokio::spawn(fetch_page(id, Arc::clone(&active.cursor), self.events.clone()));
+                }
+            }
+            Request::Cancel { id } => {
+                if self.active.as_ref().is_some_and(|active| active.id == id) {
+                    self.cancel_active();
+                    self.emit(Event::QueryCancelled { id });
+                }
+            }
+            Request::ExportCsv {
+                id,
+                path,
+                columns,
+                loaded,
+            } => {
+                let cursor = self
+                    .active
+                    .as_ref()
+                    .filter(|active| active.id == id)
+                    .map(|active| Arc::clone(&active.cursor));
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let event = match export::export_csv(path.clone(), columns, loaded, cursor).await {
+                        Ok(summary) => Event::ExportFinished {
+                            id,
+                            path,
+                            rows_written: summary.rows_written,
+                            cursor_drained: summary.cursor_drained,
+                        },
+                        Err(error) => Event::ExportFailed {
+                            id,
+                            error: error.to_string(),
+                        },
+                    };
+                    let _ = events.send(event);
+                });
+            }
+        }
+    }
+
+    fn handle_internal(&mut self, internal: Internal) {
+        match internal {
+            Internal::Connected { generation, result } => {
+                if generation != self.generation {
+                    // Superseded by a newer connect/disconnect request.
+                    if let Ok((driver, _)) = result {
+                        tokio::spawn(async move { driver.close().await });
+                    }
+                    return;
+                }
+                match result {
+                    Ok((driver, tables)) => {
+                        self.emit(Event::Connected {
+                            kind: driver.kind(),
+                            label: driver.label().to_owned(),
+                            tables,
+                        });
+                        self.driver = Some(driver);
+                    }
+                    Err(error) => self.emit(Event::ConnectFailed(error.to_string())),
+                }
+            }
+        }
+    }
+
+    fn connect(&mut self, config: ConnectionConfig, internal: mpsc::UnboundedSender<Internal>) {
+        self.drop_connection();
+        let generation = self.generation;
+        tokio::spawn(async move {
+            let result = async {
+                let driver = driver::connect(&config).await?;
+                let tables = driver.list_tables().await?;
+                Ok::<_, DbError>((driver, tables))
+            }
+            .await;
+            // The engine may already be gone; nothing to do then.
+            let _ = internal.send(Internal::Connected { generation, result });
+        });
+    }
+
+    fn drop_connection(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.cancel_active();
+        if let Some(driver) = self.driver.take() {
+            tokio::spawn(async move { driver.close().await });
+        }
+    }
+
+    fn refresh_tables(&self) {
+        let Some(driver) = self.driver.clone() else {
+            self.emit(Event::TablesFailed(DbError::NotConnected.to_string()));
+            return;
+        };
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            let event = match driver.list_tables().await {
+                Ok(tables) => Event::Tables(tables),
+                Err(error) => Event::TablesFailed(error.to_string()),
+            };
+            let _ = events.send(event);
+        });
+    }
+
+    fn load_columns(&self, table: TableRef) {
+        let Some(driver) = self.driver.clone() else {
+            self.emit(Event::ColumnsFailed {
+                table,
+                error: DbError::NotConnected.to_string(),
+            });
+            return;
+        };
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            let event = match driver.list_columns(&table).await {
+                Ok(columns) => Event::Columns { table, columns },
+                Err(error) => Event::ColumnsFailed {
+                    table,
+                    error: error.to_string(),
+                },
+            };
+            let _ = events.send(event);
+        });
+    }
+
+    fn execute(&mut self, id: QueryId, sql: String) {
+        self.cancel_active();
+        let Some(driver) = self.driver.as_ref() else {
+            self.emit(Event::QueryFailed {
+                id,
+                error: DbError::NotConnected.to_string(),
+            });
+            return;
+        };
+        let cancel = CancellationToken::new();
+        let options = QueryOptions {
+            page_size: self.page_size,
+            cancel: cancel.clone(),
+        };
+        let cursor = Arc::new(Mutex::new(driver.execute(sql, options)));
+        tokio::spawn(fetch_page(id, Arc::clone(&cursor), self.events.clone()));
+        self.active = Some(ActiveQuery { id, cursor, cancel });
+    }
+
+    fn cancel_active(&mut self) {
+        if let Some(active) = self.active.take() {
+            active.cancel.cancel();
+        }
+    }
+
+    fn emit(&self, event: Event) {
+        // A closed channel means the front-end is shutting down.
+        let _ = self.events.send(event);
+    }
+}
+
+async fn fetch_page(id: QueryId, cursor: SharedCursor, events: mpsc::UnboundedSender<Event>) {
+    let mut cursor = cursor.lock().await;
+    let event = match cursor.next_page().await {
+        Ok(Some(page)) => Event::Page {
+            id,
+            page: Arc::new(page),
+        },
+        // Already exhausted (e.g. drained by an export): report an empty last page.
+        Ok(None) => Event::Page {
+            id,
+            page: Arc::new(Page {
+                columns: Arc::clone(cursor.columns()),
+                rows: Vec::new(),
+                done: true,
+                rows_affected: None,
+            }),
+        },
+        // The engine already reported the cancellation.
+        Err(DbError::Cancelled) => return,
+        Err(error) => Event::QueryFailed {
+            id,
+            error: error.to_string(),
+        },
+    };
+    let _ = events.send(event);
+}

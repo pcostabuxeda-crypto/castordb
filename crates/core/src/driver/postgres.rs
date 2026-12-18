@@ -1,0 +1,233 @@
+//! PostgreSQL driver.
+//!
+//! MVP scope: connection, introspection of `information_schema`, raw-SQL
+//! execution streamed in pages, and server-side cancellation through
+//! `pg_cancel_backend`. Planned next: server-side cursors
+//! (`DECLARE ... CURSOR` + `FETCH n`) so that the server, not the TCP buffer,
+//! holds back the rows of huge results.
+
+use std::str::FromStr;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgQueryResult, PgRow};
+use sqlx::{Postgres, Row as _, TypeInfo, ValueRef};
+use tokio_util::sync::CancellationToken;
+
+use super::DatabaseDriver;
+use crate::config::DriverKind;
+use crate::error::DbError;
+use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
+use crate::types::{ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
+
+const MAX_CONNECTIONS: u32 = 4;
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+const APPLICATION_NAME: &str = "castordb";
+
+const CODEC: RowCodec<Postgres> = RowCodec {
+    decode_row,
+    rows_affected,
+};
+
+/// Driver for PostgreSQL servers.
+pub struct PostgresDriver {
+    pool: PgPool,
+    label: String,
+}
+
+impl PostgresDriver {
+    pub async fn connect(url: &str) -> Result<Self, DbError> {
+        let options = PgConnectOptions::from_str(url)?.application_name(APPLICATION_NAME);
+        // Built before connecting so the password never reaches the label.
+        let label = format!(
+            "{}@{}:{}/{}",
+            options.get_username(),
+            options.get_host(),
+            options.get_port(),
+            options.get_database().unwrap_or("postgres"),
+        );
+        let pool = PgPoolOptions::new()
+            .max_connections(MAX_CONNECTIONS)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
+            .connect_with(options)
+            .await?;
+        Ok(Self { pool, label })
+    }
+}
+
+#[async_trait]
+impl DatabaseDriver for PostgresDriver {
+    fn kind(&self) -> DriverKind {
+        DriverKind::Postgres
+    }
+
+    fn label(&self) -> &str {
+        &self.label
+    }
+
+    async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {
+        let rows = sqlx::query(
+            "SELECT table_schema::text, table_name::text, table_type::text \
+             FROM information_schema.tables \
+             WHERE table_schema NOT IN ('pg_catalog', 'information_schema') \
+               AND table_schema NOT LIKE 'pg_toast%' \
+             ORDER BY table_schema, table_name",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                let schema: String = row.try_get(0)?;
+                let name: String = row.try_get(1)?;
+                let table_type: String = row.try_get(2)?;
+                Ok(TableInfo {
+                    table: TableRef {
+                        schema: Some(schema),
+                        name,
+                    },
+                    kind: if table_type == "VIEW" {
+                        TableKind::View
+                    } else {
+                        TableKind::Table
+                    },
+                })
+            })
+            .collect()
+    }
+
+    async fn list_columns(&self, table: &TableRef) -> Result<Vec<ColumnInfo>, DbError> {
+        let schema = table.schema.as_deref().unwrap_or("public");
+        let rows = sqlx::query(
+            "SELECT c.column_name::text, c.data_type::text, (c.is_nullable = 'YES') AS nullable, \
+                    EXISTS ( \
+                        SELECT 1 FROM information_schema.table_constraints tc \
+                        JOIN information_schema.key_column_usage k \
+                          ON k.constraint_schema = tc.constraint_schema \
+                         AND k.constraint_name = tc.constraint_name \
+                        WHERE tc.constraint_type = 'PRIMARY KEY' \
+                          AND tc.table_schema = c.table_schema \
+                          AND tc.table_name = c.table_name \
+                          AND k.column_name = c.column_name \
+                    ) AS primary_key \
+             FROM information_schema.columns c \
+             WHERE c.table_schema = $1 AND c.table_name = $2 \
+             ORDER BY c.ordinal_position",
+        )
+        .bind(schema)
+        .bind(&table.name)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                Ok(ColumnInfo {
+                    name: row.try_get(0)?,
+                    data_type: row.try_get(1)?,
+                    nullable: row.try_get(2)?,
+                    primary_key: row.try_get(3)?,
+                })
+            })
+            .collect()
+    }
+
+    fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor {
+        let (tx, cursor) = QueryCursor::channel(options.cancel.clone());
+        let pool = self.pool.clone();
+        tokio::spawn(async move {
+            let QueryOptions { page_size, cancel } = options;
+            let result = run(&pool, &sql, page_size, &tx, &cancel).await;
+            query::report_failure(&tx, result).await;
+        });
+        cursor
+    }
+
+    async fn close(&self) {
+        self.pool.close().await;
+    }
+}
+
+async fn run(
+    pool: &PgPool,
+    sql: &str,
+    page_size: usize,
+    tx: &PageSender,
+    cancel: &CancellationToken,
+) -> Result<(), DbError> {
+    let mut conn = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(DbError::Cancelled),
+        conn = pool.acquire() => conn?,
+    };
+    let backend_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *conn)
+        .await?;
+
+    let result = query::run_query::<Postgres>(&mut conn, sql, page_size, tx, cancel, &CODEC).await;
+
+    if result.as_ref().is_err_and(DbError::is_cancelled) {
+        // Dropping the stream only stops reading on our side: ask the server
+        // to abort the statement too, from another pooled connection.
+        // Best effort: if this fails the statement simply runs to completion.
+        let _ = sqlx::query("SELECT pg_cancel_backend($1)")
+            .bind(backend_pid)
+            .execute(pool)
+            .await;
+    }
+    result
+}
+
+/// Raw SQL uses the simple query protocol, so every value arrives in text
+/// format: native types are parsed, everything else is kept as text.
+fn decode_row(row: &PgRow) -> Result<Row, DbError> {
+    (0..row.len()).map(|index| decode_value(row, index)).collect()
+}
+
+fn decode_value(row: &PgRow, index: usize) -> Result<Value, DbError> {
+    let raw = row.try_get_raw(index)?;
+    if raw.is_null() {
+        return Ok(Value::Null);
+    }
+    let kind = PgKind::of(raw.type_info().name());
+    let value = match kind {
+        PgKind::Bool => Value::Bool(row.try_get_unchecked(index)?),
+        PgKind::Int2 => Value::Int(i64::from(row.try_get_unchecked::<i16, _>(index)?)),
+        PgKind::Int4 => Value::Int(i64::from(row.try_get_unchecked::<i32, _>(index)?)),
+        PgKind::Int8 => Value::Int(row.try_get_unchecked(index)?),
+        PgKind::Float4 => Value::Float(f64::from(row.try_get_unchecked::<f32, _>(index)?)),
+        PgKind::Float8 => Value::Float(row.try_get_unchecked(index)?),
+        PgKind::Bytea => Value::Bytes(row.try_get_unchecked(index)?),
+        PgKind::Other => Value::Text(row.try_get_unchecked(index)?),
+    };
+    Ok(value)
+}
+
+fn rows_affected(result: &PgQueryResult) -> u64 {
+    result.rows_affected()
+}
+
+enum PgKind {
+    Bool,
+    Int2,
+    Int4,
+    Int8,
+    Float4,
+    Float8,
+    Bytea,
+    Other,
+}
+
+impl PgKind {
+    fn of(type_name: &str) -> Self {
+        match type_name {
+            "BOOL" => Self::Bool,
+            "INT2" => Self::Int2,
+            "INT4" => Self::Int4,
+            "INT8" => Self::Int8,
+            "FLOAT4" => Self::Float4,
+            "FLOAT8" => Self::Float8,
+            "BYTEA" => Self::Bytea,
+            _ => Self::Other,
+        }
+    }
+}
