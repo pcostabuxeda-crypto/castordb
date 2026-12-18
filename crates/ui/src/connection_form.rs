@@ -67,6 +67,29 @@ impl Default for ConnectionForm {
 }
 
 impl ConnectionForm {
+    /// A form for a SQLite file (dropped on the window or given on the command line).
+    pub fn from_sqlite_path(path: PathBuf) -> Self {
+        Self {
+            kind: DriverKind::Sqlite,
+            sqlite_path: path.display().to_string(),
+            ..Self::default()
+        }
+    }
+
+    /// A form filled from a PostgreSQL configuration (e.g. a command-line URL).
+    pub fn from_postgres(config: PostgresConfig) -> Self {
+        Self {
+            kind: DriverKind::Postgres,
+            host: config.host,
+            port: config.port.to_string(),
+            database: config.database,
+            user: config.user,
+            password: config.password.unwrap_or_default(),
+            ssl_mode: config.ssl_mode,
+            ..Self::default()
+        }
+    }
+
     pub fn from_profile(profile: &Profile) -> Self {
         let mut form = Self {
             profile_id: Some(profile.id.clone()),

@@ -3,7 +3,7 @@
 
 use castordb_core::{ColumnInfo, DriverKind, TableInfo, TableKind};
 use iced::widget::{button, column, container, row, rule, scrollable, space, text, Column};
-use iced::{Element, Fill, Padding};
+use iced::{Element, Fill, Font, Padding};
 
 use crate::app::Message;
 use crate::connection_form::ConnectionForm;
@@ -93,8 +93,14 @@ impl<'a> SidebarView<'a> {
         .spacing(4)
         .align_y(iced::Center);
 
+        let sample = button(text("Open sample SQLite DB").size(12))
+            .style(button::secondary)
+            .width(Fill)
+            .on_press_maybe((!busy).then_some(Message::OpenSample));
+
         column![
             header,
+            sample,
             self.saved_list(),
             form,
             session,
@@ -172,21 +178,24 @@ fn table_tree(tables: &[TableNode]) -> Element<'_, Message> {
     if tables.is_empty() {
         return space().into();
     }
-    let mut list = Column::new().spacing(1).padding([0, 8]);
+    let hint = text("Click a table to preview its rows; + shows its columns.").size(11);
+    let mut list = Column::new().spacing(1).padding([0, 4]).push(hint);
     for (index, node) in tables.iter().enumerate() {
         let marker = if node.expanded { "-" } else { "+" };
         let suffix = match node.info.kind {
             TableKind::View => "  (view)",
             TableKind::Table => "",
         };
-        let label = format!("{marker} {}{suffix}", node.info.table.display_name());
-        list = list.push(
-            button(text(label).size(13))
-                .style(button::text)
-                .padding([2, 4])
-                .width(Fill)
-                .on_press(Message::ToggleTable(index)),
-        );
+        let expand = button(text(marker).size(13).font(Font::MONOSPACE))
+            .style(button::text)
+            .padding([2, 4])
+            .on_press(Message::ToggleTable(index));
+        let open = button(text(format!("{}{suffix}", node.info.table.display_name())).size(13))
+            .style(button::text)
+            .padding([2, 4])
+            .width(Fill)
+            .on_press(Message::OpenTable(index));
+        list = list.push(row![expand, open].align_y(iced::Center));
         if node.expanded {
             list = list.push(container(columns_view(&node.columns)).padding(Padding {
                 top: 0.0,

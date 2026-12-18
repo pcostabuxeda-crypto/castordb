@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use castordb_core::engine::QueryId;
-use castordb_core::Page;
+use castordb_core::{Page, TableRef};
 use iced::widget::text_editor::{self, Binding, KeyPress};
 use iced::widget::{button, column, row, rule, space, text, text_editor as editor_widget};
 use iced::{Element, Font, Task};
@@ -38,6 +38,9 @@ pub struct QueryTab {
     pub query: Option<QueryId>,
     pub status: QueryStatus,
     pub exporting: bool,
+    /// Set when the tab was opened by clicking a table, so clicking the same
+    /// table again reuses it.
+    pub preview_of: Option<TableRef>,
 }
 
 impl QueryTab {
@@ -49,7 +52,13 @@ impl QueryTab {
             query: None,
             status: QueryStatus::Idle,
             exporting: false,
+            preview_of: None,
         }
+    }
+
+    /// Nothing typed and nothing run: can be reused instead of opening a tab.
+    pub fn is_blank(&self) -> bool {
+        self.query.is_none() && self.editor.text().trim().is_empty()
     }
 
     pub fn is_busy(&self) -> bool {
@@ -101,21 +110,19 @@ impl QueryTab {
                 rows_affected,
             } => {
                 let rows = self.grid.row_count();
-                let more = if self.grid.is_loading() {
-                    " (loading more…)"
+                let time = format_duration(*elapsed);
+                let has_result_set = !self.grid.columns().is_empty();
+                if self.grid.is_loading() {
+                    format!("{rows} rows loaded, loading more… · first page in {time}")
                 } else if self.grid.has_more() {
-                    " (more available)"
+                    format!("{rows} rows loaded, more available (scroll down) · first page in {time}")
+                } else if !has_result_set {
+                    // DML or DDL: no rows to show, report what changed.
+                    let affected = rows_affected.unwrap_or(0);
+                    format!("{affected} {} affected · {time}", plural(affected, "row"))
                 } else {
-                    ""
-                };
-                let affected = match rows_affected {
-                    Some(n) if *n > 0 => format!(" · {n} rows affected"),
-                    _ => String::new(),
-                };
-                format!(
-                    "{rows} rows{more}{affected} · first page in {} ms",
-                    elapsed.as_millis()
-                )
+                    format!("{rows} {} · {time}", plural(rows as u64, "row"))
+                }
             }
             QueryStatus::Failed(error) => format!("Error: {error}"),
             QueryStatus::Cancelled => String::from("Cancelled"),
@@ -146,7 +153,7 @@ impl QueryTab {
                 .style(button::danger)
                 .on_press_maybe(self.is_busy().then_some(Message::Cancel)),
             space().width(16),
-            button(text("Copy cell").size(13))
+            button(text("Copy").size(13))
                 .style(button::secondary)
                 .on_press(Message::CopyCell),
             button(text("Export CSV").size(13))
@@ -166,11 +173,97 @@ impl QueryTab {
     }
 }
 
+/// `850 ms` below a second, `1.25 s` above.
+fn format_duration(duration: Duration) -> String {
+    let millis = duration.as_millis();
+    if millis < 1000 {
+        format!("{millis} ms")
+    } else {
+        format!("{:.2} s", duration.as_secs_f64())
+    }
+}
+
+fn plural(count: u64, word: &str) -> String {
+    if count == 1 {
+        word.to_owned()
+    } else {
+        format!("{word}s")
+    }
+}
+
 /// The run shortcuts work inside the editor too; every other key keeps its
 /// default editing behaviour.
 fn editor_key_binding(key_press: KeyPress) -> Option<Binding<Message>> {
     match run_shortcut(&key_press.key, key_press.modifiers) {
         Some(scope) => Some(Binding::Custom(Message::Run(scope))),
         None => Binding::from_key_press(key_press),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use castordb_core::{ColumnMeta, Value};
+
+    fn ready(tab: &mut QueryTab, page: Page) {
+        tab.status = QueryStatus::Running {
+            started: Instant::now(),
+        };
+        tab.on_page(Arc::new(page));
+        if let QueryStatus::Ready { elapsed, .. } = &mut tab.status {
+            *elapsed = Duration::from_millis(42);
+        }
+    }
+
+    #[test]
+    fn status_reports_rows_and_time() {
+        let mut tab = QueryTab::new(1);
+        let columns: Arc<[ColumnMeta]> = Arc::from(vec![ColumnMeta {
+            name: "n".into(),
+            type_name: "INTEGER".into(),
+        }]);
+        ready(
+            &mut tab,
+            Page {
+                columns: Arc::clone(&columns),
+                rows: vec![vec![Value::Int(1)], vec![Value::Int(2)]],
+                done: true,
+                rows_affected: Some(0),
+            },
+        );
+        assert_eq!(tab.status_text(), "2 rows · 42 ms");
+
+        let _ = tab.grid.reset();
+        ready(
+            &mut tab,
+            Page {
+                columns: Arc::from(Vec::new()),
+                rows: Vec::new(),
+                done: true,
+                rows_affected: Some(1),
+            },
+        );
+        assert_eq!(tab.status_text(), "1 row affected · 42 ms");
+
+        let _ = tab.grid.reset();
+        ready(
+            &mut tab,
+            Page {
+                columns,
+                rows: vec![vec![Value::Int(1)]; 500],
+                done: false,
+                rows_affected: None,
+            },
+        );
+        assert_eq!(
+            tab.status_text(),
+            "500 rows loaded, more available (scroll down) · first page in 42 ms"
+        );
+    }
+
+    #[test]
+    fn durations_are_readable() {
+        assert_eq!(format_duration(Duration::from_millis(850)), "850 ms");
+        assert_eq!(format_duration(Duration::from_millis(1250)), "1.25 s");
     }
 }

@@ -5,20 +5,24 @@
 //! [`Event`]s through a subscription. File dialogs and the clipboard run as
 //! Iced tasks, so the UI thread is never blocked.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
+use castordb_core::sample::SAMPLE_FILE_NAME;
+use castordb_core::PostgresConfig;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::scrollable::{Direction, Scrollbar, Viewport};
 use iced::widget::text_editor;
 use iced::widget::{button, column, container, row, rule, scrollable, text, Row};
-use iced::{Element, Fill, Subscription, Task, Theme};
+use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 
 use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::editor::{self, RunScope};
+use crate::grid::Selection;
 use crate::profiles::{self, Profile, ProfileStore};
 use crate::query_tab::QueryTab;
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
@@ -36,6 +40,8 @@ pub enum Message {
     BrowseSqlite,
     SqliteFilePicked(Option<PathBuf>),
     Connect,
+    OpenSample,
+    FileDropped(PathBuf),
     StoredPasswordLoaded(Result<Option<String>, String>),
     Disconnect,
     ToggleConnectionForm,
@@ -53,6 +59,7 @@ pub enum Message {
 
     RefreshTables,
     ToggleTable(usize),
+    OpenTable(usize),
 
     NewTab,
     SelectTab(usize),
@@ -65,7 +72,7 @@ pub enum Message {
 
     GridScrolled(Viewport),
     LoadMore,
-    CellClicked(usize, usize),
+    GridSelect(Selection),
     CopyCell,
     ExportCsv,
     /// The chosen file, for the query that was shown when export started.
@@ -87,10 +94,47 @@ pub struct App {
     next_tab_number: u32,
     next_query_id: QueryId,
     notice: Option<String>,
+    /// What to open once the engine is ready (from the command line).
+    startup: Option<Startup>,
+}
+
+/// A database given on the command line: `castordb file.db` or
+/// `castordb postgres://user@host/db`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Startup {
+    Sqlite(PathBuf),
+    Postgres(PostgresConfig),
+}
+
+impl Startup {
+    pub fn parse(argument: &OsStr) -> Result<Self, String> {
+        let text = argument.to_string_lossy();
+        if text.starts_with("postgres://") || text.starts_with("postgresql://") {
+            PostgresConfig::from_url(&text)
+                .map(Self::Postgres)
+                .map_err(|error| error.to_string())
+        } else {
+            Ok(Self::Sqlite(PathBuf::from(argument)))
+        }
+    }
 }
 
 impl App {
+    /// Boot function: opens the database named on the command line, if any.
     pub fn new() -> (Self, Task<Message>) {
+        let (startup, notice) = match std::env::args_os().nth(1).map(|arg| Startup::parse(&arg)) {
+            Some(Ok(startup)) => (Some(startup), None),
+            Some(Err(error)) => (None, Some(error)),
+            None => (None, None),
+        };
+        let (mut app, task) = Self::with_startup(startup);
+        if notice.is_some() {
+            app.notice = notice;
+        }
+        (app, task)
+    }
+
+    pub fn with_startup(startup: Option<Startup>) -> (Self, Task<Message>) {
         let (store, notice) = match ProfileStore::default_location() {
             Ok(store) => (Some(store), None),
             Err(error) => (None, Some(format!("Saved connections unavailable: {error}"))),
@@ -116,6 +160,7 @@ impl App {
             next_tab_number: 2,
             next_query_id: 1,
             notice,
+            startup,
         };
         (app, load)
     }
@@ -135,6 +180,7 @@ impl App {
         Subscription::batch([
             Subscription::run(engine_events),
             keyboard::listen().filter_map(global_shortcut),
+            event::listen_with(dropped_file),
         ])
     }
 
@@ -155,8 +201,18 @@ impl App {
         match message {
             Message::EngineReady(handle) => {
                 self.engine = Some(handle);
-                Task::none()
+                match self.startup.take() {
+                    Some(Startup::Sqlite(path)) => self.open_sqlite_file(path),
+                    Some(Startup::Postgres(config)) => {
+                        self.form = ConnectionForm::from_postgres(config);
+                        self.connect()
+                    }
+                    None => Task::none(),
+                }
             }
+            Message::FileDropped(path) => self.open_sqlite_file(path),
+            Message::OpenSample => self.open_sample(),
+            Message::OpenTable(index) => self.open_table(index),
             Message::Engine(event) => self.on_engine_event(event),
 
             Message::Form(message) => {
@@ -286,16 +342,21 @@ impl App {
                 }
                 Task::none()
             }
-            Message::CellClicked(row, column) => {
-                self.tab_mut().grid.select(row, column);
+            Message::GridSelect(selection) => {
+                self.tab_mut().grid.select(selection);
                 Task::none()
             }
             Message::CopyCell => match self.tab().grid.selected_text() {
-                Some(value) => {
-                    self.notice = Some(String::from("Cell copied to clipboard"));
+                Some((value, what)) => {
+                    self.notice = Some(format!("{what} copied to clipboard"));
                     iced::clipboard::write(value)
                 }
-                None => Task::none(),
+                None => {
+                    self.notice = Some(String::from(
+                        "Click a cell, or a row number for the whole row, then copy",
+                    ));
+                    Task::none()
+                }
             },
             Message::ExportCsv => match self.tab().query {
                 Some(id) => Task::perform(pick_csv_path(), move |path| Message::ExportPathPicked(id, path)),
@@ -321,6 +382,21 @@ impl App {
             Event::ConnectFailed(error) => {
                 self.connection = ConnectionState::Disconnected;
                 self.notice = Some(format!("Connection failed: {error}"));
+            }
+            Event::SamplePrepared {
+                path,
+                created,
+                elapsed,
+            } => {
+                self.notice = Some(if created {
+                    format!(
+                        "Sample database created in {:.1} s at {}",
+                        elapsed.as_secs_f64(),
+                        path.display()
+                    )
+                } else {
+                    String::from("Opening the sample database…")
+                });
             }
             Event::Disconnected => {
                 self.connection = ConnectionState::Disconnected;
@@ -384,6 +460,58 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Connects to a SQLite file given on the command line or dropped on the window.
+    fn open_sqlite_file(&mut self, path: PathBuf) -> Task<Message> {
+        self.form = ConnectionForm::from_sqlite_path(path);
+        self.connect()
+    }
+
+    /// Creates (first time only) and opens the bundled sample database.
+    fn open_sample(&mut self) -> Task<Message> {
+        let Some(path) = sample_path() else {
+            self.notice = Some(String::from(
+                "No data directory is available for the sample database",
+            ));
+            return Task::none();
+        };
+        self.form = ConnectionForm::from_sqlite_path(path.clone());
+        self.form.name = String::from("Sample database");
+        if self.send(Request::OpenSample { path }) {
+            self.connection = ConnectionState::Connecting;
+            self.tables.clear();
+            self.notice = Some(String::from("Preparing the sample database…"));
+        }
+        Task::none()
+    }
+
+    /// Previews a table: reuses its preview tab, or the current tab if it is
+    /// still blank, otherwise opens a new tab, and runs `SELECT *` there.
+    fn open_table(&mut self, index: usize) -> Task<Message> {
+        let Some(table) = self.tables.get(index).map(|node| node.info.table.clone()) else {
+            return Task::none();
+        };
+        let target = match self
+            .tabs
+            .iter()
+            .position(|tab| tab.preview_of.as_ref() == Some(&table))
+        {
+            Some(existing) => existing,
+            None if self.tab().is_blank() => self.active_tab,
+            None => {
+                self.tabs.push(QueryTab::new(self.next_tab_number));
+                self.next_tab_number += 1;
+                self.tabs.len() - 1
+            }
+        };
+        let select = self.select_tab(target);
+        let tab = self.tab_mut();
+        tab.title = table.display_name();
+        tab.editor = text_editor::Content::with_text(&table.preview_sql());
+        tab.preview_of = Some(table);
+        let run = self.execute(RunScope::All);
+        Task::batch([select, run])
     }
 
     fn select_tab(&mut self, index: usize) -> Task<Message> {
@@ -689,6 +817,19 @@ pub fn run_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<RunScop
     }
 }
 
+/// Where the sample database lives: the user's data directory.
+fn sample_path() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "CastorDB").map(|dirs| dirs.data_dir().join(SAMPLE_FILE_NAME))
+}
+
+/// A file dropped on the window is opened as a SQLite database.
+fn dropped_file(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
+        _ => None,
+    }
+}
+
 /// Shortcuts that work when no widget captured the key.
 fn global_shortcut(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
@@ -737,7 +878,7 @@ mod tests {
 
     #[test]
     fn tabs_open_select_and_close() {
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_startup(None);
         let _ = app.update(Message::NewTab);
         let _ = app.update(Message::NewTab);
         assert_eq!(titles(&app), ["Query 1", "Query 2", "Query 3"]);
@@ -766,7 +907,7 @@ mod tests {
 
     #[test]
     fn query_events_reach_the_tab_that_owns_the_query() {
-        let (mut app, _) = App::new();
+        let (mut app, _) = App::with_startup(None);
         let _ = app.update(Message::NewTab);
         app.tabs[0].query = Some(5);
         app.tabs[1].query = Some(6);
@@ -781,5 +922,38 @@ mod tests {
         // Events for a query no tab shows any more are dropped.
         let _ = app.update(Message::Engine(Event::QueryCancelled { id: 99 }));
         assert!(matches!(app.tabs[0].status, QueryStatus::Idle));
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use castordb_core::SslMode;
+
+    #[test]
+    fn command_line_argument_is_a_file_or_a_postgres_url() {
+        assert_eq!(
+            Startup::parse(OsStr::new("data/shop.db")),
+            Ok(Startup::Sqlite(PathBuf::from("data/shop.db")))
+        );
+        let Ok(Startup::Postgres(config)) =
+            Startup::parse(OsStr::new("postgresql://me:pw@db.local:6543/app?sslmode=require"))
+        else {
+            panic!("expected a PostgreSQL target");
+        };
+        assert_eq!((config.host.as_str(), config.port), ("db.local", 6543));
+        assert_eq!(config.ssl_mode, SslMode::Require);
+        assert!(Startup::parse(OsStr::new("postgres://")).is_err());
+    }
+
+    #[test]
+    fn dropping_a_file_fills_the_sqlite_form() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::FileDropped(PathBuf::from("C:/data/shop.sqlite")));
+        assert_eq!(app.form.kind, castordb_core::DriverKind::Sqlite);
+        assert_eq!(
+            app.form.sqlite_path,
+            PathBuf::from("C:/data/shop.sqlite").display().to_string()
+        );
     }
 }
