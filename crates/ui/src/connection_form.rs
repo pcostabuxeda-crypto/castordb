@@ -24,6 +24,8 @@ pub enum FormMessage {
     SavePassword(bool),
     Url(String),
     ApplyUrl,
+    /// The whole field content after a paste: applied right away.
+    PastedUrl(String),
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +114,10 @@ impl ConnectionForm {
             FormMessage::SavePassword(save) => self.save_password = save,
             FormMessage::Url(url) => self.url = url,
             FormMessage::ApplyUrl => return Some(self.apply_url()),
+            FormMessage::PastedUrl(url) => {
+                self.url = url;
+                return Some(self.apply_url());
+            }
         }
         None
     }
@@ -263,10 +269,23 @@ impl ConnectionForm {
                     ]
                     .spacing(8)
                     .align_y(iced::Center),
-                    text_input("…or paste a postgres:// URL and press Enter", &self.url)
-                        .on_input(|url| Message::Form(FormMessage::Url(url)))
-                        .on_submit(Message::Form(FormMessage::ApplyUrl))
-                        .size(12),
+                    field(
+                        "Or paste a connection URL",
+                        row![
+                            text_input("postgres://user:pass@host:5432/db", &self.url)
+                                .on_input(|url| Message::Form(FormMessage::Url(url)))
+                                .on_paste(|url| Message::Form(FormMessage::PastedUrl(url)))
+                                .on_submit(Message::Form(FormMessage::ApplyUrl))
+                                .size(12),
+                            button(text("Fill").size(12))
+                                .style(button::secondary)
+                                .on_press_maybe(
+                                    (!self.url.trim().is_empty())
+                                        .then_some(Message::Form(FormMessage::ApplyUrl))
+                                ),
+                        ]
+                        .spacing(4),
+                    ),
                 ]
                 .spacing(6)
                 .into()
@@ -355,6 +374,24 @@ mod tests {
         assert_eq!(form.password, "s3cret");
         assert_eq!(form.ssl_mode, SslMode::Require);
         assert!(form.url.is_empty());
+    }
+
+    #[test]
+    fn pasting_a_url_applies_it_immediately() {
+        let mut form = ConnectionForm::default();
+        let notice = form.update(FormMessage::PastedUrl(
+            "postgres://postgres:castordb@127.0.0.1:55432/castordb_test".into(),
+        ));
+        assert_eq!(notice.as_deref(), Some("Fields filled from the URL"));
+        assert_eq!((form.host.as_str(), form.port.as_str()), ("127.0.0.1", "55432"));
+        assert_eq!(form.database, "castordb_test");
+        assert_eq!(form.password, "castordb");
+        assert!(form.url.is_empty());
+
+        // An invalid paste stays in the field and explains why.
+        let notice = form.update(FormMessage::PastedUrl("mysql://nope".into()));
+        assert!(notice.is_some_and(|n| n.contains("postgres://")));
+        assert_eq!(form.url, "mysql://nope");
     }
 
     #[test]
