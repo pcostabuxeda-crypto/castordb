@@ -21,7 +21,8 @@ use crate::error::DbError;
 use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
 use crate::types::{ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
 
-const MAX_CONNECTIONS: u32 = 4;
+/// One per open query tab plus headroom for introspection.
+const MAX_CONNECTIONS: u32 = 8;
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const APPLICATION_NAME: &str = "castordb";

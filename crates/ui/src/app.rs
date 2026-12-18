@@ -7,29 +7,25 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
-use castordb_core::Page;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
-use iced::widget::scrollable::Viewport;
-use iced::widget::text_editor::{self, Binding, KeyPress};
-use iced::widget::{button, column, container, row, rule, space, text, text_editor as editor_widget};
-use iced::{Element, Fill, Font, Subscription, Task, Theme};
+use iced::widget::scrollable::{Direction, Scrollbar, Viewport};
+use iced::widget::text_editor;
+use iced::widget::{button, column, container, row, rule, scrollable, text, Row};
+use iced::{Element, Fill, Subscription, Task, Theme};
 
 use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::editor::{self, RunScope};
-use crate::grid::ResultGrid;
-use crate::highlighter::{self, SqlHighlighter};
 use crate::profiles::{self, Profile, ProfileStore};
+use crate::query_tab::QueryTab;
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
 const SIDEBAR_WIDTH: f32 = 300.0;
-const EDITOR_HEIGHT: f32 = 190.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -58,6 +54,11 @@ pub enum Message {
     RefreshTables,
     ToggleTable(usize),
 
+    NewTab,
+    SelectTab(usize),
+    CloseTab(usize),
+    CloseActiveTab,
+
     EditorAction(text_editor::Action),
     Run(RunScope),
     Cancel,
@@ -67,21 +68,8 @@ pub enum Message {
     CellClicked(usize, usize),
     CopyCell,
     ExportCsv,
-    ExportPathPicked(Option<PathBuf>),
-}
-
-#[derive(Debug, Clone)]
-enum QueryStatus {
-    Idle,
-    Running {
-        started: Instant,
-    },
-    Ready {
-        elapsed: Duration,
-        rows_affected: Option<u64>,
-    },
-    Failed(String),
-    Cancelled,
+    /// The chosen file, for the query that was shown when export started.
+    ExportPathPicked(QueryId, Option<PathBuf>),
 }
 
 pub struct App {
@@ -93,12 +81,11 @@ pub struct App {
     form_open: bool,
     connection: ConnectionState,
     tables: Vec<TableNode>,
-    editor: text_editor::Content,
+    /// Never empty: closing the last tab opens a fresh one.
+    tabs: Vec<QueryTab>,
+    active_tab: usize,
+    next_tab_number: u32,
     next_query_id: QueryId,
-    current_query: Option<QueryId>,
-    status: QueryStatus,
-    grid: ResultGrid,
-    exporting: bool,
     notice: Option<String>,
 }
 
@@ -124,12 +111,10 @@ impl App {
             form_open: true,
             connection: ConnectionState::Disconnected,
             tables: Vec::new(),
-            editor: text_editor::Content::new(),
+            tabs: vec![QueryTab::new(1)],
+            active_tab: 0,
+            next_tab_number: 2,
             next_query_id: 1,
-            current_query: None,
-            status: QueryStatus::Idle,
-            grid: ResultGrid::default(),
-            exporting: false,
             notice,
         };
         (app, load)
@@ -151,6 +136,19 @@ impl App {
             Subscription::run(engine_events),
             keyboard::listen().filter_map(global_shortcut),
         ])
+    }
+
+    fn tab(&self) -> &QueryTab {
+        // `active_tab` is kept in range by every tab operation.
+        &self.tabs[self.active_tab]
+    }
+
+    fn tab_mut(&mut self) -> &mut QueryTab {
+        &mut self.tabs[self.active_tab]
+    }
+
+    fn tab_of_query(&mut self, id: QueryId) -> Option<&mut QueryTab> {
+        self.tabs.iter_mut().find(|tab| tab.query == Some(id))
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -253,48 +251,61 @@ impl App {
                 Task::none()
             }
 
+            Message::NewTab => {
+                self.tabs.push(QueryTab::new(self.next_tab_number));
+                self.next_tab_number += 1;
+                self.select_tab(self.tabs.len() - 1)
+            }
+            Message::SelectTab(index) => self.select_tab(index),
+            Message::CloseTab(index) => self.close_tab(index),
+            Message::CloseActiveTab => self.close_tab(self.active_tab),
+
             Message::EditorAction(action) => {
-                self.editor.perform(action);
+                self.tab_mut().editor.perform(action);
                 Task::none()
             }
             Message::Run(scope) => self.execute(scope),
             Message::Cancel => {
-                if let Some(id) = self.current_query.filter(|_| self.is_busy()) {
+                let tab = self.tab();
+                if let Some(id) = tab.query.filter(|_| tab.is_busy()) {
                     self.send(Request::Cancel { id });
                 }
                 Task::none()
             }
 
             Message::GridScrolled(viewport) => {
-                let task = self.grid.on_scroll(viewport);
-                if self.grid.begin_fetch_if_needed() {
+                let task = self.tab_mut().grid.on_scroll(viewport);
+                if self.tab_mut().grid.begin_fetch_if_needed() {
                     self.fetch_more();
                 }
                 task
             }
             Message::LoadMore => {
-                if self.grid.begin_fetch() {
+                if self.tab_mut().grid.begin_fetch() {
                     self.fetch_more();
                 }
                 Task::none()
             }
             Message::CellClicked(row, column) => {
-                self.grid.select(row, column);
+                self.tab_mut().grid.select(row, column);
                 Task::none()
             }
-            Message::CopyCell => match self.grid.selected_text() {
+            Message::CopyCell => match self.tab().grid.selected_text() {
                 Some(value) => {
                     self.notice = Some(String::from("Cell copied to clipboard"));
                     iced::clipboard::write(value)
                 }
                 None => Task::none(),
             },
-            Message::ExportCsv => Task::perform(pick_csv_path(), Message::ExportPathPicked),
-            Message::ExportPathPicked(Some(path)) => {
-                self.export_csv(path);
+            Message::ExportCsv => match self.tab().query {
+                Some(id) => Task::perform(pick_csv_path(), move |path| Message::ExportPathPicked(id, path)),
+                None => Task::none(),
+            },
+            Message::ExportPathPicked(id, Some(path)) => {
+                self.export_csv(id, path);
                 Task::none()
             }
-            Message::ExportPathPicked(None) => Task::none(),
+            Message::ExportPathPicked(_, None) => Task::none(),
         }
     }
 
@@ -334,14 +345,22 @@ impl App {
                     node.columns = ColumnsState::Failed(error);
                 }
             }
-            Event::Page { id, page } if Some(id) == self.current_query => self.on_page(page),
-            Event::QueryFailed { id, error } if Some(id) == self.current_query => {
-                self.grid.stop_loading();
-                self.status = QueryStatus::Failed(error);
+            // Query events go to the tab that owns the query; events of
+            // queries replaced or closed meanwhile find no tab and are dropped.
+            Event::Page { id, page } => {
+                if let Some(tab) = self.tab_of_query(id) {
+                    tab.on_page(page);
+                }
             }
-            Event::QueryCancelled { id } if Some(id) == self.current_query => {
-                self.grid.stop_loading();
-                self.status = QueryStatus::Cancelled;
+            Event::QueryFailed { id, error } => {
+                if let Some(tab) = self.tab_of_query(id) {
+                    tab.on_failed(error);
+                }
+            }
+            Event::QueryCancelled { id } => {
+                if let Some(tab) = self.tab_of_query(id) {
+                    tab.on_cancelled();
+                }
             }
             Event::ExportFinished {
                 id,
@@ -349,37 +368,50 @@ impl App {
                 rows_written,
                 cursor_drained,
             } => {
-                self.exporting = false;
-                if cursor_drained && Some(id) == self.current_query {
-                    self.grid.mark_complete();
+                if let Some(tab) = self.tab_of_query(id) {
+                    tab.exporting = false;
+                    if cursor_drained {
+                        tab.grid.mark_complete();
+                    }
                 }
                 self.notice = Some(format!("Exported {rows_written} rows to {}", path.display()));
             }
-            Event::ExportFailed { error, .. } => {
-                self.exporting = false;
+            Event::ExportFailed { id, error } => {
+                if let Some(tab) = self.tab_of_query(id) {
+                    tab.exporting = false;
+                }
                 self.notice = Some(format!("Export failed: {error}"));
             }
-            // Events of a query that has been replaced by a newer one.
-            Event::Page { .. } | Event::QueryFailed { .. } | Event::QueryCancelled { .. } => {}
         }
         Task::none()
     }
 
-    fn on_page(&mut self, page: Arc<Page>) {
-        // The engine keeps no reference, so this normally moves without copying.
-        let page = Arc::try_unwrap(page).unwrap_or_else(|shared| (*shared).clone());
-        if let QueryStatus::Running { started } = self.status {
-            self.status = QueryStatus::Ready {
-                elapsed: started.elapsed(),
-                rows_affected: None,
-            };
+    fn select_tab(&mut self, index: usize) -> Task<Message> {
+        if index >= self.tabs.len() {
+            return Task::none();
         }
-        if let (true, Some(affected), QueryStatus::Ready { rows_affected, .. }) =
-            (page.done, page.rows_affected, &mut self.status)
-        {
-            *rows_affected = Some(affected);
+        self.active_tab = index;
+        // Every tab shares the same grid widgets: put back this tab's scroll position.
+        self.tab().grid.restore_scroll()
+    }
+
+    fn close_tab(&mut self, index: usize) -> Task<Message> {
+        if index >= self.tabs.len() {
+            return Task::none();
         }
-        self.grid.append(page);
+        let closed = self.tabs.remove(index);
+        if let Some(id) = closed.query {
+            // Frees the cursor (and its pooled connection) in the engine.
+            self.send(Request::Release { id });
+        }
+        if self.tabs.is_empty() {
+            self.tabs.push(QueryTab::new(self.next_tab_number));
+            self.next_tab_number += 1;
+        }
+        if self.active_tab > index || self.active_tab >= self.tabs.len() {
+            self.active_tab = self.active_tab.saturating_sub(1);
+        }
+        self.select_tab(self.active_tab)
     }
 
     fn connect(&mut self) -> Task<Message> {
@@ -498,45 +530,50 @@ impl App {
     }
 
     fn execute(&mut self, scope: RunScope) -> Task<Message> {
-        let text = self.editor.text();
-        let cursor = editor::cursor_offset(&self.editor);
-        let Some(sql) = editor::sql_to_run(&text, self.editor.selection(), cursor, scope) else {
+        let tab = self.tab();
+        let text = tab.editor.text();
+        let cursor = editor::cursor_offset(&tab.editor);
+        let Some(sql) = editor::sql_to_run(&text, tab.editor.selection(), cursor, scope) else {
             self.notice = Some(String::from("Nothing to run"));
             return Task::none();
         };
+        let previous = tab.query;
         let id = self.next_query_id;
         self.next_query_id += 1;
         if !self.send(Request::Execute { id, sql }) {
             return Task::none();
         }
-        self.current_query = Some(id);
-        self.status = QueryStatus::Running {
-            started: Instant::now(),
-        };
+        if let Some(previous) = previous {
+            // The tab no longer shows the old results: free its cursor.
+            self.send(Request::Release { id: previous });
+        }
         self.notice = None;
-        self.grid.reset()
+        self.tab_mut().start(id)
     }
 
     fn fetch_more(&mut self) {
-        if let Some(id) = self.current_query {
+        if let Some(id) = self.tab().query {
             if !self.send(Request::FetchMore { id }) {
-                self.grid.stop_loading();
+                self.tab_mut().grid.stop_loading();
             }
         }
     }
 
-    fn export_csv(&mut self, path: PathBuf) {
-        let Some(id) = self.current_query else {
+    fn export_csv(&mut self, id: QueryId, path: PathBuf) {
+        let Some(tab) = self.tab_of_query(id) else {
+            self.notice = Some(String::from("Those results are no longer open"));
             return;
         };
         let request = Request::ExportCsv {
             id,
             path,
-            columns: Arc::clone(self.grid.columns()),
-            loaded: Arc::clone(self.grid.rows()),
+            columns: Arc::clone(tab.grid.columns()),
+            loaded: Arc::clone(tab.grid.rows()),
         };
         if self.send(request) {
-            self.exporting = true;
+            if let Some(tab) = self.tab_of_query(id) {
+                tab.exporting = true;
+            }
             self.notice = Some(String::from("Exporting…"));
         }
     }
@@ -557,10 +594,6 @@ impl App {
         }
     }
 
-    fn is_busy(&self) -> bool {
-        matches!(self.status, QueryStatus::Running { .. }) || self.grid.is_loading()
-    }
-
     pub fn view(&self) -> Element<'_, Message> {
         let sidebar = SidebarView {
             profiles: &self.profiles,
@@ -572,49 +605,18 @@ impl App {
         };
         let sidebar = container(sidebar.view()).width(SIDEBAR_WIDTH).height(Fill);
 
-        let sql_editor = editor_widget(&self.editor)
-            .placeholder(
-                "SELECT * FROM …   Ctrl+Enter: run statement or selection · F5: run all · Esc: cancel",
-            )
-            .on_action(Message::EditorAction)
-            .font(Font::MONOSPACE)
-            .size(14)
-            .height(EDITOR_HEIGHT)
-            .key_binding(editor_key_binding)
-            .highlight_with::<SqlHighlighter>((), highlighter::format);
-
-        let has_results = !self.grid.columns().is_empty();
-        let toolbar = row![
-            button(text("Run").size(13))
-                .on_press_maybe(self.engine.is_some().then_some(Message::Run(RunScope::Current))),
-            button(text("Run all").size(13))
-                .style(button::secondary)
-                .on_press_maybe(self.engine.is_some().then_some(Message::Run(RunScope::All))),
-            button(text("Cancel").size(13))
-                .style(button::danger)
-                .on_press_maybe(self.is_busy().then_some(Message::Cancel)),
-            space().width(16),
-            button(text("Copy cell").size(13))
-                .style(button::secondary)
-                .on_press(Message::CopyCell),
-            button(text("Export CSV").size(13))
-                .style(button::secondary)
-                .on_press_maybe((has_results && !self.exporting).then_some(Message::ExportCsv)),
-            button(text("Load more").size(13))
-                .style(button::secondary)
-                .on_press_maybe(
-                    (self.grid.has_more() && !self.grid.is_loading()).then_some(Message::LoadMore),
-                ),
+        let notice = self.notice.as_deref().unwrap_or("");
+        let status_bar = row![
+            text(self.tab().status_text()).size(12).width(Fill),
+            text(notice).size(12)
         ]
-        .spacing(6);
+        .spacing(12);
 
         let main = column![
-            sql_editor,
-            toolbar,
+            self.tab_bar(),
+            self.tab().view(self.engine.is_some()),
             rule::horizontal(1),
-            self.grid.view(),
-            rule::horizontal(1),
-            self.status_bar(),
+            status_bar,
         ]
         .spacing(6)
         .padding(8);
@@ -622,37 +624,40 @@ impl App {
         row![sidebar, rule::vertical(1), main].into()
     }
 
-    fn status_bar(&self) -> Element<'_, Message> {
-        let query = match &self.status {
-            QueryStatus::Idle => String::from("Ready"),
-            QueryStatus::Running { .. } => String::from("Running…"),
-            QueryStatus::Ready {
-                elapsed,
-                rows_affected,
-            } => {
-                let rows = self.grid.row_count();
-                let more = if self.grid.is_loading() {
-                    " (loading more…)"
-                } else if self.grid.has_more() {
-                    " (more available)"
+    fn tab_bar(&self) -> Element<'_, Message> {
+        let tabs = self
+            .tabs
+            .iter()
+            .enumerate()
+            .fold(Row::new().spacing(4), |bar, (index, tab)| {
+                // A dot marks tabs whose query is still running.
+                let label = if tab.is_busy() {
+                    format!("{} •", tab.title)
                 } else {
-                    ""
+                    tab.title.clone()
                 };
-                let affected = match rows_affected {
-                    Some(n) if *n > 0 => format!(" · {n} rows affected"),
-                    _ => String::new(),
-                };
-                format!(
-                    "{rows} rows{more}{affected} · first page in {} ms",
-                    elapsed.as_millis()
-                )
-            }
-            QueryStatus::Failed(error) => format!("Error: {error}"),
-            QueryStatus::Cancelled => String::from("Cancelled"),
-        };
-        let notice = self.notice.as_deref().unwrap_or("");
-        row![text(query).size(12).width(Fill), text(notice).size(12)]
-            .spacing(12)
+                let select = button(text(label).size(12))
+                    .style(if index == self.active_tab {
+                        button::primary
+                    } else {
+                        button::secondary
+                    })
+                    .padding([3, 10])
+                    .on_press(Message::SelectTab(index));
+                let close = button(text("x").size(11))
+                    .style(button::text)
+                    .padding([3, 5])
+                    .on_press(Message::CloseTab(index));
+                bar.push(row![select, close].align_y(iced::Center))
+            });
+        let tabs = tabs.push(
+            button(text("+").size(13))
+                .style(button::text)
+                .padding([2, 8])
+                .on_press(Message::NewTab),
+        );
+        scrollable(tabs)
+            .direction(Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3)))
             .into()
     }
 }
@@ -673,18 +678,9 @@ fn engine_events() -> impl Stream<Item = Message> {
     })
 }
 
-/// Ctrl/Cmd+Enter runs the query from inside the editor; every other key
-/// keeps its default editing behaviour.
-fn editor_key_binding(key_press: KeyPress) -> Option<Binding<Message>> {
-    match run_shortcut(&key_press.key, key_press.modifiers) {
-        Some(scope) => Some(Binding::Custom(Message::Run(scope))),
-        None => Binding::from_key_press(key_press),
-    }
-}
-
 /// Ctrl/Cmd+Enter runs the current statement (or the selection);
 /// Ctrl/Cmd+Shift+Enter and F5 run the whole script.
-fn run_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<RunScope> {
+pub fn run_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<RunScope> {
     match key.as_ref() {
         Key::Named(Named::F5) => Some(RunScope::All),
         Key::Named(Named::Enter) if modifiers.command() && modifiers.shift() => Some(RunScope::All),
@@ -704,6 +700,8 @@ fn global_shortcut(event: keyboard::Event) -> Option<Message> {
     match key.as_ref() {
         Key::Named(Named::Escape) => Some(Message::Cancel),
         Key::Character("c") if modifiers.command() => Some(Message::CopyCell),
+        Key::Character("t") if modifiers.command() => Some(Message::NewTab),
+        Key::Character("w") if modifiers.command() => Some(Message::CloseActiveTab),
         _ => None,
     }
 }
@@ -726,4 +724,62 @@ async fn pick_csv_path() -> Option<PathBuf> {
         .save_file()
         .await
         .map(|file| file.path().to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query_tab::QueryStatus;
+
+    fn titles(app: &App) -> Vec<&str> {
+        app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn tabs_open_select_and_close() {
+        let (mut app, _) = App::new();
+        let _ = app.update(Message::NewTab);
+        let _ = app.update(Message::NewTab);
+        assert_eq!(titles(&app), ["Query 1", "Query 2", "Query 3"]);
+        assert_eq!(app.active_tab, 2);
+
+        let _ = app.update(Message::SelectTab(0));
+        let _ = app.update(Message::CloseTab(0));
+        assert_eq!(titles(&app), ["Query 2", "Query 3"]);
+        assert_eq!(app.tab().title, "Query 2");
+
+        // Closing a tab before the active one keeps the same tab active.
+        let _ = app.update(Message::SelectTab(1));
+        let _ = app.update(Message::CloseTab(0));
+        assert_eq!(app.tab().title, "Query 3");
+
+        // Closing the last tab opens a fresh one.
+        let _ = app.update(Message::CloseActiveTab);
+        assert_eq!(titles(&app), ["Query 4"]);
+        assert_eq!(app.active_tab, 0);
+
+        // Out-of-range indices are ignored.
+        let _ = app.update(Message::CloseTab(7));
+        let _ = app.update(Message::SelectTab(7));
+        assert_eq!(app.active_tab, 0);
+    }
+
+    #[test]
+    fn query_events_reach_the_tab_that_owns_the_query() {
+        let (mut app, _) = App::new();
+        let _ = app.update(Message::NewTab);
+        app.tabs[0].query = Some(5);
+        app.tabs[1].query = Some(6);
+
+        let _ = app.update(Message::Engine(Event::QueryFailed {
+            id: 6,
+            error: "boom".into(),
+        }));
+        assert!(matches!(app.tabs[1].status, QueryStatus::Failed(ref e) if e == "boom"));
+        assert!(matches!(app.tabs[0].status, QueryStatus::Idle));
+
+        // Events for a query no tab shows any more are dropped.
+        let _ = app.update(Message::Engine(Event::QueryCancelled { id: 99 }));
+        assert!(matches!(app.tabs[0].status, QueryStatus::Idle));
+    }
 }

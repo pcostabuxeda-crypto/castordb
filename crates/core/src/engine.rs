@@ -5,6 +5,7 @@
 //! handled by a short-lived tokio task, so a slow query never blocks
 //! introspection, cancellation or the UI thread.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -30,8 +31,8 @@ pub enum Request {
     /// Lists tables again (e.g. after running DDL).
     RefreshTables,
     LoadColumns(TableRef),
-    /// Runs `sql`; the first page is sent automatically. Starting a query
-    /// cancels the previous one.
+    /// Runs `sql`; the first page is sent automatically. Queries are
+    /// independent: several can be open at once (one per editor tab).
     Execute {
         id: QueryId,
         sql: String,
@@ -40,7 +41,12 @@ pub enum Request {
     FetchMore {
         id: QueryId,
     },
+    /// Stops query `id` and reports [`Event::QueryCancelled`].
     Cancel {
+        id: QueryId,
+    },
+    /// Stops and forgets query `id` silently (its tab was closed or re-run).
+    Release {
         id: QueryId,
     },
     /// Writes `loaded` rows plus the rest of query `id` (if still open) to CSV.
@@ -123,7 +129,7 @@ pub fn spawn(page_size: usize) -> (EngineHandle, mpsc::UnboundedReceiver<Event>)
         page_size,
         driver: None,
         generation: 0,
-        active: None,
+        active: HashMap::new(),
     };
     tokio::spawn(engine.run(request_rx));
     (EngineHandle { requests: request_tx }, event_rx)
@@ -132,7 +138,6 @@ pub fn spawn(page_size: usize) -> (EngineHandle, mpsc::UnboundedReceiver<Event>)
 type SharedCursor = Arc<Mutex<QueryCursor>>;
 
 struct ActiveQuery {
-    id: QueryId,
     cursor: SharedCursor,
     cancel: CancellationToken,
 }
@@ -143,7 +148,11 @@ enum Internal {
         generation: u64,
         result: Result<(Arc<dyn DatabaseDriver>, Vec<TableInfo>), DbError>,
     },
+    /// Query `id` delivered its last page, failed, or was drained by an export.
+    QueryFinished { id: QueryId },
 }
+
+type InternalSender = mpsc::UnboundedSender<Internal>;
 
 struct Engine {
     events: mpsc::UnboundedSender<Event>,
@@ -151,7 +160,8 @@ struct Engine {
     driver: Option<Arc<dyn DatabaseDriver>>,
     /// Bumped on every connect/disconnect so late connection results are dropped.
     generation: u64,
-    active: Option<ActiveQuery>,
+    /// Open queries, kept so that pages can be fetched on demand.
+    active: HashMap<QueryId, ActiveQuery>,
 }
 
 impl Engine {
@@ -166,7 +176,7 @@ impl Engine {
                 Some(internal) = internal_rx.recv() => self.handle_internal(internal),
             }
         }
-        self.cancel_active();
+        self.cancel_all();
         if let Some(driver) = self.driver.take() {
             driver.close().await;
         }
@@ -181,16 +191,26 @@ impl Engine {
             }
             Request::RefreshTables => self.refresh_tables(),
             Request::LoadColumns(table) => self.load_columns(table),
-            Request::Execute { id, sql } => self.execute(id, sql),
+            Request::Execute { id, sql } => self.execute(id, sql, internal.clone()),
             Request::FetchMore { id } => {
-                if let Some(active) = self.active.as_ref().filter(|active| active.id == id) {
-                    tokio::spawn(fetch_page(id, Arc::clone(&active.cursor), self.events.clone()));
+                if let Some(active) = self.active.get(&id) {
+                    tokio::spawn(fetch_page(
+                        id,
+                        Arc::clone(&active.cursor),
+                        self.events.clone(),
+                        internal.clone(),
+                    ));
                 }
             }
             Request::Cancel { id } => {
-                if self.active.as_ref().is_some_and(|active| active.id == id) {
-                    self.cancel_active();
+                if let Some(active) = self.active.remove(&id) {
+                    active.cancel.cancel();
                     self.emit(Event::QueryCancelled { id });
+                }
+            }
+            Request::Release { id } => {
+                if let Some(active) = self.active.remove(&id) {
+                    active.cancel.cancel();
                 }
             }
             Request::ExportCsv {
@@ -199,20 +219,22 @@ impl Engine {
                 columns,
                 loaded,
             } => {
-                let cursor = self
-                    .active
-                    .as_ref()
-                    .filter(|active| active.id == id)
-                    .map(|active| Arc::clone(&active.cursor));
+                let cursor = self.active.get(&id).map(|active| Arc::clone(&active.cursor));
                 let events = self.events.clone();
+                let internal = internal.clone();
                 tokio::spawn(async move {
                     let event = match export::export_csv(path.clone(), columns, loaded, cursor).await {
-                        Ok(summary) => Event::ExportFinished {
-                            id,
-                            path,
-                            rows_written: summary.rows_written,
-                            cursor_drained: summary.cursor_drained,
-                        },
+                        Ok(summary) => {
+                            if summary.cursor_drained {
+                                let _ = internal.send(Internal::QueryFinished { id });
+                            }
+                            Event::ExportFinished {
+                                id,
+                                path,
+                                rows_written: summary.rows_written,
+                                cursor_drained: summary.cursor_drained,
+                            }
+                        }
                         Err(error) => Event::ExportFailed {
                             id,
                             error: error.to_string(),
@@ -246,6 +268,10 @@ impl Engine {
                     Err(error) => self.emit(Event::ConnectFailed(error.to_string())),
                 }
             }
+            Internal::QueryFinished { id } => {
+                // Finished: nothing left to cancel, just free the cursor.
+                self.active.remove(&id);
+            }
         }
     }
 
@@ -266,7 +292,7 @@ impl Engine {
 
     fn drop_connection(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        self.cancel_active();
+        self.cancel_all();
         if let Some(driver) = self.driver.take() {
             tokio::spawn(async move { driver.close().await });
         }
@@ -308,8 +334,11 @@ impl Engine {
         });
     }
 
-    fn execute(&mut self, id: QueryId, sql: String) {
-        self.cancel_active();
+    fn execute(&mut self, id: QueryId, sql: String, internal: InternalSender) {
+        // Re-using an id replaces (and stops) the query that had it.
+        if let Some(previous) = self.active.remove(&id) {
+            previous.cancel.cancel();
+        }
         let Some(driver) = self.driver.as_ref() else {
             self.emit(Event::QueryFailed {
                 id,
@@ -323,12 +352,12 @@ impl Engine {
             cancel: cancel.clone(),
         };
         let cursor = Arc::new(Mutex::new(driver.execute(sql, options)));
-        tokio::spawn(fetch_page(id, Arc::clone(&cursor), self.events.clone()));
-        self.active = Some(ActiveQuery { id, cursor, cancel });
+        tokio::spawn(fetch_page(id, Arc::clone(&cursor), self.events.clone(), internal));
+        self.active.insert(id, ActiveQuery { cursor, cancel });
     }
 
-    fn cancel_active(&mut self) {
-        if let Some(active) = self.active.take() {
+    fn cancel_all(&mut self) {
+        for (_, active) in self.active.drain() {
             active.cancel.cancel();
         }
     }
@@ -339,9 +368,18 @@ impl Engine {
     }
 }
 
-async fn fetch_page(id: QueryId, cursor: SharedCursor, events: mpsc::UnboundedSender<Event>) {
+async fn fetch_page(
+    id: QueryId,
+    cursor: SharedCursor,
+    events: mpsc::UnboundedSender<Event>,
+    internal: InternalSender,
+) {
     let mut cursor = cursor.lock().await;
-    let event = match cursor.next_page().await {
+    let result = cursor.next_page().await;
+    if cursor.is_finished() {
+        let _ = internal.send(Internal::QueryFinished { id });
+    }
+    let event = match result {
         Ok(Some(page)) => Event::Page {
             id,
             page: Arc::new(page),

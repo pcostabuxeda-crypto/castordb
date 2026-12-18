@@ -9,6 +9,8 @@ Lightweight cross-platform SQL client in pure Rust (SQLite &amp; PostgreSQL) —
 - Saved connections: settings in a `connections.toml` file in your config directory, passwords only in the
   OS keychain (Windows Credential Manager, macOS Keychain, Secret Service on Linux), never on disk.
 - Sidebar with tables/views; expand a table to see its columns.
+- Query tabs (**Ctrl/Cmd+T** new, **Ctrl/Cmd+W** close), each with its own editor and results; queries in
+  different tabs stay open independently.
 - SQL editor with syntax highlighting: **Ctrl/Cmd+Enter** runs the selection or the statement under the
   cursor, **F5** or **Ctrl/Cmd+Shift+Enter** runs the whole script, **Esc** or *Cancel* stops the query
   (on PostgreSQL the server-side query is cancelled too).
@@ -31,6 +33,7 @@ crates/
       driver/postgres.rs   PostgreSQL driver
       query.rs             QueryCursor (paged, cancellable) + generic row pump
       export.rs            streaming CSV export
+      sql.rs               dependency-free SQL lexer and statement splitter
       engine.rs            Request/Event channels used by front-ends
     tests/sqlite.rs        end-to-end tests (SQLite)
     tests/postgres.rs      end-to-end tests (PostgreSQL, opt-in)
@@ -41,6 +44,9 @@ crates/
       sidebar.rs           saved connections + schema tree
       connection_form.rs   connection form and validation
       profiles.rs          connections file + OS keychain
+      query_tab.rs         one editor tab: SQL, query state and results
+      editor.rs            what to run: selection, statement at cursor or script
+      highlighter.rs       SQL syntax highlighting
       grid.rs              virtualised result grid
 ```
 

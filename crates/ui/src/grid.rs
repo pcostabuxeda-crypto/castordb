@@ -135,6 +135,27 @@ impl ResultGrid {
         }
     }
 
+    /// Scrolls the (shared) grid widgets back to this grid's position, used
+    /// when switching tabs.
+    pub fn restore_scroll(&self) -> Task<Message> {
+        Task::batch([
+            scroll_to(
+                body_id(),
+                AbsoluteOffset {
+                    x: self.scroll_x,
+                    y: self.scroll_y,
+                },
+            ),
+            scroll_to(
+                header_id(),
+                AbsoluteOffset {
+                    x: Some(self.scroll_x),
+                    y: None,
+                },
+            ),
+        ])
+    }
+
     /// Updates the virtual window and keeps the sticky header aligned.
     pub fn on_scroll(&mut self, viewport: Viewport) -> Task<Message> {
         let offset = viewport.absolute_offset();

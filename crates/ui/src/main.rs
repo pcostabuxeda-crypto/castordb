@@ -7,6 +7,7 @@ mod editor;
 mod grid;
 mod highlighter;
 mod profiles;
+mod query_tab;
 mod sidebar;
 
 use app::App;
