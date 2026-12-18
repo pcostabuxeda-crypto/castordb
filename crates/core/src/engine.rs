@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
@@ -17,6 +18,7 @@ use crate::driver::{self, DatabaseDriver};
 use crate::error::DbError;
 use crate::export;
 use crate::query::{QueryCursor, QueryOptions};
+use crate::sample;
 use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableRef};
 
 /// Identifier chosen by the front-end for each query it runs. Events of stale
@@ -27,6 +29,11 @@ pub type QueryId = u64;
 pub enum Request {
     /// Connects, replacing (and closing) any current connection.
     Connect(ConnectionConfig),
+    /// Creates the sample SQLite database at `path` if it does not exist yet
+    /// (see [`crate::sample`]), then connects to it like [`Request::Connect`].
+    OpenSample {
+        path: PathBuf,
+    },
     Disconnect,
     /// Lists tables again (e.g. after running DDL).
     RefreshTables,
@@ -67,6 +74,13 @@ pub enum Event {
     },
     ConnectFailed(String),
     Disconnected,
+    /// The sample database is ready (`created` is false if it was reused);
+    /// [`Event::Connected`] or [`Event::ConnectFailed`] follows.
+    SamplePrepared {
+        path: PathBuf,
+        created: bool,
+        elapsed: Duration,
+    },
     Tables(Vec<TableInfo>),
     TablesFailed(String),
     Columns {
@@ -185,6 +199,7 @@ impl Engine {
     fn handle(&mut self, request: Request, internal: &mpsc::UnboundedSender<Internal>) {
         match request {
             Request::Connect(config) => self.connect(config, internal.clone()),
+            Request::OpenSample { path } => self.open_sample(path, internal.clone()),
             Request::Disconnect => {
                 self.drop_connection();
                 self.emit(Event::Disconnected);
@@ -273,6 +288,28 @@ impl Engine {
                 self.active.remove(&id);
             }
         }
+    }
+
+    /// Creates the sample database if needed, reports it, then connects to it.
+    fn open_sample(&mut self, path: PathBuf, internal: InternalSender) {
+        self.drop_connection();
+        let generation = self.generation;
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            let result = async {
+                let outcome = sample::ensure_sample_db(&path).await?;
+                let _ = events.send(Event::SamplePrepared {
+                    path: path.clone(),
+                    created: outcome.created,
+                    elapsed: outcome.elapsed,
+                });
+                let driver = driver::connect(&ConnectionConfig::Sqlite { path }).await?;
+                let tables = driver.list_tables().await?;
+                Ok::<_, DbError>((driver, tables))
+            }
+            .await;
+            let _ = internal.send(Internal::Connected { generation, result });
+        });
     }
 
     fn connect(&mut self, config: ConnectionConfig, internal: mpsc::UnboundedSender<Internal>) {

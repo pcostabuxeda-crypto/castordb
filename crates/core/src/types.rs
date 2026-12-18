@@ -109,6 +109,27 @@ impl TableRef {
             None => self.name.clone(),
         }
     }
+
+    /// The table name as it must appear in SQL, quoted so that mixed case,
+    /// spaces or reserved words work: `"schema"."name"` or `"name"`.
+    pub fn sql_name(&self) -> String {
+        match &self.schema {
+            Some(schema) => format!("{}.{}", quote_identifier(schema), quote_identifier(&self.name)),
+            None => quote_identifier(&self.name),
+        }
+    }
+
+    /// A query that previews every row of the table. Results are streamed
+    /// page by page, so no LIMIT is needed even for huge tables.
+    pub fn preview_sql(&self) -> String {
+        format!("SELECT * FROM {}", self.sql_name())
+    }
+}
+
+/// Double-quotes an identifier (valid in both SQLite and PostgreSQL),
+/// doubling any embedded quote.
+pub fn quote_identifier(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +163,20 @@ mod tests {
         assert_eq!(v.preview(8), "line one…");
         assert_eq!(v.preview(100), "line one line two");
         assert_eq!(Value::Text("short".into()).preview(10), "short");
+    }
+
+    #[test]
+    fn table_names_are_quoted_for_sql() {
+        let plain = TableRef {
+            schema: None,
+            name: "order items".into(),
+        };
+        assert_eq!(plain.preview_sql(), r#"SELECT * FROM "order items""#);
+        let tricky = TableRef {
+            schema: Some("Sales".into()),
+            name: r#"we"ird"#.into(),
+        };
+        assert_eq!(tricky.sql_name(), r#""Sales"."we""ird""#);
     }
 
     #[test]
