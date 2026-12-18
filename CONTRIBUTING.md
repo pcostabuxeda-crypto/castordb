@@ -162,7 +162,19 @@ The pull request title follows the same format, because it becomes the squashed 
 
 ## Quality gates
 
-Every pull request must pass, locally and in CI:
+Every pull request must pass, locally and in CI. The [CI workflow](.github/workflows/ci.yml) runs
+these jobs on every PR and on every push to `develop` and `main`; branch protection requires all of
+them to be green before merging:
+
+| Job | What it checks |
+|---|---|
+| Format | `cargo fmt --all -- --check` |
+| Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Test (Linux / Windows / macOS) | `cargo test --workspace --locked` on each OS |
+| PostgreSQL | the PostgreSQL tests against a PostgreSQL 17 service |
+| MSRV (Rust 1.94) | `cargo check` with the minimum supported Rust version (`rust-version` in `Cargo.toml`) |
+
+Run the same commands locally before pushing:
 
 ```sh
 cargo fmt --all -- --check
@@ -264,7 +276,7 @@ Configure these once on GitHub (Settings → Branches / General):
 
 - Default branch: **`develop`**.
 - Branch protection for `main` and `develop`: require a pull request with at least 1 approval,
-  require status checks (fmt, clippy, tests) to pass, require branches to be up to date, block
+  require the CI status checks (all jobs above) to pass, require branches to be up to date, block
   force pushes and deletions, include administrators.
 - `main`: allow merge commits only. `develop`: allow squash merging.
 - Automatically delete head branches after merge.

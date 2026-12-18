@@ -1,5 +1,7 @@
 # castordb
 
+[![CI](https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml)
+
 Lightweight cross-platform SQL client in pure Rust (SQLite &amp; PostgreSQL) — no JVM, Electron, or WebView.
 
 ## Status: v0.1 (MVP)
