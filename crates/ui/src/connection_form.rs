@@ -4,10 +4,11 @@
 use std::path::PathBuf;
 
 use castordb_core::{ConnectionConfig, DriverKind, PostgresConfig, SslMode};
-use iced::widget::{button, checkbox, column, pick_list, radio, row, text, text_input, TextInput};
+use iced::widget::{button, checkbox, column, pick_list, row, text, text_input, TextInput};
 use iced::{Element, Fill};
 
 use crate::app::Message;
+use crate::design as ui;
 use crate::profiles::{Profile, Target};
 
 #[derive(Debug, Clone)]
@@ -232,24 +233,31 @@ impl ConnectionForm {
     }
 
     pub fn view(&self, busy: bool) -> Element<'_, Message> {
+        let option = |kind, label: &'static str| {
+            button(text(label).size(13).center().width(Fill))
+                .style(if self.kind == kind {
+                    ui::selected
+                } else {
+                    ui::secondary
+                })
+                .on_press_maybe((!busy).then_some(Message::Form(FormMessage::Kind(kind))))
+                .padding([8, 0])
+                .width(Fill)
+        };
         let kind_picker = row![
-            radio("SQLite", DriverKind::Sqlite, Some(self.kind), |kind| {
-                Message::Form(FormMessage::Kind(kind))
-            })
-            .size(14),
-            radio("PostgreSQL", DriverKind::Postgres, Some(self.kind), |kind| {
-                Message::Form(FormMessage::Kind(kind))
-            })
-            .size(14),
+            option(DriverKind::Sqlite, "SQLite"),
+            option(DriverKind::Postgres, "PostgreSQL")
         ]
-        .spacing(16);
-
+        .spacing(4);
         let target: Element<'_, Message> = match self.kind {
             DriverKind::Sqlite => field(
                 "Database file",
                 row![
                     input("path/to/database.db", &self.sqlite_path, FormMessage::SqlitePath),
-                    button(text("Browse").size(12)).on_press(Message::BrowseSqlite),
+                    button(text("Browse").size(13))
+                        .style(ui::secondary)
+                        .padding(8)
+                        .on_press_maybe((!busy).then_some(Message::BrowseSqlite)),
                 ]
                 .spacing(4),
             ),
@@ -295,17 +303,17 @@ impl ConnectionForm {
                     field(
                         "Or paste a connection URL",
                         row![
-                            text_input("postgres://user:pass@host:5432/db", &self.url)
+                            text_input("postgres://host/db", &self.url)
+                                .secure(true)
+                                .style(ui::input)
+                                .padding(8)
                                 .on_input(|url| Message::Form(FormMessage::Url(url)))
                                 .on_paste(|url| Message::Form(FormMessage::PastedUrl(url)))
                                 .on_submit(Message::Form(FormMessage::ApplyUrl))
                                 .size(12),
-                            button(text("Fill").size(12))
-                                .style(button::secondary)
-                                .on_press_maybe(
-                                    (!self.url.trim().is_empty())
-                                        .then_some(Message::Form(FormMessage::ApplyUrl))
-                                ),
+                            button(text("Fill").size(12)).style(ui::secondary).on_press_maybe(
+                                (!self.url.trim().is_empty()).then_some(Message::Form(FormMessage::ApplyUrl))
+                            ),
                         ]
                         .spacing(4),
                     ),
@@ -316,21 +324,34 @@ impl ConnectionForm {
         };
 
         let actions = row![
-            button(text(if busy { "Connecting…" } else { "Connect" }).size(13))
-                .on_press_maybe((!busy).then_some(Message::Connect)),
+            button(
+                text(if busy { "Connecting…" } else { "Connect" })
+                    .size(13)
+                    .font(ui::BOLD)
+                    .center()
+                    .width(Fill)
+            )
+            .width(Fill)
+            .padding(8)
+            .style(ui::primary)
+            .on_press_maybe((!busy).then_some(Message::Connect)),
             button(text("Save").size(13))
-                .style(button::secondary)
+                .padding([8, 16])
+                .style(ui::secondary)
                 .on_press(Message::SaveProfile),
         ]
         .spacing(8);
 
         column![
-            field("Name", input("My database", &self.name, FormMessage::Name)),
             kind_picker,
+            field(
+                "Connection name",
+                input("My database", &self.name, FormMessage::Name)
+            ),
             target,
             actions,
         ]
-        .spacing(8)
+        .spacing(12)
         .width(Fill)
         .into()
     }
@@ -338,7 +359,9 @@ impl ConnectionForm {
 
 /// A small caption above an input.
 fn field<'a>(label: &'a str, input: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    column![text(label).size(11), input.into()].spacing(2).into()
+    column![text(label).size(12).color(ui::SOFT), input.into()]
+        .spacing(5)
+        .into()
 }
 
 /// A form text input that submits the connection on Enter.
@@ -348,6 +371,8 @@ fn input<'a>(
     on_input: fn(String) -> FormMessage,
 ) -> TextInput<'a, Message> {
     text_input(placeholder, value)
+        .style(ui::input)
+        .padding(8)
         .on_input(move |value| Message::Form(on_input(value)))
         .on_submit(Message::Connect)
         .size(13)
