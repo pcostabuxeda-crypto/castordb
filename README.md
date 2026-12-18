@@ -94,6 +94,12 @@ CASTORDB_PG_URL=postgres://postgres:castordb@127.0.0.1:55432/castordb_test cargo
 The keychain test touches the real OS credential store, so it only runs on request:
 `cargo test -p castordb-ui -- --ignored`.
 
+## Contributing
+
+We use Git Flow (`develop` + `feature/*`, `release/*`, `hotfix/*`), Conventional Commits and pull
+requests for every change. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening one; the changes
+are listed in [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 MIT
