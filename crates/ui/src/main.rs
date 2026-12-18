@@ -4,6 +4,7 @@
 mod app;
 mod connection_form;
 mod grid;
+mod highlighter;
 mod profiles;
 mod sidebar;
 

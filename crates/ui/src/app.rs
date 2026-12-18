@@ -21,6 +21,7 @@ use iced::{Element, Fill, Font, Subscription, Task, Theme};
 
 use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::grid::ResultGrid;
+use crate::highlighter::{self, SqlHighlighter};
 use crate::profiles::{self, Profile, ProfileStore};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 
@@ -574,7 +575,8 @@ impl App {
             .font(Font::MONOSPACE)
             .size(14)
             .height(EDITOR_HEIGHT)
-            .key_binding(editor_key_binding);
+            .key_binding(editor_key_binding)
+            .highlight_with::<SqlHighlighter>((), highlighter::format);
 
         let has_results = !self.grid.columns().is_empty();
         let toolbar = row![
