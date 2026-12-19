@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Double-click a cell or row number to inspect its contents in a side panel. Switch
+  between highlighted JSON and the original text. Drag header dividers to resize
+  columns or double-click a divider to restore automatic widths.
 - Click a result header to cycle through ascending, descending and original order.
   Use Ctrl/Cmd+F to search all columns and apply a column filter. Explorer previews
   query the full table. Custom SQL results use loaded rows and keep the original export.

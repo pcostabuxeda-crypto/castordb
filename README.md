@@ -108,6 +108,13 @@ Explorer previews search the full table and show the generated SQL in the editor
 For custom SQL, filtering and sorting use only loaded rows so your script never runs
 again automatically. **Load more** adds rows to that view. Export uses the original query.
 
+**Inspect results on `develop`.** Double-click a cell to open the
+[data inspector](docs/assets/workspace-inspector.jpg). Double-click a row number to see
+all fields vertically, then click a field to read its full value. **Raw** shows the
+original JSON and **Copy** always copies the original value. Large or deeply nested
+documents open as plain text. Drag a header divider to resize a column, or double-click
+the divider to restore automatic widths.
+
 ## Shortcuts
 
 Use **Cmd** in place of **Ctrl** on macOS.

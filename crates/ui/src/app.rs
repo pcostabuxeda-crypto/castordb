@@ -83,6 +83,15 @@ pub enum Message {
     GridScrolled(Viewport),
     LoadMore,
     GridSelect(Selection),
+    OpenInspector,
+    ToggleInspector,
+    InspectorRaw(bool),
+    ResizeColumn {
+        index: usize,
+        width: f32,
+        extra: f32,
+    },
+    AutoFitColumns,
     CopyCell,
     ExportFormatPicked(ExportFormat),
     Export,
@@ -410,7 +419,23 @@ impl App {
                 Task::none()
             }
             Message::GridSelect(selection) => {
-                self.tab_mut().grid.select(selection);
+                let grid = &mut self.tab_mut().grid;
+                grid.select(selection);
+                if grid.inspecting() {
+                    crate::inspector::Inspector::scroll_top()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::OpenInspector => self.tab_mut().grid.inspect(true),
+            Message::ToggleInspector => {
+                let grid = &mut self.tab_mut().grid;
+                grid.inspect(!grid.inspecting())
+            }
+            Message::InspectorRaw(raw) => self.tab_mut().grid.show_raw(raw),
+            Message::AutoFitColumns => self.tab_mut().grid.auto_fit(),
+            Message::ResizeColumn { index, width, extra } => {
+                self.tab_mut().grid.resize(index, width, extra);
                 Task::none()
             }
             Message::CopyCell => match self.tab().grid.selected_text() {
