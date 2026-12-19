@@ -110,6 +110,9 @@ impl QueryTab {
 
     /// Records that `text` (the editor text when saving started) is now in `path`.
     pub fn mark_saved(&mut self, path: PathBuf, text: String) {
+        // A saved query belongs to its file. Opening the table again must
+        // never reuse this tab or silently replace its SQL.
+        self.detach_preview();
         self.title = file_title(&path);
         self.file = Some(path);
         self.saved_text = text;
@@ -259,6 +262,21 @@ impl QueryTab {
             "Ctrl + Enter    /    F5"
         };
         let mut toolbar = row![run, script].align_y(Center).spacing(6);
+        if connected
+            && self.preview_of.is_some()
+            && self.exporting.is_none()
+            && matches!(self.status, QueryStatus::Ready { .. })
+            && !expanded
+        {
+            toolbar = toolbar.push(
+                ui::action(
+                    Icon::Edit,
+                    "Edit data",
+                    Message::Edit(crate::editing::Action::Start),
+                )
+                .style(ui::secondary),
+            );
+        }
         if self.is_busy() {
             toolbar = toolbar.push(ui::action(Icon::Stop, "Cancel", Message::Cancel).style(ui::danger));
         }

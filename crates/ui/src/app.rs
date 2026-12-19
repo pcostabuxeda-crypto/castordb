@@ -22,6 +22,7 @@ use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 
 use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::design::{self as ui, Icon};
+use crate::editing::{self, Editing, Effect};
 use crate::editor::{self, RunScope};
 use crate::filters::{Action, Filters};
 use crate::grid::Selection;
@@ -35,6 +36,8 @@ const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Edit(editing::Action),
+    CloseWindow(window::Id),
     EngineReady(EngineHandle),
     Engine(Event),
 
@@ -110,6 +113,8 @@ pub enum Message {
 }
 
 pub struct App {
+    editing: Option<Editing>,
+    pending_edit: Option<QueryId>,
     engine: Option<EngineHandle>,
     store: Option<ProfileStore>,
     profiles: Vec<Profile>,
@@ -127,6 +132,7 @@ pub struct App {
     active_tab: usize,
     /// Number of the tab with unsaved changes the user asked to close.
     pending_close: Option<u32>,
+    closing_window: Option<window::Id>,
     next_tab_number: u32,
     next_query_id: QueryId,
     notice: Option<String>,
@@ -183,6 +189,8 @@ impl App {
             None => Task::none(),
         };
         let app = Self {
+            editing: None,
+            pending_edit: None,
             engine: None,
             store,
             profiles: Vec::new(),
@@ -198,6 +206,7 @@ impl App {
             tabs: vec![QueryTab::new(1)],
             active_tab: 0,
             pending_close: None,
+            closing_window: None,
             next_tab_number: 2,
             next_query_id: 1,
             notice,
@@ -220,6 +229,7 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             Subscription::run(engine_events),
+            window::close_requests().map(Message::CloseWindow),
             keyboard::listen().filter_map(global_shortcut),
             event::listen_with(dropped_file),
         ])
@@ -239,7 +249,34 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Editing owns the active preview. Global shortcuts cannot run a
+        // hidden editor, change tabs or replace the connection underneath it.
+        if let Some(editing) = &self.editing {
+            match message {
+                Message::Edit(action) => return self.edit(action),
+                Message::Cancel => return self.edit(editing::Action::Back),
+                Message::CloseWindow(id) if !editing.dirty() => {
+                    self.editing = None;
+                    return self.request_window_close(id);
+                }
+                Message::CloseWindow(_) => return self.edit(editing::Action::Exit),
+                Message::Engine(_) | Message::GridSelect(_) | Message::FileSaved { .. } => {}
+                Message::GridScrolled(_) | Message::LoadMore if !editing.saving() => {}
+                _ => return Task::none(),
+            }
+        }
         match message {
+            Message::CloseWindow(id) => self.request_window_close(id),
+            Message::Edit(editing::Action::Start) => {
+                if let (Some(id), Some(table)) = (self.tab().query, self.tab().preview_of.clone()) {
+                    if self.send(Request::LoadColumns(table)) {
+                        self.pending_edit = Some(id);
+                        self.notice = Some("Checking table keys…".into());
+                    }
+                }
+                Task::none()
+            }
+            Message::Edit(_) => Task::none(),
             Message::EngineReady(handle) => {
                 self.engine = Some(handle);
                 match self.startup.take() {
@@ -405,6 +442,7 @@ impl App {
                 None => Task::none(),
             },
             Message::CloseCancel => {
+                self.closing_window = None;
                 self.pending_close = None;
                 Task::none()
             }
@@ -427,6 +465,7 @@ impl App {
             },
             Message::SavePathPicked(number, None) => {
                 if self.pending_close == Some(number) {
+                    self.closing_window = None;
                     self.pending_close = None;
                 }
                 Task::none()
@@ -518,8 +557,104 @@ impl App {
         }
     }
 
+    fn edit(&mut self, action: editing::Action) -> Task<Message> {
+        let Some(editing) = &mut self.editing else {
+            return Task::none();
+        };
+        let tab = &self.tabs[self.active_tab];
+        let back = matches!(action, editing::Action::Back);
+        match editing.update(action, tab.grid.rows()) {
+            Effect::Stay if back => tab.grid.restore_scroll(),
+            Effect::Stay => Task::none(),
+            Effect::Focus => iced::widget::operation::focus("edit-value"),
+            Effect::Leave => {
+                let refresh = editing.refresh;
+                self.editing = None;
+                if refresh {
+                    self.refresh_preview()
+                } else {
+                    tab.grid.restore_scroll()
+                }
+            }
+            Effect::Apply(plan) => {
+                if let Some(id) = tab.query {
+                    self.tab_mut().grid.mark_complete();
+                    if !self.send(Request::ApplyEdits { id, plan }) {
+                        if let Some(editing) = &mut self.editing {
+                            editing.failed("The database engine is unavailable.".into());
+                        }
+                    }
+                }
+                Task::none()
+            }
+        }
+    }
+
+    fn refresh_preview(&mut self) -> Task<Message> {
+        let tab = self.tab();
+        if let (Some(table), ConnectionState::Connected { kind, .. }) = (&tab.preview_of, &self.connection) {
+            if let Ok(sql) = tab.filters.active.sql(table, *kind, &tab.filters.columns) {
+                return self.dispatch(sql);
+            }
+        }
+        self.notice = Some("Reopen the table to refresh this preview.".into());
+        Task::none()
+    }
+
+    fn start_editing(
+        &mut self,
+        table: &castordb_core::TableRef,
+        columns: &[castordb_core::ColumnInfo],
+    ) -> Task<Message> {
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            return Task::none();
+        };
+        let tab = self.tab();
+        if self.home
+            || tab.preview_of.as_ref() != Some(table)
+            || tab.exporting.is_some()
+            || !matches!(tab.status, crate::query_tab::QueryStatus::Ready { .. })
+        {
+            return Task::none();
+        }
+        if !self
+            .tables
+            .iter()
+            .any(|n| n.info.table == *table && n.info.kind == castordb_core::TableKind::Table)
+            || !columns.iter().any(|c| c.primary_key)
+        {
+            self.notice = Some("Read-only preview. Editing requires a table with a primary key.".into());
+        } else if !columns
+            .iter()
+            .map(|c| &c.name)
+            .eq(tab.grid.columns().iter().map(|c| &c.name))
+        {
+            self.notice = Some("Read-only preview. Columns do not match the table definition.".into());
+        } else {
+            self.editing = Some(Editing::new(kind, table.clone(), columns.to_vec()));
+            self.notice = None;
+            return self.tab().grid.restore_scroll();
+        }
+        Task::none()
+    }
+
     fn on_engine_event(&mut self, event: Event) -> Task<Message> {
         match event {
+            Event::EditsApplied { id, result } => {
+                if self.tab().query == Some(id) {
+                    if let Some(editing) = self.editing.as_mut().filter(|e| e.saving()) {
+                        match result {
+                            Ok(()) => {
+                                self.editing = None;
+                                let task = self.refresh_preview();
+                                self.notice = Some("Changes committed.".into());
+                                return task;
+                            }
+                            Err(error) => editing.failed(format!("Could not save changes. {error}")),
+                        }
+                    }
+                }
+            }
             Event::Connected { kind, label, tables } => {
                 self.notice = Some(format!("Connected to {kind}: {} objects", tables.len()));
                 self.connection = ConnectionState::Connected { label, kind };
@@ -567,11 +702,25 @@ impl App {
                 self.notice = Some(format!("Could not list tables: {error}"));
             }
             Event::Columns { table, columns } => {
+                let task = if self.pending_edit.is_some()
+                    && self.pending_edit == self.tab().query
+                    && self.tab().preview_of.as_ref() == Some(&table)
+                {
+                    self.pending_edit = None;
+                    self.start_editing(&table, &columns)
+                } else {
+                    Task::none()
+                };
                 if let Some(node) = self.tables.iter_mut().find(|node| node.info.table == table) {
                     node.columns = ColumnsState::Loaded(columns);
                 }
+                return task;
             }
             Event::ColumnsFailed { table, error } => {
+                if self.pending_edit.is_some() && self.tab().preview_of.as_ref() == Some(&table) {
+                    self.pending_edit = None;
+                    self.notice = Some(format!("Could not check the primary key. {error}"));
+                }
                 if let Some(node) = self.tables.iter_mut().find(|node| node.info.table == table) {
                     node.columns = ColumnsState::Failed(error);
                 }
@@ -777,6 +926,7 @@ impl App {
         let closing = self.pending_close == Some(number);
         if let Err(error) = result {
             if closing {
+                self.closing_window = None;
                 self.pending_close = None;
             }
             self.notice = Some(format!("Could not save {}: {error}", path.display()));
@@ -789,9 +939,23 @@ impl App {
         self.tabs[index].mark_saved(path, text);
         if closing {
             self.pending_close = None;
+            if self.tabs[index].dirty {
+                // A later edit was not part of this asynchronous write.
+                self.closing_window = None;
+                return self.request_close(index);
+            }
             return self.close_tab(index);
         }
         Task::none()
+    }
+
+    fn request_window_close(&mut self, id: window::Id) -> Task<Message> {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.dirty) {
+            self.closing_window = Some(id);
+            self.request_close(index)
+        } else {
+            window::close(id)
+        }
     }
 
     fn close_tab(&mut self, index: usize) -> Task<Message> {
@@ -809,6 +973,9 @@ impl App {
         }
         if self.active_tab > index || self.active_tab >= self.tabs.len() {
             self.active_tab = self.active_tab.saturating_sub(1);
+        }
+        if let Some(id) = self.closing_window.take() {
+            return self.request_window_close(id);
         }
         if self.home {
             Task::none()
@@ -1060,6 +1227,9 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if let Some(editing) = &self.editing {
+            return editing.view(&self.tab().grid);
+        }
         let busy = matches!(self.connection, ConnectionState::Connecting);
         let connected = matches!(self.connection, ConnectionState::Connected { .. });
         let content = if self.home {
@@ -1425,6 +1595,65 @@ mod tests {
     }
 
     #[test]
+    fn only_a_matching_keyed_preview_can_edit_and_shortcuts_cannot_replace_it() {
+        use castordb_core::{ColumnInfo, ColumnMeta, DriverKind, Page, TableInfo, TableKind, TableRef};
+        let (mut app, _) = App::with_startup(None);
+        let table = TableRef {
+            schema: None,
+            name: "items".into(),
+        };
+        let _ = app.update(Message::Engine(Event::Connected {
+            kind: DriverKind::Sqlite,
+            label: "test.db".into(),
+            tables: vec![TableInfo {
+                table: table.clone(),
+                kind: TableKind::Table,
+            }],
+        }));
+        let _ = app.tab_mut().start(7);
+        app.tab_mut().on_page(Arc::new(Page {
+            columns: Arc::from([ColumnMeta {
+                name: "id".into(),
+                type_name: "INTEGER".into(),
+            }]),
+            rows: vec![],
+            done: true,
+            rows_affected: None,
+        }));
+        let mut columns = [ColumnInfo {
+            name: "id".into(),
+            data_type: "INTEGER".into(),
+            nullable: false,
+            primary_key: true,
+        }];
+        let _ = app.start_editing(&table, &columns);
+        assert!(app.editing.is_none());
+        app.tab_mut().preview_of = Some(table.clone());
+        columns[0].primary_key = false;
+        let _ = app.start_editing(&table, &columns);
+        assert!(app.editing.is_none());
+        columns[0].primary_key = true;
+        app.tables[0].info.kind = TableKind::View;
+        let _ = app.start_editing(&table, &columns);
+        assert!(app.editing.is_none());
+        app.tables[0].info.kind = TableKind::Table;
+        let _ = app.start_editing(&table, &columns);
+        let _ = app.update(Message::Edit(editing::Action::Add));
+        for message in [
+            Message::NewTab,
+            Message::Run(RunScope::All),
+            Message::CloseActiveTab,
+            Message::Home,
+            Message::Disconnect,
+        ] {
+            let _ = app.update(message);
+        }
+        assert!(app.editing.as_ref().is_some_and(Editing::dirty));
+        assert_eq!(app.tab().query, Some(7));
+        assert!(!app.home);
+    }
+
+    #[test]
     fn reconnecting_restores_explorer_and_clears_the_previous_filter() {
         let (mut app, _) = App::with_startup(None);
         let _ = app.update(Message::ToggleSidebar);
@@ -1705,6 +1934,31 @@ mod startup_tests {
         });
         assert_eq!(app.pending_close, None);
         assert!(app.tab().file.is_none());
+    }
+
+    #[test]
+    fn closing_window_protects_unsaved_tabs_and_edits_made_during_save() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        type_text(&mut app, "SELECT 1");
+        let _ = app.update(Message::NewTab);
+        type_text(&mut app, "SELECT 2");
+        let _ = app.update(Message::CloseWindow(window::Id::unique()));
+        assert_eq!(app.pending_close, Some(1));
+        let _ = app.update(Message::CloseDiscard);
+        assert_eq!(app.pending_close, Some(2));
+        type_text(&mut app, ";");
+        let _ = app.update(Message::FileSaved {
+            tab: 2,
+            path: PathBuf::from("second.sql"),
+            text: "SELECT 2".into(),
+            result: Ok(()),
+        });
+        assert!(app.tab().dirty);
+        assert_eq!(app.pending_close, Some(2));
+        let _ = app.update(Message::CloseCancel);
+        assert!(app.closing_window.is_none());
+        assert_eq!(app.tab().editor.text(), "SELECT 2;");
     }
 
     #[test]
