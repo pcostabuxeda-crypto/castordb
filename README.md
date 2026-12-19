@@ -70,7 +70,7 @@ LIMIT 5;
 
 Remove `LIMIT 5` and run the query again. Pick CSV, JSON or JSON Lines and choose **Export** to save the full inventory.
 
-Unexpected result? [Report what you saw](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=bug.yml)
+Unexpected result? [Report what you saw](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=bug_report.yml)
 with your OS and the step that failed. Please use sample data only.
 
 ## Features
@@ -223,14 +223,16 @@ PostgreSQL URL, for example `castordb shop.db` or `castordb postgres://localhost
 
 - **Test the app.** Try [the sample query](#try-it), copy a row into a spreadsheet and
   check whether the exported CSV includes all 500 products.
-- **Suggest an improvement.** [Describe your workflow](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=idea.yml)
+- **Suggest an improvement.** [Describe your workflow](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=feature_request.yml)
   and what would make it easier.
 - **Write code or docs.** See [your first contribution](CONTRIBUTING.md#your-first-contribution)
   for small tasks, fork setup and a focused test command.
 
 Start from `develop` for contributions. [CONTRIBUTING.md](CONTRIBUTING.md) covers Git Flow,
 Conventional Commits, pull requests and the [quality gates](CONTRIBUTING.md#quality-gates).
-See the [changelog](CHANGELOG.md) for release history.
+See the [changelog](CHANGELOG.md) for release history. Everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in
+[SECURITY.md](SECURITY.md), never in a public issue.
 
 - [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON export and CSV import.
 - [castordb-ui](crates/ui) provides the Iced desktop app and talks to the engine over channels.
