@@ -6,6 +6,8 @@
 //! Iced tasks, so the UI thread is never blocked.
 
 mod palette;
+#[cfg(test)]
+mod screenshots;
 pub use palette::shortcut as palette_shortcut;
 
 use std::ffi::OsStr;
