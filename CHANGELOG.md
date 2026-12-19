@@ -34,6 +34,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Open `.sql` files with Ctrl/Cmd+O or by dropping them on the window, and save them with
   Ctrl/Cmd+S or Ctrl/Cmd+Shift+S. Tabs show the file name, a dot marks unsaved changes,
   and closing a tab or window with unsaved changes asks whether to save them first.
+- Import CSV files with a wizard: choose a file or drop it on the window, check a preview of the
+  first 100 rows with the detected separator, header and column types, then create a new table
+  or map the columns onto an existing one. The import runs in one transaction with a progress
+  bar and a Cancel button; an error or a cancel rolls everything back. Works on SQLite and
+  PostgreSQL (through `COPY`). Files must be UTF-8 text; any other encoding gets a message
+  saying which line is affected and how to save the file.
 
 ### Changed
 

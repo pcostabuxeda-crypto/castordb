@@ -12,14 +12,16 @@ use async_trait::async_trait;
 use sqlx::postgres::{
     PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgQueryResult, PgRow, PgSslMode,
 };
-use sqlx::{Connection as _, Postgres, Row as _, TypeInfo, ValueRef};
+use sqlx::{AssertSqlSafe, Connection as _, Postgres, Row as _, TypeInfo, ValueRef};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::DatabaseDriver;
 use crate::config::{DriverKind, PostgresConfig, SslMode};
 use crate::error::DbError;
+use crate::import::{self, ImportBatch, Next};
 use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
-use crate::types::{ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
+use crate::types::{quote_identifier, ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
 const MAX_CONNECTIONS: u32 = 8;
@@ -177,8 +179,66 @@ impl DatabaseDriver for PostgresDriver {
         cursor
     }
 
+    async fn import(
+        &self,
+        setup: Option<String>,
+        table: &TableRef,
+        columns: &[String],
+        mut rows: mpsc::Receiver<ImportBatch>,
+        cancel: &CancellationToken,
+    ) -> Result<u64, DbError> {
+        let mut tx = self.pool.begin().await?;
+        match copy_all(&mut tx, setup, table, columns, &mut rows, cancel).await {
+            Ok(written) => {
+                tx.commit().await?;
+                Ok(written)
+            }
+            Err(error) => {
+                // The import error matters more than a failed rollback.
+                let _ = tx.rollback().await;
+                Err(error)
+            }
+        }
+    }
+
     async fn close(&self) {
         self.pool.close().await;
+    }
+}
+
+/// Streams the rows through `COPY ... FROM STDIN`: the server parses each
+/// value into its column type (dates, enums, numerics...) and it is fast.
+async fn copy_all(
+    conn: &mut PgConnection,
+    setup: Option<String>,
+    table: &TableRef,
+    columns: &[String],
+    rows: &mut mpsc::Receiver<ImportBatch>,
+    cancel: &CancellationToken,
+) -> Result<u64, DbError> {
+    if let Some(setup) = setup {
+        // Names in `setup` are quoted with `quote_identifier`.
+        sqlx::query(AssertSqlSafe(setup)).execute(&mut *conn).await?;
+    }
+    let names: Vec<String> = columns.iter().map(|name| quote_identifier(name)).collect();
+    let statement = format!(
+        "COPY {} ({}) FROM STDIN WITH (FORMAT csv)",
+        table.sql_name(),
+        names.join(", ")
+    );
+    let mut copy = conn.copy_in_raw(&statement).await?;
+    loop {
+        match import::recv_batch(rows, cancel).await {
+            Ok(Next::Rows(batch)) => {
+                copy.send(import::copy_csv(&batch)).await?;
+            }
+            Ok(Next::Commit) => return Ok(copy.finish().await?),
+            Err(error) => {
+                // Ends the COPY so the transaction can be rolled back.
+                let _ = copy.abort(error.to_string()).await;
+                return Err(error);
+            }
+        }
     }
 }
 

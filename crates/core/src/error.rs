@@ -30,6 +30,10 @@ pub enum DbError {
     #[error("CSV error: {0}")]
     Csv(#[from] csv::Error),
 
+    /// A CSV value that does not fit its column, or an impossible import plan.
+    #[error("{0}")]
+    Import(String),
+
     #[error("internal error: {0}")]
     Internal(String),
 }

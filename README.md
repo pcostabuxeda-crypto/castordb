@@ -94,6 +94,11 @@ with your OS and the step that failed. Please use sample data only.
   cells. A tinted background and italics distinguish `NULL` from text.
 - **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
   spreadsheets as tab-separated values. **Export** streams the remaining pages to disk as CSV, JSON or JSON Lines.
+- **Import CSV.** Choose **Import CSV** in the tab bar or drop a `.csv` file on the window.
+  CastorDB detects the separator, the header row and each column's type, which you can change,
+  and previews the first 100 rows. Create a new table or match the CSV columns to an existing one.
+  The whole file goes in one transaction: if a value does not fit, or you cancel, nothing is imported.
+  Save the file as UTF-8 (in Excel, **CSV UTF-8**). Quoted values can contain separators, quotes and line breaks.
 
 Version 0.1.0 does not support SSH tunnels, advanced SSL certificate settings, inline row
 editing, autocomplete, themes or plugins.
@@ -185,7 +190,7 @@ Start from `develop` for contributions. [CONTRIBUTING.md](CONTRIBUTING.md) cover
 Conventional Commits, pull requests and the [quality gates](CONTRIBUTING.md#quality-gates).
 See the [changelog](CHANGELOG.md) for release history.
 
-- [castordb-core](crates/core) contains the SQL drivers, query engine and CSV/JSON export.
+- [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON export and CSV import.
 - [castordb-ui](crates/ui) provides the Iced desktop app and talks to the engine over channels.
 
 <details>
@@ -205,10 +210,12 @@ crates/
       driver/postgres.rs   PostgreSQL driver
       query.rs             QueryCursor (paged, cancellable) + generic row pump
       export.rs            streaming CSV, JSON and JSON Lines export
+      import.rs            CSV sniffing, preview and transactional import
       sample.rs            generated sample SQLite database
       sql.rs               dependency-free SQL lexer and statement splitter
       engine.rs            Request/Event channels used by front-ends
     tests/sqlite.rs        end-to-end tests (SQLite)
+    tests/import.rs        CSV import into SQLite: types, mapping, rollback
     tests/postgres.rs      end-to-end tests (PostgreSQL, opt-in)
     tests/sample.rs        sample database content and integrity
   ui/                      castordb-ui: Iced front-end, binary `castordb`
@@ -222,6 +229,7 @@ crates/
       editor.rs            what to run: selection, statement at cursor or script
       highlighter.rs       SQL syntax highlighting
       grid.rs              virtualised result grid
+      import_wizard.rs     CSV import wizard: preview, types, mapping, progress
 ```
 
 </details>

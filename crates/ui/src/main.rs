@@ -11,6 +11,7 @@ mod filters;
 mod grid;
 mod highlighter;
 mod history;
+mod import_wizard;
 mod inspector;
 mod profiles;
 mod query_tab;

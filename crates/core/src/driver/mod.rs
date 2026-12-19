@@ -7,12 +7,15 @@ mod sqlite;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 pub use postgres::PostgresDriver;
 pub use sqlite::SqliteDriver;
 
 use crate::config::{ConnectionConfig, DriverKind};
 use crate::error::DbError;
+use crate::import::ImportBatch;
 use crate::query::{QueryCursor, QueryOptions};
 use crate::types::{ColumnInfo, TableInfo, TableRef};
 
@@ -41,6 +44,19 @@ pub trait DatabaseDriver: Send + Sync + 'static {
     ///
     /// Must be called from within a tokio runtime.
     fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor;
+
+    /// In one transaction: runs `setup` (e.g. `CREATE TABLE`), then writes
+    /// every batch from `rows` into `columns` of `table`. Commits only when
+    /// the reader sends [`ImportBatch::Done`]; any error, a reader that
+    /// stops early or `cancel` rolls everything back. Returns the rows written.
+    async fn import(
+        &self,
+        setup: Option<String>,
+        table: &TableRef,
+        columns: &[String],
+        rows: mpsc::Receiver<ImportBatch>,
+        cancel: &CancellationToken,
+    ) -> Result<u64, DbError>;
 
     /// Closes every pooled connection.
     async fn close(&self);
