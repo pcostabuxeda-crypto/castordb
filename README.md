@@ -78,7 +78,7 @@ Remove `LIMIT 5` and run the query again. Choose **Export CSV** to save the full
   paste a URL or enter the host, port, database, user, password and SSL mode.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
-- **Explore the schema.** Click a table or view to preview rows. Expand it with **+** to see
+- **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
@@ -90,6 +90,14 @@ Remove `LIMIT 5` and run the query again. Choose **Export CSV** to save the full
 
 Version 0.1.0 does not support SSH tunnels, advanced SSL certificate settings, inline row
 editing, autocomplete, themes or plugins.
+
+### Workspace preview on `develop`
+
+The [Home tab](docs/assets/workspace-home.jpg) and redesigned editor are available on
+`develop` ahead of the next release. Filter tables and views in the explorer, toggle the
+sidebar with **Ctrl/Cmd+B** and show or hide results with **Ctrl/Cmd+J**.
+
+![SQL editor and product query results in the sample database](docs/assets/workspace-query.jpg)
 
 ## Shortcuts
 

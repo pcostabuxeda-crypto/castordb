@@ -17,10 +17,11 @@ use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::scrollable::{Direction, Scrollbar, Viewport};
 use iced::widget::text_editor;
-use iced::widget::{button, column, container, row, rule, scrollable, text, Row};
+use iced::widget::{button, column, container, row, scrollable, space, text, Row};
 use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 
 use crate::connection_form::{ConnectionForm, FormMessage};
+use crate::design::{self as ui, Icon};
 use crate::editor::{self, RunScope};
 use crate::grid::Selection;
 use crate::profiles::{self, Profile, ProfileStore};
@@ -29,7 +30,7 @@ use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
-const SIDEBAR_WIDTH: f32 = 300.0;
+const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -38,6 +39,13 @@ pub enum Message {
 
     Form(FormMessage),
     BrowseSqlite,
+    OpenFile,
+    FilePicked(Option<PathBuf>),
+    NewPostgres,
+    Home,
+    ToggleSidebar,
+    ToggleEditor,
+    FilterTables(String),
     SqliteFilePicked(Option<PathBuf>),
     Connect,
     OpenSample,
@@ -86,6 +94,10 @@ pub struct App {
     pending_delete: Option<String>,
     form: ConnectionForm,
     form_open: bool,
+    home: bool,
+    sidebar_open: bool,
+    editor_expanded: bool,
+    filter: String,
     connection: ConnectionState,
     tables: Vec<TableNode>,
     /// Never empty: closing the last tab opens a fresh one.
@@ -153,6 +165,10 @@ impl App {
             pending_delete: None,
             form: ConnectionForm::default(),
             form_open: true,
+            home: startup.is_none(),
+            sidebar_open: true,
+            editor_expanded: false,
+            filter: String::new(),
             connection: ConnectionState::Disconnected,
             tables: Vec::new(),
             tabs: vec![QueryTab::new(1)],
@@ -173,7 +189,7 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
-        Theme::Dark
+        ui::theme()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -211,6 +227,37 @@ impl App {
                 }
             }
             Message::FileDropped(path) => self.open_sqlite_file(path),
+            Message::Home => {
+                self.home = true;
+                Task::none()
+            }
+            Message::ToggleSidebar => {
+                self.sidebar_open = !self.sidebar_open;
+                Task::none()
+            }
+            Message::ToggleEditor if self.home => Task::none(),
+            Message::ToggleEditor => {
+                self.editor_expanded = !self.editor_expanded;
+                if self.editor_expanded {
+                    Task::none()
+                } else {
+                    self.tab().grid.restore_scroll()
+                }
+            }
+            Message::FilterTables(filter) => {
+                self.filter = filter;
+                Task::none()
+            }
+            Message::NewPostgres => {
+                self.sidebar_open = true;
+                self.form_open = true;
+                self.form = ConnectionForm::from_postgres(PostgresConfig::default());
+                self.pending_delete = None;
+                Task::none()
+            }
+            Message::OpenFile => Task::perform(pick_sqlite_file(), Message::FilePicked),
+            Message::FilePicked(Some(path)) => self.open_sqlite_file(path),
+            Message::FilePicked(None) => Task::none(),
             Message::OpenSample => self.open_sample(),
             Message::OpenTable(index) => self.open_table(index),
             Message::Engine(event) => self.on_engine_event(event),
@@ -310,17 +357,30 @@ impl App {
             Message::NewTab => {
                 self.tabs.push(QueryTab::new(self.next_tab_number));
                 self.next_tab_number += 1;
-                self.select_tab(self.tabs.len() - 1)
+                Task::batch([
+                    self.select_tab(self.tabs.len() - 1),
+                    iced::widget::operation::focus("sql-editor"),
+                ])
             }
             Message::SelectTab(index) => self.select_tab(index),
             Message::CloseTab(index) => self.close_tab(index),
+            Message::CloseActiveTab if self.home => self.select_tab(self.active_tab),
             Message::CloseActiveTab => self.close_tab(self.active_tab),
 
             Message::EditorAction(action) => {
                 self.tab_mut().editor.perform(action);
                 Task::none()
             }
-            Message::Run(scope) => self.execute(scope),
+            // Keyboard shortcuts must never run SQL or copy data from a hidden tab.
+            Message::Run(_) | Message::CopyCell | Message::Cancel if self.home => Task::none(),
+            Message::Run(_) if !matches!(self.connection, ConnectionState::Connected { .. }) => {
+                self.notice = Some("Connect a database to run SQL".into());
+                Task::none()
+            }
+            Message::Run(scope) => {
+                self.editor_expanded = false;
+                self.execute(scope)
+            }
             Message::Cancel => {
                 let tab = self.tab();
                 if let Some(id) = tab.query.filter(|_| tab.is_busy()) {
@@ -375,6 +435,10 @@ impl App {
             Event::Connected { kind, label, tables } => {
                 self.notice = Some(format!("Connected to {kind}: {} objects", tables.len()));
                 self.connection = ConnectionState::Connected { label };
+                self.home = false;
+                self.editor_expanded = false;
+                self.sidebar_open = true;
+                self.filter.clear();
                 // Give the schema tree the room once connected.
                 self.form_open = false;
                 self.tables = tables.into_iter().map(TableNode::new).collect();
@@ -519,6 +583,8 @@ impl App {
             return Task::none();
         }
         self.active_tab = index;
+        self.home = false;
+        self.editor_expanded = false;
         // Every tab shares the same grid widgets: put back this tab's scroll position.
         self.tab().grid.restore_scroll()
     }
@@ -539,7 +605,11 @@ impl App {
         if self.active_tab > index || self.active_tab >= self.tabs.len() {
             self.active_tab = self.active_tab.saturating_sub(1);
         }
-        self.select_tab(self.active_tab)
+        if self.home {
+            Task::none()
+        } else {
+            self.select_tab(self.active_tab)
+        }
     }
 
     fn connect(&mut self) -> Task<Message> {
@@ -723,69 +793,139 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let sidebar = SidebarView {
-            profiles: &self.profiles,
-            pending_delete: self.pending_delete.as_deref(),
-            form: &self.form,
-            form_open: self.form_open,
-            state: &self.connection,
-            tables: &self.tables,
+        let busy = matches!(self.connection, ConnectionState::Connecting);
+        let connected = matches!(self.connection, ConnectionState::Connected { .. });
+        let content = if self.home {
+            crate::welcome::view(busy)
+        } else {
+            self.tab().view(connected, self.editor_expanded)
         };
-        let sidebar = container(sidebar.view()).width(SIDEBAR_WIDTH).height(Fill);
+        let workspace = column![self.tab_bar(), ui::divider(), content]
+            .width(Fill)
+            .height(Fill);
+        let body = if self.sidebar_open {
+            let sidebar = SidebarView {
+                profiles: &self.profiles,
+                pending_delete: self.pending_delete.as_deref(),
+                form: &self.form,
+                form_open: self.form_open,
+                state: &self.connection,
+                tables: &self.tables,
+                filter: &self.filter,
+                preview: self.tab().preview_of.as_ref().filter(|_| !self.home),
+            };
+            row![
+                container(sidebar.view())
+                    .width(SIDEBAR_WIDTH)
+                    .height(Fill)
+                    .style(ui::surface(ui::PANEL)),
+                container(space())
+                    .width(1)
+                    .height(Fill)
+                    .style(ui::surface(ui::LINE)),
+                workspace
+            ]
+        } else {
+            row![workspace]
+        };
 
+        let (label, color) = match &self.connection {
+            ConnectionState::Disconnected => ("Disconnected", ui::MUTED),
+            ConnectionState::Connecting => ("Connecting…", ui::ORANGE),
+            ConnectionState::Connected { label } => (label.as_str(), ui::ACCENT),
+        };
+        let cursor = self.tab().editor.cursor().position;
+        let position = if self.home {
+            String::new()
+        } else {
+            format!("Ln {}, Col {}     SQL", cursor.line + 1, cursor.column + 1)
+        };
+        let summary = if self.home {
+            String::new()
+        } else {
+            self.tab().status_text()
+        };
         let notice = self.notice.as_deref().unwrap_or("");
-        let status_bar = row![
-            text(self.tab().status_text()).size(12).width(Fill),
-            text(notice).size(12)
+        let status = row![
+            Icon::Database.draw(14.0, color),
+            text(label).size(12).color(color),
+            text(notice).size(12).color(ui::SOFT).width(Fill),
+            text(summary).size(12).color(ui::SOFT),
+            text(position).size(12).color(ui::MUTED),
         ]
-        .spacing(12);
-
-        let main = column![
-            self.tab_bar(),
-            self.tab().view(self.engine.is_some()),
-            rule::horizontal(1),
-            status_bar,
+        .spacing(12)
+        .align_y(iced::Center);
+        column![
+            body,
+            ui::divider(),
+            container(status)
+                .padding([6, 14])
+                .width(Fill)
+                .style(ui::surface(ui::PANEL))
         ]
-        .spacing(6)
-        .padding(8);
-
-        row![sidebar, rule::vertical(1), main].into()
+        .into()
     }
 
     fn tab_bar(&self) -> Element<'_, Message> {
-        let tabs = self
-            .tabs
-            .iter()
-            .enumerate()
-            .fold(Row::new().spacing(4), |bar, (index, tab)| {
-                // A dot marks tabs whose query is still running.
-                let label = if tab.is_busy() {
-                    format!("{} •", tab.title)
-                } else {
-                    tab.title.clone()
-                };
-                let select = button(text(label).size(12))
-                    .style(if index == self.active_tab {
-                        button::primary
-                    } else {
-                        button::secondary
-                    })
-                    .padding([3, 10])
-                    .on_press(Message::SelectTab(index));
-                let close = button(text("x").size(11))
-                    .style(button::text)
-                    .padding([3, 5])
-                    .on_press(Message::CloseTab(index));
-                bar.push(row![select, close].align_y(iced::Center))
-            });
-        let tabs = tabs.push(
-            button(text("+").size(13))
-                .style(button::text)
-                .padding([2, 8])
-                .on_press(Message::NewTab),
-        );
-        scrollable(tabs)
-            .direction(Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3)))
+        let mut tabs = Row::new().align_y(iced::Center);
+        for (index, tab) in self.tabs.iter().enumerate() {
+            let active = !self.home && index == self.active_tab;
+            let (icon, color) = if tab.preview_of.is_some() {
+                (Icon::Table, ui::BLUE)
+            } else {
+                (Icon::Code, ui::ACCENT)
+            };
+            let label = if tab.is_busy() {
+                format!("{}  •", tab.title)
+            } else {
+                tab.title.clone()
+            };
+            let select = button(
+                row![
+                    icon.draw(16.0, color),
+                    text(label)
+                        .size(13)
+                        .color(if active { ui::TEXT } else { ui::SOFT })
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .style(ui::quiet)
+            .padding([6, 9])
+            .on_press(Message::SelectTab(index));
+            let close = ui::tool(Icon::Close, "Close tab", Message::CloseTab(index));
+            let tab = column![
+                container(space())
+                    .height(2)
+                    .width(Fill)
+                    .style(ui::surface(if active { ui::ACCENT } else { ui::PANEL })),
+                container(row![select, close].spacing(4).align_y(iced::Center))
+                    .padding([0, 5])
+                    .height(42)
+                    .align_y(iced::Center)
+            ];
+            tabs = tabs.push(container(tab).style(ui::surface(if active { ui::BASE } else { ui::PANEL })));
+        }
+        let strip = scrollable(tabs)
+            .width(Fill)
+            .direction(Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3)));
+        let home = button(Icon::Home.draw(17.0, if self.home { ui::ACCENT } else { ui::SOFT }))
+            .padding(6)
+            .style(if self.home { ui::selected } else { ui::quiet })
+            .on_press(Message::Home);
+        let bar = row![
+            ui::tool(Icon::Panel, "Toggle sidebar", Message::ToggleSidebar),
+            home,
+            strip,
+            ui::tool(Icon::Plus, "New query tab", Message::NewTab),
+        ]
+        .align_y(iced::Center)
+        .spacing(6);
+        container(bar)
+            .padding([0, 10])
+            .height(44)
+            .width(Fill)
+            .style(ui::surface(ui::PANEL))
             .into()
     }
 }
@@ -842,6 +982,8 @@ fn global_shortcut(event: keyboard::Event) -> Option<Message> {
         Key::Named(Named::Escape) => Some(Message::Cancel),
         Key::Character("c") if modifiers.command() => Some(Message::CopyCell),
         Key::Character("t") if modifiers.command() => Some(Message::NewTab),
+        Key::Character("b") if modifiers.command() => Some(Message::ToggleSidebar),
+        Key::Character("j") if modifiers.command() => Some(Message::ToggleEditor),
         Key::Character("w") if modifiers.command() => Some(Message::CloseActiveTab),
         _ => None,
     }
@@ -874,6 +1016,46 @@ mod tests {
 
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn home_keeps_sql_and_ignores_shortcuts_for_hidden_tabs() {
+        let (mut app, _) = App::with_startup(None);
+        assert!(app.home);
+        let _ = app.update(Message::SelectTab(0));
+        app.tab_mut().editor = text_editor::Content::with_text("SELECT 1");
+        let _ = app.update(Message::Home);
+        app.notice = None;
+        let _ = app.update(Message::Run(RunScope::All));
+        let _ = app.update(Message::CopyCell);
+        let _ = app.update(Message::ToggleEditor);
+        assert!(app.notice.is_none());
+        assert!(!app.editor_expanded);
+        let _ = app.update(Message::CloseActiveTab);
+        assert!(!app.home);
+        assert_eq!(app.tab().editor.text(), "SELECT 1");
+    }
+
+    #[test]
+    fn reconnecting_restores_explorer_and_clears_the_previous_filter() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::ToggleSidebar);
+        assert!(!app.sidebar_open);
+        let _ = app.update(Message::NewPostgres);
+        assert!(app.sidebar_open && app.form_open);
+        assert_eq!(app.form.kind, castordb_core::DriverKind::Postgres);
+        let _ = app.update(Message::FilterTables("customers".into()));
+        let _ = app.update(Message::Engine(Event::Connected {
+            kind: castordb_core::DriverKind::Sqlite,
+            label: "example.db".into(),
+            tables: vec![],
+        }));
+        assert!(!app.home && !app.form_open);
+        assert!(app.filter.is_empty());
+        let _ = app.update(Message::ToggleEditor);
+        assert!(app.editor_expanded);
+        let _ = app.update(Message::NewTab);
+        assert!(!app.editor_expanded);
     }
 
     #[test]

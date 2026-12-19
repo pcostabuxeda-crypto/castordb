@@ -7,6 +7,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A Home tab with shortcuts to SQLite, PostgreSQL, the sample database and new SQL tabs.
+- Filter tables and views in the explorer. Toggle the sidebar with Ctrl/Cmd+B and the
+  results panel with Ctrl/Cmd+J.
+
+### Changed
+
+- Updated the dark workspace, connection form, tab strip and query toolbar. Results now
+  use the available width, and the status bar shows the connection and cursor position.
+
 ## [0.1.0] - 2026-12-18
 
 First public version. Requires Rust 1.94 or newer to build from source.

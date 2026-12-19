@@ -1,0 +1,223 @@
+//! Shared colour, typography and controls for the desktop workspace.
+
+use iced::widget::{button, container, row, svg, text, text_input, tooltip, Button, Svg};
+use iced::{color, font, Border, Color, Element, Font, Theme};
+
+use crate::app::Message;
+
+pub const BASE: Color = color!(0x13161d);
+pub const PANEL: Color = color!(0x191d26);
+pub const RAISED: Color = color!(0x222834);
+pub const LINE: Color = color!(0x303744);
+pub const TEXT: Color = color!(0xe9edf5);
+pub const SOFT: Color = color!(0xbac4d3);
+pub const MUTED: Color = color!(0x95a3b9);
+pub const ACCENT: Color = color!(0x5de0bf);
+pub const TINT: Color = color!(0x193934);
+pub const ORANGE: Color = color!(0xffb378);
+pub const RED: Color = color!(0xff8995);
+pub const BLUE: Color = color!(0x87bbff);
+pub const BOLD: Font = Font {
+    weight: font::Weight::Bold,
+    ..Font::DEFAULT
+};
+
+pub fn theme() -> Theme {
+    Theme::custom(
+        "Castor",
+        iced::theme::Palette {
+            background: BASE,
+            text: TEXT,
+            primary: ACCENT,
+            success: ACCENT,
+            warning: ORANGE,
+            danger: RED,
+        },
+    )
+}
+
+pub fn surface(color: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style::default().background(color)
+}
+
+pub fn frame(color: Color, edge: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| {
+        container::Style::default().background(color).border(Border {
+            color: edge,
+            width: 1.0,
+            radius: 6.0.into(),
+        })
+    }
+}
+
+pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
+    let edge = match status {
+        text_input::Status::Focused { .. } => ACCENT,
+        text_input::Status::Hovered => MUTED,
+        _ => LINE,
+    };
+    text_input::Style {
+        background: BASE.into(),
+        border: Border {
+            color: edge,
+            width: 1.0,
+            radius: 5.0.into(),
+        },
+        value: TEXT,
+        icon: MUTED,
+        placeholder: MUTED,
+        selection: color!(0x295970),
+    }
+}
+
+fn control(bg: Color, fg: Color, hover: Color, status: button::Status) -> button::Style {
+    let (bg, fg) = match status {
+        button::Status::Active => (bg, fg),
+        button::Status::Disabled => (bg.scale_alpha(0.35), fg.scale_alpha(0.5)),
+        button::Status::Hovered => (hover, fg),
+        button::Status::Pressed => (hover.scale_alpha(0.72), fg),
+    };
+    button::Style {
+        background: Some(bg.into()),
+        text_color: fg,
+        border: Border::default().rounded(5),
+        ..Default::default()
+    }
+}
+
+pub fn primary(_: &Theme, status: button::Status) -> button::Style {
+    control(ACCENT, color!(0x08251f), color!(0x8febd2), status)
+}
+
+pub fn secondary(_: &Theme, status: button::Status) -> button::Style {
+    control(RAISED, TEXT, LINE, status)
+}
+
+pub fn quiet(_: &Theme, status: button::Status) -> button::Style {
+    control(Color::TRANSPARENT, SOFT, LINE, status)
+}
+
+pub fn selected(_: &Theme, status: button::Status) -> button::Style {
+    control(TINT, ACCENT, color!(0x234943), status)
+}
+
+pub fn danger(_: &Theme, status: button::Status) -> button::Style {
+    control(Color::TRANSPARENT, RED, color!(0x462833), status)
+}
+
+pub fn heading(label: &str) -> iced::widget::Text<'_> {
+    text(label).size(11).font(BOLD).color(MUTED)
+}
+
+pub fn divider() -> Element<'static, Message> {
+    container(iced::widget::space())
+        .width(iced::Fill)
+        .height(1)
+        .style(surface(LINE))
+        .into()
+}
+
+pub fn logo(size: f32) -> Svg<'static> {
+    svg(svg::Handle::from_memory(
+        include_bytes!("../assets/castor.svg").as_slice(),
+    ))
+    .width(size)
+    .height(size)
+}
+
+#[derive(Clone, Copy)]
+pub enum Icon {
+    Database,
+    Table,
+    View,
+    Code,
+    Folder,
+    Panel,
+    Plus,
+    Close,
+    Home,
+    Play,
+    Stop,
+    Copy,
+    Download,
+    Refresh,
+    Disconnect,
+    Right,
+    Down,
+    Settings,
+    Key,
+    Edit,
+    Trash,
+    More,
+    Clock,
+    Expand,
+    Shrink,
+}
+
+impl Icon {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Database => {
+                "M3 6a9 3.5 0 1 0 18 0a9 3.5 0 1 0 -18 0v12a9 3.5 0 0 0 18 0V6M3 12a9 3.5 0 0 0 18 0"
+            }
+            Self::Table => "M3 4H21V20H3ZM3 9H21M3 14.5H21M9 9V20",
+            Self::View => "M2 12Q12 -3 22 12Q12 27 2 12ZM9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0",
+            Self::Code => "M7 7L2 12L7 17M17 7L22 12L17 17M14 4L10 20",
+            Self::Folder => "M2 19V5H9L12 8H20V11M2 19L5 11H22L19 19Z",
+            Self::Panel => "M3 4H21V20H3ZM9 4V20",
+            Self::Plus => "M5 12H19M12 5V19",
+            Self::Close => "M6 6L18 18M6 18L18 6",
+            Self::Home => "M3 11L12 3L21 11V21H15V14H9V21H3Z",
+            Self::Play => "M6 4L20 12L6 20Z",
+            Self::Stop => "M5 5H19V19H5Z",
+            Self::Copy => "M8 8H20V21H8ZM4 16H3V3H15V4",
+            Self::Download => "M12 3V15M7 10L12 15L17 10M4 16V20H20V16",
+            Self::Refresh => "M20 5V10H15M4 19V14H9M4 9A8 8 0 0 1 20 10M20 15A8 8 0 0 1 4 14",
+            Self::Disconnect => "M12 2V11M6 5A9 9 0 1 0 18 5",
+            Self::Right => "M9 6L15 12L9 18",
+            Self::Down => "M6 9L12 15L18 9",
+            Self::Settings => "M3 7H6M10 7H21M3 17H14M18 17H21M6 5H10V9H6ZM14 15H18V19H14Z",
+            Self::Key => "M14 13a5.5 5.5 0 1 0 -3 -3L3 18V21H7V18H10V17Z",
+            Self::Edit => "M4 16L17 3L21 7L8 20L3 21ZM14 6L18 10",
+            Self::Trash => "M3 6H21M9 6V3H15V6M6 6L7 21H17L18 6M10 10V17M14 10V17",
+            Self::More => "M5 7H19M5 12H19M8 17L12 21L16 17",
+            Self::Clock => "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M12 6V12L16 14",
+            Self::Expand => "M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15",
+            Self::Shrink => "M9 3V9H3M21 9H15V3M15 21V15H21M3 15H9V21",
+        }
+    }
+
+    pub fn draw(self, size: f32, color: Color) -> Svg<'static> {
+        let data = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="{}" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
+            self.path()
+        );
+        svg(svg::Handle::from_memory(data.into_bytes()))
+            .width(size)
+            .height(size)
+            .style(move |_, _| svg::Style { color: Some(color) })
+    }
+}
+
+pub fn action(icon: Icon, label: &str, message: Message) -> Button<'_, Message> {
+    button(
+        row![icon.draw(15.0, SOFT), text(label).size(13)]
+            .spacing(7)
+            .align_y(iced::Center),
+    )
+    .padding([6, 9])
+    .style(quiet)
+    .on_press(message)
+}
+
+pub fn tool(icon: Icon, hint: &'static str, message: Message) -> Element<'static, Message> {
+    let button = button(icon.draw(16.0, SOFT))
+        .padding(5)
+        .style(quiet)
+        .on_press(message);
+    tooltip(button, text(hint).size(12), tooltip::Position::Bottom)
+        .style(frame(RAISED, LINE))
+        .padding(7)
+        .gap(4)
+        .into()
+}

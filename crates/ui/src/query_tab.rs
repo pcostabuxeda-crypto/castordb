@@ -3,18 +3,17 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::design::{self as ui, Icon};
 use castordb_core::engine::QueryId;
 use castordb_core::{Page, TableRef};
 use iced::widget::text_editor::{self, Binding, KeyPress};
-use iced::widget::{button, column, row, rule, space, text, text_editor as editor_widget};
-use iced::{Element, Font, Task};
+use iced::widget::{button, column, container, row, space, text, text_editor as editor_widget};
+use iced::{Center, Element, Fill, Font, Task};
 
 use crate::app::{run_shortcut, Message};
 use crate::editor::RunScope;
 use crate::grid::ResultGrid;
 use crate::highlighter::{self, SqlHighlighter};
-
-const EDITOR_HEIGHT: f32 = 190.0;
 
 #[derive(Debug, Clone)]
 pub enum QueryStatus {
@@ -130,46 +129,143 @@ impl QueryTab {
     }
 
     /// Editor, toolbar and result grid of this tab.
-    pub fn view(&self, engine_ready: bool) -> Element<'_, Message> {
+    pub fn view(&self, connected: bool, expanded: bool) -> Element<'_, Message> {
         let sql_editor = editor_widget(&self.editor)
-            .placeholder(
-                "SELECT * FROM …   Ctrl+Enter: run statement or selection · F5: run all · Esc: cancel",
-            )
+            .id("sql-editor")
+            .placeholder("Write a SQL query…")
             .on_action(Message::EditorAction)
             .font(Font::MONOSPACE)
-            .size(14)
-            .height(EDITOR_HEIGHT)
+            .padding([14, 18])
+            .size(15)
+            .line_height(iced::widget::text::LineHeight::Relative(1.55))
+            .style(|_, _| text_editor::Style {
+                background: ui::BASE.into(),
+                border: Default::default(),
+                placeholder: ui::MUTED,
+                value: ui::TEXT,
+                selection: iced::color!(0x295970),
+            })
+            .height(if expanded {
+                Fill
+            } else {
+                iced::Length::FillPortion(2)
+            })
             .key_binding(editor_key_binding)
             .highlight_with::<SqlHighlighter>((), highlighter::format);
 
-        let has_results = !self.grid.columns().is_empty();
-        let toolbar = row![
-            button(text("Run").size(13))
-                .on_press_maybe(engine_ready.then_some(Message::Run(RunScope::Current))),
-            button(text("Run all").size(13))
-                .style(button::secondary)
-                .on_press_maybe(engine_ready.then_some(Message::Run(RunScope::All))),
-            button(text("Cancel").size(13))
-                .style(button::danger)
-                .on_press_maybe(self.is_busy().then_some(Message::Cancel)),
-            space().width(16),
-            button(text("Copy").size(13))
-                .style(button::secondary)
-                .on_press(Message::CopyCell),
-            button(text("Export CSV").size(13))
-                .style(button::secondary)
-                .on_press_maybe((has_results && !self.exporting).then_some(Message::ExportCsv)),
-            button(text("Load more").size(13))
-                .style(button::secondary)
-                .on_press_maybe(
-                    (self.grid.has_more() && !self.grid.is_loading()).then_some(Message::LoadMore),
-                ),
-        ]
-        .spacing(6);
-
-        column![sql_editor, toolbar, rule::horizontal(1), self.grid.view()]
+        let run = button(
+            row![
+                Icon::Play.draw(14.0, ui::BASE),
+                text("Run").font(ui::BOLD).size(13)
+            ]
             .spacing(6)
+            .align_y(Center),
+        )
+        .padding([6, 12])
+        .style(ui::primary)
+        .on_press_maybe(connected.then_some(Message::Run(RunScope::Current)));
+        let script = button(text("Run all").size(13))
+            .style(ui::quiet)
+            .padding([6, 10])
+            .on_press_maybe(connected.then_some(Message::Run(RunScope::All)));
+        let hint = if !connected {
+            "Connect a database to run SQL"
+        } else if cfg!(target_os = "macos") {
+            "Cmd + Enter    /    F5"
+        } else {
+            "Ctrl + Enter    /    F5"
+        };
+        let mut toolbar = row![run, script].align_y(Center).spacing(6);
+        if self.is_busy() {
+            toolbar = toolbar.push(ui::action(Icon::Stop, "Cancel", Message::Cancel).style(ui::danger));
+        }
+        let toggle = if expanded {
+            (Icon::Shrink, "Show results")
+        } else {
+            (Icon::Expand, "Expand editor")
+        };
+        let toolbar = toolbar
+            .push(space().width(Fill))
+            .push(text(hint).size(12).color(ui::MUTED))
+            .push(ui::tool(toggle.0, toggle.1, Message::ToggleEditor));
+        let mut layout = column![container(toolbar).padding([9, 14]).width(Fill), sql_editor].height(Fill);
+        if expanded {
+            return layout.into();
+        }
+
+        let has_results = !self.grid.columns().is_empty();
+        let mut results = row![Icon::Table.draw(16.0, ui::ACCENT), ui::heading("RESULTS")]
+            .spacing(8)
+            .align_y(Center);
+        if let QueryStatus::Ready { elapsed, .. } = self.status {
+            results = results
+                .push(Icon::Clock.draw(14.0, ui::MUTED))
+                .push(text(format_duration(elapsed)).size(12).color(ui::MUTED));
+        }
+        results = results.push(space().width(Fill));
+        if has_results {
+            if self.grid.has_more() && !self.grid.is_loading() {
+                results = results.push(ui::action(Icon::More, "Load more", Message::LoadMore));
+            }
+            results = results.push(ui::action(Icon::Copy, "Copy", Message::CopyCell));
+            if self.exporting {
+                results = results.push(text("Exporting…").size(13).color(ui::MUTED));
+            } else {
+                results = results
+                    .push(ui::action(Icon::Download, "Export CSV", Message::ExportCsv).style(ui::secondary));
+            }
+        }
+        let display = if has_results {
+            self.grid.view()
+        } else {
+            let (title, hint) = match &self.status {
+                QueryStatus::Idle if connected => (
+                    "Ready for a query",
+                    "Select a table in the explorer or run a SQL statement.",
+                ),
+                QueryStatus::Idle => (
+                    "No active connection",
+                    "Open a database from the sidebar or the Home tab.",
+                ),
+                QueryStatus::Running { .. } => ("Running query…", "Press Esc to cancel."),
+                QueryStatus::Ready { .. } => ("Statement completed", "See the status bar for affected rows."),
+                QueryStatus::Failed(error) => ("Query failed", error.as_str()),
+                QueryStatus::Cancelled => ("Query cancelled", ""),
+            };
+            let failed = matches!(self.status, QueryStatus::Failed(_));
+            let message = column![
+                Icon::Table.draw(30.0, ui::MUTED),
+                text(title)
+                    .size(16)
+                    .font(ui::BOLD)
+                    .color(if failed { ui::RED } else { ui::TEXT }),
+                text(hint).size(13).color(ui::MUTED).center()
+            ]
+            .align_x(Center)
+            .spacing(9);
+            container(iced::widget::scrollable(
+                container(message).padding(15).center_x(Fill),
+            ))
+            .center(Fill)
             .into()
+        };
+        layout = layout
+            .push(ui::divider())
+            .push(
+                container(results)
+                    .width(Fill)
+                    .height(44)
+                    .align_y(Center)
+                    .padding([0, 14])
+                    .style(ui::surface(ui::PANEL)),
+            )
+            .push(ui::divider())
+            .push(
+                container(display)
+                    .height(iced::Length::FillPortion(3))
+                    .width(Fill),
+            );
+        layout.into()
     }
 }
 

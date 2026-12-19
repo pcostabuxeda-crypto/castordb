@@ -14,19 +14,20 @@ use iced::widget::operation::scroll_to;
 use iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, mouse_area, space, text, Column, Id, Row, Scrollable};
-use iced::{Border, Element, Fill, Font, Task, Theme};
+use iced::{Border, Element, Fill, Font, Task};
 
 use crate::app::Message;
+use crate::design as ui;
 
-const ROW_HEIGHT: f32 = 24.0;
-const HEADER_HEIGHT: f32 = 38.0;
+const ROW_HEIGHT: f32 = 29.0;
+const HEADER_HEIGHT: f32 = 45.0;
 const ROW_NUMBER_WIDTH: f32 = 60.0;
 const OVERSCAN_ROWS: usize = 8;
 /// Characters shown per cell; the full value is still copied to the clipboard.
 const PREVIEW_CHARS: usize = 120;
 /// Start fetching the next page when fewer rows than this remain below the viewport.
 const PREFETCH_ROWS: usize = 100;
-const MIN_COLUMN_WIDTH: f32 = 64.0;
+const MIN_COLUMN_WIDTH: f32 = 96.0;
 const MAX_COLUMN_WIDTH: f32 = 360.0;
 const CHAR_WIDTH: f32 = 7.5;
 const WIDTH_SAMPLE_ROWS: usize = 200;
@@ -251,15 +252,13 @@ impl ResultGrid {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        if self.columns.is_empty() {
-            return container(text("No result set").size(13))
-                .padding(12)
-                .width(Fill)
-                .height(Fill)
-                .into();
-        }
+        iced::widget::responsive(move |size| self.view_at_width(size.width)).into()
+    }
 
-        let total_width = ROW_NUMBER_WIDTH + self.widths.iter().sum::<f32>();
+    fn view_at_width(&self, available: f32) -> Element<'_, Message> {
+        let natural = ROW_NUMBER_WIDTH + self.widths.iter().sum::<f32>();
+        let extra = (available - natural).max(0.0) / self.widths.len().max(1) as f32;
+        let total_width = natural.max(available);
 
         let header = self
             .columns
@@ -267,7 +266,7 @@ impl ResultGrid {
             .zip(&self.widths)
             .fold(
                 Row::new().push(header_cell("#", "", ROW_NUMBER_WIDTH)),
-                |row, (column, width)| row.push(header_cell(&column.name, &column.type_name, *width)),
+                |row, (column, width)| row.push(header_cell(&column.name, &column.type_name, width + extra)),
             )
             .width(total_width)
             .height(HEADER_HEIGHT);
@@ -282,7 +281,7 @@ impl ResultGrid {
             .width(total_width)
             .push(space().height(start as f32 * ROW_HEIGHT));
         for index in start..end {
-            body = body.push(self.row_view(index));
+            body = body.push(self.row_view(index, extra));
         }
         body = body.push(space().height((self.rows.len() - end) as f32 * ROW_HEIGHT));
 
@@ -299,7 +298,7 @@ impl ResultGrid {
         column![header, body].into()
     }
 
-    fn row_view(&self, index: usize) -> Element<'_, Message> {
+    fn row_view(&self, index: usize, extra: f32) -> Element<'_, Message> {
         let Some(values) = self.rows.get(index) else {
             return space().height(ROW_HEIGHT).into();
         };
@@ -334,7 +333,9 @@ impl ResultGrid {
                 if value.is_null() {
                     content = content.font(ITALIC);
                 }
-                row.push(mouse_area(cell(content, *width, style)).on_press(Message::GridSelect(selection)))
+                row.push(
+                    mouse_area(cell(content, width + extra, style)).on_press(Message::GridSelect(selection)),
+                )
             })
             .height(ROW_HEIGHT)
             .into()
@@ -353,30 +354,25 @@ fn cell<'a>(content: impl Into<Element<'a, Message>>, width: f32, style: CellSty
     container(content)
         .width(width)
         .height(ROW_HEIGHT)
-        .padding([0, 6])
+        .padding([0, 12])
         .align_y(Vertical::Center)
         .clip(true)
-        .style(move |theme: &Theme| {
-            let palette = theme.extended_palette();
-            let stripe = palette.background.weak.color.scale_alpha(0.35);
+        .style(move |_| {
             let (background, text_color) = match style {
-                CellStyle::Normal { striped } => (striped.then_some(stripe), None),
-                // NULL: muted italic text on a faint tint, never mistaken for the string "NULL".
-                CellStyle::Null => (
-                    Some(palette.secondary.weak.color.scale_alpha(0.25)),
-                    Some(palette.background.strong.color),
-                ),
-                CellStyle::Selected => (Some(palette.primary.weak.color), Some(palette.primary.weak.text)),
-                CellStyle::RowNumber => (
-                    Some(palette.background.weak.color),
-                    Some(palette.background.strong.text),
-                ),
+                CellStyle::Normal { striped } => (if striped { ui::PANEL } else { ui::BASE }, ui::TEXT),
+                CellStyle::Null => (iced::color!(0x242332), iced::color!(0xc9aedc)),
+                CellStyle::Selected => (ui::TINT, ui::ACCENT),
+                CellStyle::RowNumber => (ui::PANEL, ui::MUTED),
             };
             container::Style {
-                background: background.map(Into::into),
-                text_color,
+                background: Some(background.into()),
+                text_color: Some(text_color),
                 border: Border {
-                    color: palette.background.weak.color,
+                    color: if matches!(style, CellStyle::Selected) {
+                        ui::ACCENT
+                    } else {
+                        ui::LINE
+                    },
                     width: 0.5,
                     radius: 0.0.into(),
                 },
@@ -390,26 +386,26 @@ fn header_cell<'a>(name: &'a str, type_name: &'a str, width: f32) -> Element<'a,
     container(
         column![
             text(name).size(13).font(BOLD).wrapping(Wrapping::None),
-            text(type_name.to_lowercase()).size(10).wrapping(Wrapping::None),
+            text(type_name.to_lowercase())
+                .size(11)
+                .color(ui::MUTED)
+                .wrapping(Wrapping::None),
         ]
         .spacing(1),
     )
     .width(width)
     .height(HEADER_HEIGHT)
-    .padding([2, 6])
+    .padding([2, 12])
     .align_y(Vertical::Center)
     .clip(true)
-    .style(|theme: &Theme| {
-        let palette = theme.extended_palette();
-        container::Style {
-            background: Some(palette.background.weak.color.into()),
-            border: Border {
-                color: palette.background.strong.color,
-                width: 0.5,
-                radius: 0.0.into(),
-            },
-            ..container::Style::default()
-        }
+    .style(|_| container::Style {
+        background: Some(ui::RAISED.into()),
+        border: Border {
+            color: ui::LINE,
+            width: 0.5,
+            radius: 0.0.into(),
+        },
+        ..container::Style::default()
     })
     .into()
 }
@@ -427,7 +423,7 @@ fn column_widths(columns: &[ColumnMeta], rows: &[DataRow]) -> Vec<f32> {
                 .filter_map(|row| row.get(index))
                 .map(|value| value.preview(PREVIEW_CHARS).chars().count())
                 .fold(header_chars, usize::max);
-            (widest as f32 * CHAR_WIDTH + 16.0).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
+            (widest as f32 * CHAR_WIDTH + 32.0).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
         })
         .collect()
 }
