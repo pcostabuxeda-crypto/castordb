@@ -99,6 +99,15 @@ sidebar with **Ctrl/Cmd+B** and show or hide results with **Ctrl/Cmd+J**.
 
 ![SQL editor and product query results in the sample database](docs/assets/workspace-query.jpg)
 
+**Search and filter results on `develop`.** Open `products` in the explorer and press
+**Ctrl/Cmd+F**. Choose `stock`, select `<`, enter `10` and press **Apply**. Click
+[`price` to sort the matching products](docs/assets/workspace-filter.jpg). Click again for
+descending order and once more to remove sorting. **Clear** resets the search, filter and sort.
+
+Explorer previews search the full table and show the generated SQL in the editor.
+For custom SQL, filtering and sorting use only loaded rows so your script never runs
+again automatically. **Load more** adds rows to that view. Export uses the original query.
+
 ## Shortcuts
 
 Use **Cmd** in place of **Ctrl** on macOS.
