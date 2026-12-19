@@ -23,24 +23,24 @@
 <p align="center">
   <a href="https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml"><img src="https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml/badge.svg?branch=develop" alt="CI on develop"></a>
   &nbsp;
-  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.1.0">v0.1.0 release notes</a>
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.2.0">v0.2.0 release notes</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">MIT license</a>
 </p>
 
 ## Download
 
-**CastorDB v0.1.0** is an early desktop release. Try the sample database first. SQL runs
+**CastorDB v0.2.0** is an early desktop release. Try the sample database first. SQL runs
 against the connected database and can change or delete data.
 
 | Download | Start CastorDB |
 | --- | --- |
-| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
-| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
-| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
+| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
+| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
+| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
 On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/SHA256SUMS).
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
 
@@ -77,10 +77,10 @@ with your OS and the step that failed. Please use sample data only.
 
 - **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
   paste a URL or enter the host, port, database, user, password and SSL mode.
-- **Query history on `develop`.** Open **History** in the sidebar to see what you ran, where, how long it
+- **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
-- **Work with SQL files on `develop`.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
+- **Work with SQL files.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
   Save with **Ctrl/Cmd+S**. A dot on the tab marks unsaved changes, and closing the tab or window asks
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
@@ -100,18 +100,17 @@ with your OS and the step that failed. Please use sample data only.
   The whole file goes in one transaction: if a value does not fit, or you cancel, nothing is imported.
   Save the file as UTF-8 (in Excel, **CSV UTF-8**). Quoted values can contain separators, quotes and line breaks.
 
-Version 0.1.0 does not support SSH tunnels, advanced SSL certificate settings, inline row
-editing, autocomplete, themes or plugins.
+Version 0.2.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
 
-### Workspace preview on `develop`
+### Workspace
 
-The [Home tab](docs/assets/workspace-home.jpg) and redesigned editor are available on
-`develop` ahead of the next release. Filter tables and views in the explorer, toggle the
+The [Home tab](docs/assets/workspace-home.jpg) opens SQLite, PostgreSQL, the sample database
+or a new SQL tab. Filter tables and views in the explorer, toggle the
 sidebar with **Ctrl/Cmd+B** and show or hide results with **Ctrl/Cmd+J**.
 
 ![SQL editor and product query results in the sample database](docs/assets/workspace-query.jpg)
 
-**Search and filter results on `develop`.** Open `products` in the explorer and press
+**Search and filter results.** Open `products` in the explorer and press
 **Ctrl/Cmd+F**. Choose `stock`, select `<`, enter `10` and press **Apply**. Click
 [`price` to sort the matching products](docs/assets/workspace-filter.jpg). Click again for
 descending order and once more to remove sorting. **Clear** resets the search, filter and sort.
@@ -120,7 +119,7 @@ Explorer previews search the full table and show the generated SQL in the editor
 For custom SQL, filtering and sorting use only loaded rows so your script never runs
 again automatically. **Load more** adds rows to that view. Export uses the original query.
 
-**Inspect results on `develop`.** Double-click a cell to open the
+**Inspect results.** Double-click a cell to open the
 [data inspector](docs/assets/workspace-inspector.jpg). Double-click a row number to see
 all fields vertically, then click a field to read its full value. **Raw** shows the
 original JSON and **Copy** always copies the original value. Large or deeply nested
@@ -140,7 +139,7 @@ custom SQL results are read-only, as are existing primary keys, binary and multi
 
 ## Shortcuts
 
-On `develop`, type `SELECT * FROM products AS p WHERE p.` in the sample database
+Type `SELECT * FROM products AS p WHERE p.` in the sample database
 to see [column suggestions and types](docs/assets/workspace-autocomplete.jpg).
 Press **Ctrl+Space** to request suggestions, use **↑** and **↓** to navigate,
 **Tab** or **Enter** to insert, and **Esc** to dismiss. Suggestions use schema
@@ -169,7 +168,7 @@ Install stable Rust 1.94 or newer and a C compiler for the bundled SQLite librar
 | Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
 ```sh
-git clone --branch v0.1.0 https://github.com/pcostabuxeda-crypto/castordb.git
+git clone --branch v0.2.0 https://github.com/pcostabuxeda-crypto/castordb.git
 cd castordb
 cargo run --release --locked -p castordb-ui
 ```
