@@ -12,6 +12,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Double-click a cell or row number to inspect its contents in a side panel. Switch
   between highlighted JSON and the original text. Drag header dividers to resize
   columns or double-click a divider to restore automatic widths.
+- SQL editor suggestions for tables, columns, aliases, keywords, types and functions.
+  Press Ctrl+Space to open suggestions, use the arrows to navigate, then Tab or Enter
+  to insert. Escape dismisses the menu.
 - Edit SQLite and PostgreSQL table previews with a primary key. Stage cell changes,
   inserts and deletions, undo pending edits and review the SQL before one atomic commit.
 - Click a result header to cycle through ascending, descending and original order.

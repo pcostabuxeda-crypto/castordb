@@ -12,6 +12,7 @@ use iced::widget::{button, column, container, pick_list, row, space, text, text_
 use iced::{Center, Element, Fill, Font, Task};
 
 use crate::app::{file_shortcut, run_shortcut, Message};
+use crate::completion::{self, Menu};
 use crate::editor::RunScope;
 use crate::filters::{Action, Filters};
 use crate::grid::ResultGrid;
@@ -44,6 +45,7 @@ pub struct QueryTab {
     /// The editor has changes that are not in `file` (or, without a file, any text).
     pub dirty: bool,
     pub editor: text_editor::Content,
+    pub completion: Option<Menu>,
     pub grid: ResultGrid,
     pub filters: Filters,
     /// The query whose results the grid shows, if any.
@@ -67,6 +69,7 @@ impl QueryTab {
             crlf: false,
             dirty: false,
             editor: text_editor::Content::new(),
+            completion: None,
             grid: ResultGrid::default(),
             filters: Filters::default(),
             query: None,
@@ -236,7 +239,7 @@ impl QueryTab {
             } else {
                 iced::Length::FillPortion(2)
             })
-            .key_binding(editor_key_binding)
+            .key_binding(|key| editor_key_binding(key, self.completion.as_ref()))
             .highlight_with::<SqlHighlighter>((), highlighter::format);
 
         let run = button(
@@ -291,7 +294,7 @@ impl QueryTab {
             .push(ui::tool(toggle.0, toggle.1, Message::ToggleEditor));
         let mut layout = column![container(toolbar).padding([9, 14]).width(Fill), sql_editor].height(Fill);
         if expanded {
-            return layout.into();
+            return completion::overlay(layout.into(), self.completion.as_ref());
         }
 
         let has_results = !self.grid.columns().is_empty();
@@ -409,7 +412,7 @@ impl QueryTab {
                 .height(iced::Length::FillPortion(3))
                 .width(Fill),
         );
-        layout.into()
+        completion::overlay(layout.into(), self.completion.as_ref())
     }
 }
 
@@ -433,7 +436,10 @@ fn plural(count: u64, word: &str) -> String {
 
 /// The run shortcuts work inside the editor too; every other key keeps its
 /// default editing behaviour.
-fn editor_key_binding(key_press: KeyPress) -> Option<Binding<Message>> {
+fn editor_key_binding(key_press: KeyPress, menu: Option<&Menu>) -> Option<Binding<Message>> {
+    if let Some(action) = completion::shortcut(&key_press, menu) {
+        return Some(Binding::Custom(Message::Complete(action)));
+    }
     if let Some(message) = file_shortcut(&key_press.key, key_press.modifiers) {
         return Some(Binding::Custom(message));
     }

@@ -50,7 +50,7 @@ pub struct Token {
 }
 
 /// Sorted (ASCII upper case) so that lookups can use a binary search.
-const KEYWORDS: &[&str] = &[
+pub const KEYWORDS: &[&str] = &[
     "ADD",
     "ALL",
     "ALTER",
@@ -188,7 +188,7 @@ const KEYWORDS: &[&str] = &[
     "WITHOUT",
 ];
 
-const TYPES: &[&str] = &[
+pub const TYPES: &[&str] = &[
     "BIGINT",
     "BIGSERIAL",
     "BIT",
