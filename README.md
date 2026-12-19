@@ -232,7 +232,8 @@ Start from `develop` for contributions. [CONTRIBUTING.md](CONTRIBUTING.md) cover
 Conventional Commits, pull requests and the [quality gates](CONTRIBUTING.md#quality-gates).
 See the [changelog](CHANGELOG.md) for release history. Everyone taking part follows the
 [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in
-[SECURITY.md](SECURITY.md), never in a public issue.
+[SECURITY.md](SECURITY.md), never in a public issue. [ACCESSIBILITY.md](ACCESSIBILITY.md) lists
+what works with assistive technology, known limitations and how to report a barrier.
 
 - [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON export and CSV import.
 - [castordb-ui](crates/ui) provides the Iced desktop app and talks to the engine over channels.
