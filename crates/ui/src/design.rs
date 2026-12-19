@@ -137,6 +137,7 @@ pub enum Icon {
     Code,
     Folder,
     Panel,
+    Inspect,
     Plus,
     Close,
     Home,
@@ -156,6 +157,7 @@ pub enum Icon {
     Clock,
     Expand,
     Shrink,
+    Star,
 }
 
 impl Icon {
@@ -173,6 +175,7 @@ impl Icon {
             Self::Code => "M7 7L2 12L7 17M17 7L22 12L17 17M14 4L10 20",
             Self::Folder => "M2 19V5H9L12 8H20V11M2 19L5 11H22L19 19Z",
             Self::Panel => "M3 4H21V20H3ZM9 4V20",
+            Self::Inspect => "M3 4H21V20H3ZM14 4V20M17 8H18M17 12H18",
             Self::Plus => "M5 12H19M12 5V19",
             Self::Close => "M6 6L18 18M6 18L18 6",
             Self::Home => "M3 11L12 3L21 11V21H15V14H9V21H3Z",
@@ -192,6 +195,7 @@ impl Icon {
             Self::Clock => "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M12 6V12L16 14",
             Self::Expand => "M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15",
             Self::Shrink => "M9 3V9H3M21 9H15V3M15 21V15H21M3 15H9V21",
+            Self::Star => "M12 3L14.8 8.7L21 9.6L16.5 14L17.6 20.2L12 17.3L6.4 20.2L7.5 14L3 9.6L9.2 8.7Z",
         }
     }
 

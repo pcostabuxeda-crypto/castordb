@@ -77,6 +77,9 @@ with your OS and the step that failed. Please use sample data only.
 
 - **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
   paste a URL or enter the host, port, database, user, password and SSL mode.
+- **Query history on `develop`.** Open **History** in the sidebar to see what you ran, where, how long it
+  took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
+  query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
 - **Work with SQL files on `develop`.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
   Save with **Ctrl/Cmd+S**. A dot on the tab marks unsaved changes, and closing the tab or window asks
   before discarding them. Line endings are kept.
@@ -111,6 +114,13 @@ descending order and once more to remove sorting. **Clear** resets the search, f
 Explorer previews search the full table and show the generated SQL in the editor.
 For custom SQL, filtering and sorting use only loaded rows so your script never runs
 again automatically. **Load more** adds rows to that view. Export uses the original query.
+
+**Inspect results on `develop`.** Double-click a cell to open the
+[data inspector](docs/assets/workspace-inspector.jpg). Double-click a row number to see
+all fields vertically, then click a field to read its full value. **Raw** shows the
+original JSON and **Copy** always copies the original value. Large or deeply nested
+documents open as plain text. Drag a header divider to resize a column, or double-click
+the divider to restore automatic widths.
 
 **Edit a table preview.** Open a SQLite or PostgreSQL table with a primary key in the
 explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.jpg).

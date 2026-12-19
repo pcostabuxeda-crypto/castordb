@@ -8,6 +8,7 @@ use iced::{Element, Fill, Padding};
 use crate::app::Message;
 use crate::connection_form::ConnectionForm;
 use crate::design::{self as ui, Icon};
+use crate::history::History;
 use crate::profiles::Profile;
 
 const SAVED_LIST_MAX_HEIGHT: f32 = 180.0;
@@ -54,6 +55,9 @@ pub struct SidebarView<'a> {
     pub tables: &'a [TableNode],
     pub filter: &'a str,
     pub preview: Option<&'a TableRef>,
+    pub history: &'a History,
+    /// Show the query history instead of connections and the explorer.
+    pub history_open: bool,
 }
 
 impl<'a> SidebarView<'a> {
@@ -119,13 +123,36 @@ impl<'a> SidebarView<'a> {
             content = content.push(ui::action(Icon::Plus, "New connection", Message::NewProfile));
         }
 
+        let panels = row![
+            panel_button(
+                Icon::Database,
+                "Explorer",
+                !self.history_open,
+                Message::ShowHistory(false)
+            ),
+            panel_button(
+                Icon::Clock,
+                "History",
+                self.history_open,
+                Message::ShowHistory(true)
+            ),
+        ]
+        .spacing(6);
+        let body: Element<'a, Message> = if self.history_open {
+            self.history.view()
+        } else {
+            content.into()
+        };
+
         let sample = ui::action(Icon::Database, "Open sample SQLite DB", Message::OpenSample)
             .on_press_maybe((!busy).then_some(Message::OpenSample))
             .width(Fill);
         column![
             brand,
             ui::divider(),
-            scrollable(container(content).padding([12, 14]).width(Fill)).height(Fill),
+            container(panels).padding([8, 14]),
+            ui::divider(),
+            scrollable(container(body).padding([12, 14]).width(Fill)).height(Fill),
             ui::divider(),
             container(sample).padding(8)
         ]
@@ -277,4 +304,20 @@ fn columns_view(state: &ColumnsState) -> Element<'_, Message> {
             })
             .into(),
     }
+}
+
+fn panel_button(icon: Icon, label: &str, active: bool, message: Message) -> Element<'_, Message> {
+    button(
+        row![
+            icon.draw(15.0, if active { ui::ACCENT } else { ui::SOFT }),
+            text(label).size(13)
+        ]
+        .spacing(7)
+        .align_y(iced::Center),
+    )
+    .padding([5, 10])
+    .width(Fill)
+    .style(if active { ui::selected } else { ui::quiet })
+    .on_press(message)
+    .into()
 }

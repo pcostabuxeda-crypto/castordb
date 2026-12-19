@@ -27,6 +27,7 @@ use crate::editing::{self, Editing, Effect};
 use crate::editor::{self, RunScope};
 use crate::filters::{Action, Filters};
 use crate::grid::Selection;
+use crate::history::{self, History, HistoryFile, HistoryStore, Outcome};
 use crate::profiles::{self, Profile, ProfileStore};
 use crate::query_tab::QueryTab;
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
@@ -60,6 +61,12 @@ pub enum Message {
     ToggleConnectionForm,
 
     ProfilesLoaded(Result<Vec<Profile>, String>),
+    ShowHistory(bool),
+    History(history::Action),
+    HistoryLoaded(Result<HistoryFile, String>),
+    HistorySaved(Result<(), String>),
+    /// Opens a history entry's SQL in a new tab.
+    OpenHistoryEntry(u64),
     ProfileConnect(String),
     ProfileEdit(String),
     NewProfile,
@@ -107,6 +114,15 @@ pub enum Message {
     GridScrolled(Viewport),
     LoadMore,
     GridSelect(Selection),
+    OpenInspector,
+    ToggleInspector,
+    InspectorRaw(bool),
+    ResizeColumn {
+        index: usize,
+        width: f32,
+        extra: f32,
+    },
+    AutoFitColumns,
     CopyCell,
     ExportFormatPicked(ExportFormat),
     Export,
@@ -121,6 +137,8 @@ pub struct App {
     store: Option<ProfileStore>,
     profiles: Vec<Profile>,
     pending_delete: Option<String>,
+    history: History,
+    history_open: bool,
     form: ConnectionForm,
     form_open: bool,
     home: bool,
@@ -190,6 +208,15 @@ impl App {
             ),
             None => Task::none(),
         };
+        let history_store = HistoryStore::default_location();
+        let load_history = match history_store.clone() {
+            Some(store) => Task::perform(
+                history::run_blocking(move || store.load()),
+                Message::HistoryLoaded,
+            ),
+            None => Task::none(),
+        };
+        let load = Task::batch([load, load_history]);
         let app = Self {
             editing: None,
             pending_edit: None,
@@ -197,6 +224,8 @@ impl App {
             store,
             profiles: Vec::new(),
             pending_delete: None,
+            history: History::new(history_store),
+            history_open: false,
             form: ConnectionForm::default(),
             form_open: true,
             home: startup.is_none(),
@@ -262,7 +291,11 @@ impl App {
                     return self.request_window_close(id);
                 }
                 Message::CloseWindow(_) => return self.edit(editing::Action::Exit),
-                Message::Engine(_) | Message::GridSelect(_) | Message::FileSaved { .. } => {}
+                Message::Engine(_)
+                | Message::GridSelect(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_) => {}
                 Message::GridScrolled(_) | Message::LoadMore if !editing.saving() => {}
                 _ => return Task::none(),
             }
@@ -334,6 +367,7 @@ impl App {
             Message::OpenSample => self.open_sample(),
             Message::OpenTable(index) => self.open_table(index),
             Message::Engine(event) => {
+                let recorded = self.record_history(&event);
                 let refresh = match &event {
                     Event::Columns { table, .. } | Event::ColumnsFailed { table, .. } => self
                         .tab()
@@ -354,8 +388,51 @@ impl App {
                 if let Some(explicit) = refresh {
                     self.suggest(explicit);
                 }
-                task
+                if recorded {
+                    Task::batch([task, self.save_history()])
+                } else {
+                    task
+                }
             }
+            Message::ShowHistory(open) => {
+                self.history_open = open;
+                Task::none()
+            }
+            Message::History(action) => {
+                if self.history.update(action) {
+                    self.save_history()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::HistoryLoaded(Ok(file)) => {
+                self.history.loaded(file);
+                Task::none()
+            }
+            Message::HistoryLoaded(Err(error)) => {
+                // Never overwrite a file that could not be read.
+                self.history.disable_store();
+                self.notice = Some(format!("Query history is not saved: {error}"));
+                Task::none()
+            }
+            Message::HistorySaved(Ok(())) => Task::none(),
+            Message::HistorySaved(Err(error)) => {
+                self.notice = Some(format!("Query history not saved: {error}"));
+                Task::none()
+            }
+            Message::OpenHistoryEntry(id) => match self.history.entry(id).map(|entry| entry.sql.clone()) {
+                Some(sql) => {
+                    let mut tab = QueryTab::new(self.next_tab_number);
+                    self.next_tab_number += 1;
+                    tab.editor = text_editor::Content::with_text(&sql);
+                    self.tabs.push(tab);
+                    Task::batch([
+                        self.select_tab(self.tabs.len() - 1),
+                        iced::widget::operation::focus("sql-editor"),
+                    ])
+                }
+                None => Task::none(),
+            },
 
             Message::Form(message) => {
                 if let Some(notice) = self.form.update(message) {
@@ -562,7 +639,23 @@ impl App {
                 Task::none()
             }
             Message::GridSelect(selection) => {
-                self.tab_mut().grid.select(selection);
+                let grid = &mut self.tab_mut().grid;
+                grid.select(selection);
+                if grid.inspecting() {
+                    crate::inspector::Inspector::scroll_top()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::OpenInspector => self.tab_mut().grid.inspect(true),
+            Message::ToggleInspector => {
+                let grid = &mut self.tab_mut().grid;
+                grid.inspect(!grid.inspecting())
+            }
+            Message::InspectorRaw(raw) => self.tab_mut().grid.show_raw(raw),
+            Message::AutoFitColumns => self.tab_mut().grid.auto_fit(),
+            Message::ResizeColumn { index, width, extra } => {
+                self.tab_mut().grid.resize(index, width, extra);
                 Task::none()
             }
             Message::CopyCell => match self.tab().grid.selected_text() {
@@ -1007,6 +1100,7 @@ impl App {
         if let Some(id) = closed.query {
             // Frees the cursor (and its pooled connection) in the engine.
             self.send(Request::Release { id });
+            self.history.forget(id);
         }
         if self.tabs.is_empty() {
             self.tabs.push(QueryTab::new(self.next_tab_number));
@@ -1215,7 +1309,41 @@ impl App {
             tab.preview_of = None;
             tab.filters = Filters::default();
         }
-        self.dispatch(sql)
+        let id = self.next_query_id;
+        let task = self.dispatch(sql.clone());
+        if self.tab().query == Some(id) {
+            if let ConnectionState::Connected { label, .. } = &self.connection {
+                self.history.start(id, &sql, label);
+            }
+        }
+        task
+    }
+
+    /// Adds a history entry when a query run from the editor reports back.
+    fn record_history(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Page { id, page } => self.history.finish(
+                *id,
+                Outcome::Page {
+                    rows: page.rows.len(),
+                    done: page.done,
+                    affected: page.rows_affected,
+                },
+            ),
+            Event::QueryFailed { id, error } => self.history.finish(*id, Outcome::Failed(error)),
+            Event::QueryCancelled { id } => self.history.finish(*id, Outcome::Cancelled),
+            _ => false,
+        }
+    }
+
+    fn save_history(&mut self) -> Task<Message> {
+        match self.history.snapshot() {
+            Some((store, file, generation)) => Task::perform(
+                history::run_blocking(move || store.save(&file, generation)),
+                Message::HistorySaved,
+            ),
+            None => Task::none(),
+        }
     }
 
     fn filter_results(&mut self, action: Action) -> Task<Message> {
@@ -1280,6 +1408,7 @@ impl App {
         if let Some(previous) = previous {
             // The tab no longer shows the old results: free its cursor.
             self.send(Request::Release { id: previous });
+            self.history.forget(previous);
         }
         self.notice = None;
         self.tab_mut().start(id)
@@ -1360,6 +1489,8 @@ impl App {
                 tables: &self.tables,
                 filter: &self.filter,
                 preview: self.tab().preview_of.as_ref().filter(|_| !self.home),
+                history: &self.history,
+                history_open: self.history_open,
             };
             row![
                 container(sidebar.view())
@@ -1944,6 +2075,30 @@ mod tests {
         // Events for a query no tab shows any more are dropped.
         let _ = app.update(Message::Engine(Event::QueryCancelled { id: 99 }));
         assert!(matches!(app.tabs[0].status, QueryStatus::Idle));
+    }
+
+    #[test]
+    fn finished_runs_enter_the_history_and_reopen_in_a_new_tab() {
+        let (mut app, _) = App::with_startup(None);
+        app.history.start(7, "SELECT 42", "shop.db");
+        app.history.start(8, "SELECT 'released'", "shop.db");
+        app.history.forget(8);
+        let _ = app.update(Message::Engine(Event::QueryFailed {
+            id: 7,
+            error: "boom".into(),
+        }));
+        let _ = app.update(Message::Engine(Event::QueryCancelled { id: 8 }));
+        assert_eq!(app.history.entries.len(), 1);
+        let entry = app.history.entries[0].clone();
+        assert_eq!(entry.status, history::Status::Failed);
+        assert_eq!(entry.error.as_deref(), Some("boom"));
+
+        let _ = app.update(Message::ShowHistory(true));
+        assert!(app.history_open);
+        let _ = app.update(Message::OpenHistoryEntry(entry.id));
+        assert_eq!(app.tabs.len(), 2);
+        assert!(!app.home);
+        assert_eq!(app.tab().editor.text(), "SELECT 42");
     }
 }
 

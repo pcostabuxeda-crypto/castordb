@@ -335,7 +335,13 @@ impl QueryTab {
             if self.grid.has_more() && !self.grid.is_loading() {
                 results = results.push(ui::action(Icon::More, "Load more", Message::LoadMore));
             }
-            results = results.push(ui::action(Icon::Copy, "Copy", Message::CopyCell));
+            results = results
+                .push(ui::tool(Icon::Copy, "Copy selection", Message::CopyCell))
+                .push(ui::tool(
+                    Icon::Inspect,
+                    "Toggle data inspector",
+                    Message::ToggleInspector,
+                ));
             if let Some(rows) = self.exporting {
                 results = results.push(text(format!("Exporting… {rows} rows")).size(13).color(ui::MUTED));
             } else {
