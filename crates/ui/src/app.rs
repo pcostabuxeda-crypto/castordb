@@ -17,7 +17,7 @@ use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::scrollable::{Direction, Scrollbar, Viewport};
 use iced::widget::text_editor;
-use iced::widget::{button, column, container, row, scrollable, space, text, Row};
+use iced::widget::{button, column, container, opaque, row, scrollable, space, stack, text, Row};
 use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 
 use crate::connection_form::{ConnectionForm, FormMessage};
@@ -25,6 +25,7 @@ use crate::design::{self as ui, Icon};
 use crate::editor::{self, RunScope};
 use crate::filters::{Action, Filters};
 use crate::grid::Selection;
+use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWizard};
 use crate::profiles::{self, Profile, ProfileStore};
 use crate::query_tab::QueryTab;
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
@@ -88,6 +89,8 @@ pub enum Message {
     Export,
     /// The chosen file and format, for the query that was shown when export started.
     ExportPathPicked(QueryId, ExportFormat, Option<PathBuf>),
+
+    Import(ImportAction),
 }
 
 pub struct App {
@@ -109,6 +112,8 @@ pub struct App {
     next_tab_number: u32,
     next_query_id: QueryId,
     notice: Option<String>,
+    /// The CSV import wizard, shown over the workspace while open.
+    import: Option<ImportWizard>,
     /// What to open once the engine is ready (from the command line).
     startup: Option<Startup>,
 }
@@ -179,6 +184,7 @@ impl App {
             next_tab_number: 2,
             next_query_id: 1,
             notice,
+            import: None,
             startup,
         };
         (app, load)
@@ -228,6 +234,9 @@ impl App {
                     }
                     None => Task::none(),
                 }
+            }
+            Message::FileDropped(path) if import_wizard::is_csv_file(&path) => {
+                self.import_action(ImportAction::FilePicked(Some(path)))
             }
             Message::FileDropped(path) => self.open_sqlite_file(path),
             Message::Home => {
@@ -443,13 +452,113 @@ impl App {
                 Task::none()
             }
             Message::ExportPathPicked(_, _, None) => Task::none(),
+            Message::Import(action) => self.import_action(action),
         }
+    }
+
+    fn import_action(&mut self, action: ImportAction) -> Task<Message> {
+        let effect = match (&mut self.import, action) {
+            (Some(wizard), action) => wizard.update(action),
+            (None, action @ (ImportAction::Open | ImportAction::FilePicked(Some(_)))) => {
+                if !matches!(self.connection, ConnectionState::Connected { .. }) {
+                    self.notice = Some(String::from("Connect to a database to import a CSV file"));
+                    return Task::none();
+                }
+                match action {
+                    ImportAction::FilePicked(Some(path)) => {
+                        let id = self.next_query_id;
+                        self.next_query_id += 1;
+                        let (wizard, effect) = ImportWizard::new(id, path);
+                        self.import = Some(wizard);
+                        effect
+                    }
+                    _ => ImportEffect::PickFile,
+                }
+            }
+            (None, _) => ImportEffect::None,
+        };
+        self.import_effect(effect)
+    }
+
+    fn import_effect(&mut self, effect: ImportEffect) -> Task<Message> {
+        match effect {
+            ImportEffect::None => {}
+            ImportEffect::PickFile => {
+                return Task::perform(import_wizard::pick_csv_file(), |path| {
+                    Message::Import(ImportAction::FilePicked(path))
+                })
+            }
+            ImportEffect::Preview {
+                generation,
+                path,
+                options,
+            } => {
+                return Task::perform(import_wizard::load_preview(path, options), move |result| {
+                    Message::Import(ImportAction::Previewed(generation, result))
+                })
+            }
+            ImportEffect::LoadColumns(table) => {
+                let known = self.tables.iter().find_map(|node| match &node.columns {
+                    ColumnsState::Loaded(columns) if node.info.table == table => Some(columns),
+                    _ => None,
+                });
+                match (known, &mut self.import) {
+                    (Some(columns), Some(wizard)) => wizard.columns_loaded(&table, Ok(columns)),
+                    _ => {
+                        self.send(Request::LoadColumns(table));
+                    }
+                }
+            }
+            ImportEffect::Start(plan) => {
+                let Some(id) = self.import.as_ref().map(ImportWizard::id) else {
+                    return Task::none();
+                };
+                if !self.send(Request::Import { id, plan }) {
+                    if let Some(wizard) = &mut self.import {
+                        wizard.on_failed(String::from("The database engine is not available"));
+                    }
+                }
+            }
+            ImportEffect::Cancel(id) => {
+                self.send(Request::Cancel { id });
+            }
+            ImportEffect::Close => self.import = None,
+            ImportEffect::OpenTable(table) => {
+                self.import = None;
+                // A new PostgreSQL table lands in the default schema.
+                let index = self
+                    .tables
+                    .iter()
+                    .position(|node| node.info.table == table)
+                    .or_else(|| {
+                        self.tables
+                            .iter()
+                            .position(|node| table.schema.is_none() && node.info.table.name == table.name)
+                    });
+                if let Some(index) = index {
+                    return self.open_table(index);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Closes the import wizard unless an import is running (it reports its end itself).
+    fn close_idle_import(&mut self) {
+        if self.import.as_ref().is_some_and(|wizard| !wizard.is_running()) {
+            self.import = None;
+        }
+    }
+
+    fn import_of(&mut self, id: QueryId) -> Option<&mut ImportWizard> {
+        self.import.as_mut().filter(|wizard| wizard.id() == id)
     }
 
     fn on_engine_event(&mut self, event: Event) -> Task<Message> {
         match event {
             Event::Connected { kind, label, tables } => {
                 self.notice = Some(format!("Connected to {kind}: {} objects", tables.len()));
+                self.close_idle_import();
                 self.connection = ConnectionState::Connected { label, kind };
                 for tab in &mut self.tabs {
                     tab.detach_preview();
@@ -482,6 +591,7 @@ impl App {
                 });
             }
             Event::Disconnected => {
+                self.close_idle_import();
                 self.connection = ConnectionState::Disconnected;
                 self.tables.clear();
                 self.notice = Some(String::from("Disconnected"));
@@ -495,11 +605,17 @@ impl App {
                 self.notice = Some(format!("Could not list tables: {error}"));
             }
             Event::Columns { table, columns } => {
+                if let Some(wizard) = &mut self.import {
+                    wizard.columns_loaded(&table, Ok(&columns));
+                }
                 if let Some(node) = self.tables.iter_mut().find(|node| node.info.table == table) {
                     node.columns = ColumnsState::Loaded(columns);
                 }
             }
             Event::ColumnsFailed { table, error } => {
+                if let Some(wizard) = &mut self.import {
+                    wizard.columns_loaded(&table, Err(&error));
+                }
                 if let Some(node) = self.tables.iter_mut().find(|node| node.info.table == table) {
                     node.columns = ColumnsState::Failed(error);
                 }
@@ -539,6 +655,31 @@ impl App {
                     }
                 }
                 self.notice = Some(format!("Exported {rows_written} rows to {}", path.display()));
+            }
+            Event::ImportProgress { id, progress } => {
+                if let Some(wizard) = self.import_of(id) {
+                    wizard.on_progress(progress);
+                }
+            }
+            Event::ImportFinished { id, table, rows } => {
+                if let Some(wizard) = self.import_of(id) {
+                    wizard.on_finished(rows);
+                }
+                self.notice = Some(format!("Imported {rows} rows into {}", table.display_name()));
+                // Show a new table, and fresh columns of an existing one.
+                self.send(Request::RefreshTables);
+            }
+            Event::ImportFailed { id, error } => {
+                if let Some(wizard) = self.import_of(id) {
+                    wizard.on_failed(error);
+                }
+                self.notice = Some(String::from("Import failed: nothing was imported"));
+            }
+            Event::ImportCancelled { id } => {
+                if let Some(wizard) = self.import_of(id) {
+                    wizard.on_cancelled();
+                }
+                self.notice = Some(String::from("Import cancelled"));
             }
             Event::ExportFailed { id, error } => {
                 if let Some(tab) = self.tab_of_query(id) {
@@ -943,15 +1084,27 @@ impl App {
         ]
         .spacing(12)
         .align_y(iced::Center);
-        column![
+        let screen = column![
             body,
             ui::divider(),
             container(status)
                 .padding([6, 14])
                 .width(Fill)
                 .style(ui::surface(ui::PANEL))
-        ]
-        .into()
+        ];
+        let Some(wizard) = &self.import else {
+            return screen.into();
+        };
+        let driver = match &self.connection {
+            ConnectionState::Connected { kind, .. } => Some(*kind),
+            _ => None,
+        };
+        let wizard = container(container(wizard.view(&self.tables, driver)).max_width(1180))
+            .padding(32)
+            .center_x(Fill)
+            .height(Fill)
+            .style(ui::surface(ui::BASE.scale_alpha(0.78)));
+        stack![screen, opaque(wizard)].into()
     }
 
     fn tab_bar(&self) -> Element<'_, Message> {
@@ -1005,6 +1158,7 @@ impl App {
             ui::tool(Icon::Panel, "Toggle sidebar", Message::ToggleSidebar),
             home,
             strip,
+            ui::tool(Icon::Upload, "Import CSV", Message::Import(ImportAction::Open)),
             ui::tool(Icon::Plus, "New query tab", Message::NewTab),
         ]
         .align_y(iced::Center)

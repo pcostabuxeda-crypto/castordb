@@ -17,6 +17,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   results panel with Ctrl/Cmd+J.
 - Export results as JSON or JSON Lines as well as CSV. NULLs, numbers and booleans keep their
   JSON type, rows are streamed to disk, and the toolbar shows how many rows are written.
+- Import CSV files with a wizard: choose a file or drop it on the window, check a preview of the
+  first 100 rows with the detected separator, header and column types, then create a new table
+  or map the columns onto an existing one. The import runs in one transaction with a progress
+  bar and a Cancel button; an error or a cancel rolls everything back. Works on SQLite and
+  PostgreSQL (through `COPY`).
 
 ### Changed
 

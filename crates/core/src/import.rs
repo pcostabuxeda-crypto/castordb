@@ -1,0 +1,697 @@
+//! CSV import: separator and header detection, a preview with inferred
+//! column types, and a streaming import that runs in one transaction.
+//!
+//! The file is read on a blocking thread and handed to the driver in small
+//! batches, so memory stays flat whatever the file size. The driver commits
+//! only after the reader reports the end of the file; any parse error,
+//! database error or cancellation rolls everything back.
+
+use std::fmt;
+use std::fs::File;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::config::DriverKind;
+use crate::driver::DatabaseDriver;
+use crate::error::DbError;
+use crate::types::{quote_identifier, Row, TableRef, Value};
+
+/// Rows shown in the preview (besides the header).
+pub const PREVIEW_ROWS: usize = 100;
+/// Rows handed to the driver at a time.
+const BATCH_ROWS: usize = 500;
+/// Separators tried by the detection, most common first.
+pub const DELIMITERS: [u8; 4] = *b",;\t|";
+
+/// Type a CSV column is converted to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnType {
+    Text,
+    Integer,
+    Decimal,
+    Boolean,
+    Date,
+    DateTime,
+}
+
+impl ColumnType {
+    pub const ALL: [Self; 6] = [
+        Self::Text,
+        Self::Integer,
+        Self::Decimal,
+        Self::Boolean,
+        Self::Date,
+        Self::DateTime,
+    ];
+
+    /// Column type for `CREATE TABLE` on `driver`.
+    pub fn sql_type(self, driver: DriverKind) -> &'static str {
+        match (driver, self) {
+            (DriverKind::Sqlite, Self::Text) => "TEXT",
+            (DriverKind::Sqlite, Self::Integer) => "INTEGER",
+            (DriverKind::Sqlite, Self::Decimal) => "REAL",
+            (DriverKind::Sqlite, Self::Boolean) => "BOOLEAN",
+            (DriverKind::Sqlite, Self::Date) => "DATE",
+            (DriverKind::Sqlite, Self::DateTime) => "DATETIME",
+            (DriverKind::Postgres, Self::Text) => "text",
+            (DriverKind::Postgres, Self::Integer) => "bigint",
+            (DriverKind::Postgres, Self::Decimal) => "double precision",
+            (DriverKind::Postgres, Self::Boolean) => "boolean",
+            (DriverKind::Postgres, Self::Date) => "date",
+            (DriverKind::Postgres, Self::DateTime) => "timestamp",
+        }
+    }
+
+    /// Converts one CSV field. Empty fields are NULL, except in text columns
+    /// where they stay empty strings.
+    pub fn parse(self, field: &str) -> Result<Value, String> {
+        if self == Self::Text {
+            return Ok(Value::Text(field.to_owned()));
+        }
+        let field = field.trim();
+        if field.is_empty() {
+            return Ok(Value::Null);
+        }
+        let parsed = match self {
+            Self::Text => None,
+            Self::Integer => field.parse::<i64>().ok().map(Value::Int),
+            // Kept as text so `numeric` columns get every digit; SQLite's
+            // REAL affinity and PostgreSQL both convert it on insert.
+            Self::Decimal => field
+                .parse::<f64>()
+                .is_ok_and(f64::is_finite)
+                .then(|| Value::Text(field.to_owned())),
+            Self::Boolean => parse_bool(field).map(Value::Bool),
+            Self::Date => is_date(field).then(|| Value::Text(field.to_owned())),
+            Self::DateTime => is_date_time(field).then(|| Value::Text(field.to_owned())),
+        };
+        parsed.ok_or_else(|| format!("{field:?} is not {}", self.described()))
+    }
+
+    fn described(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Integer => "a whole number",
+            Self::Decimal => "a number",
+            Self::Boolean => "true or false",
+            Self::Date => "a date (YYYY-MM-DD)",
+            Self::DateTime => "a date and time (YYYY-MM-DD HH:MM[:SS])",
+        }
+    }
+
+    /// The conversion for an existing column declared as `sql_type`.
+    pub fn for_sql_type(sql_type: &str) -> Self {
+        let name = sql_type.to_ascii_lowercase();
+        if name.contains("bool") {
+            Self::Boolean
+        } else if name.contains("int") && !name.contains("interval") && !name.contains("point") {
+            Self::Integer
+        } else if name.contains("timestamp") || name.contains("datetime") {
+            Self::DateTime
+        } else if name == "date" {
+            Self::Date
+        } else if ["real", "floa", "doub", "numeric", "decimal", "money"]
+            .iter()
+            .any(|kind| name.contains(kind))
+        {
+            Self::Decimal
+        } else {
+            Self::Text
+        }
+    }
+
+    /// The narrowest type every non-empty value fits. Numbers with leading
+    /// zeros (codes, phone numbers) stay text so the zeros are not lost.
+    pub fn infer<'a>(values: impl Iterator<Item = &'a str> + Clone) -> Self {
+        let mut present = values.map(str::trim).filter(|value| !value.is_empty()).peekable();
+        if present.peek().is_none() {
+            return Self::Text;
+        }
+        let leading_zero = present.clone().any(|value| {
+            let digits = value.trim_start_matches(['-', '+']);
+            digits.len() > 1 && digits.starts_with('0') && !digits.starts_with("0.")
+        });
+        let fits = |kind: Self| present.clone().all(|value| kind.parse(value).is_ok());
+        [
+            Self::Integer,
+            Self::Decimal,
+            Self::Boolean,
+            Self::Date,
+            Self::DateTime,
+        ]
+        .into_iter()
+        .filter(|kind| !(leading_zero && matches!(kind, Self::Integer | Self::Decimal)))
+        .find(|&kind| fits(kind))
+        .unwrap_or(Self::Text)
+    }
+}
+
+impl fmt::Display for ColumnType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Text => "Text",
+            Self::Integer => "Integer",
+            Self::Decimal => "Decimal",
+            Self::Boolean => "Boolean",
+            Self::Date => "Date",
+            Self::DateTime => "Date & time",
+        })
+    }
+}
+
+fn parse_bool(field: &str) -> Option<bool> {
+    match field.to_ascii_lowercase().as_str() {
+        "true" | "t" | "yes" | "y" => Some(true),
+        "false" | "f" | "no" | "n" => Some(false),
+        _ => None,
+    }
+}
+
+/// `YYYY-MM-DD` with a plausible month and day.
+fn is_date(field: &str) -> bool {
+    let bytes = field.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| {
+        field
+            .get(range)
+            .filter(|part| part.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|part| part.parse::<u32>().ok())
+    };
+    matches!(
+        (number(0..4), number(5..7), number(8..10)),
+        (Some(_), Some(1..=12), Some(1..=31))
+    )
+}
+
+/// A date, `T` or a space, then `HH:MM`, optionally `:SS`, fractions and a zone.
+fn is_date_time(field: &str) -> bool {
+    let (Some(date), Some(separator), Some(time)) = (field.get(..10), field.get(10..11), field.get(11..))
+    else {
+        return false;
+    };
+    let clock = time.as_bytes();
+    is_date(date)
+        && (separator == "T" || separator == " ")
+        && clock.len() >= 5
+        && clock[2] == b':'
+        && clock[..2].iter().chain(&clock[3..5]).all(u8::is_ascii_digit)
+}
+
+/// What the user sees before importing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CsvPreview {
+    pub delimiter: u8,
+    pub has_header: bool,
+    /// Column names: the header row, or `column_1`, `column_2`... without one.
+    pub headers: Vec<String>,
+    /// Up to [`PREVIEW_ROWS`] data rows, padded to the number of columns.
+    pub rows: Vec<Vec<String>>,
+    pub types: Vec<ColumnType>,
+    pub file_size: u64,
+}
+
+/// Reads the start of `path`. With `options` as `None` the separator and the
+/// header row are detected; otherwise `(delimiter, has_header)` is used.
+pub fn preview(path: &Path, options: Option<(u8, bool)>) -> Result<CsvPreview, DbError> {
+    let file_size = std::fs::metadata(path)?.len();
+    let delimiter = match options {
+        Some((delimiter, _)) => delimiter,
+        None => detect_delimiter(path)?,
+    };
+    let mut records = Vec::with_capacity(PREVIEW_ROWS + 1);
+    for record in reader(path, delimiter)?.records().take(PREVIEW_ROWS + 1) {
+        let record = record?;
+        records.push(record.iter().map(str::to_owned).collect::<Vec<_>>());
+    }
+    strip_bom(&mut records);
+    let has_header = match options {
+        Some((_, has_header)) => has_header,
+        None => detect_header(&records),
+    };
+    let width = records.iter().map(Vec::len).max().unwrap_or(0);
+    for record in &mut records {
+        record.resize(width, String::new());
+    }
+    let headers = if has_header && !records.is_empty() {
+        column_names(&records.remove(0))
+    } else {
+        (1..=width).map(|n| format!("column_{n}")).collect()
+    };
+    records.truncate(PREVIEW_ROWS);
+    let types = (0..width)
+        .map(|column| ColumnType::infer(records.iter().map(|row| row[column].as_str())))
+        .collect();
+    Ok(CsvPreview {
+        delimiter,
+        has_header,
+        headers,
+        rows: records,
+        types,
+        file_size,
+    })
+}
+
+fn reader(path: &Path, delimiter: u8) -> Result<csv::Reader<BufReader<File>>, DbError> {
+    Ok(csv::ReaderBuilder::new()
+        .delimiter(delimiter)
+        .has_headers(false)
+        .flexible(true)
+        .from_reader(BufReader::new(File::open(path)?)))
+}
+
+fn strip_bom(records: &mut [Vec<String>]) {
+    if let Some(first) = records.first_mut().and_then(|record| record.first_mut()) {
+        if let Some(rest) = first.strip_prefix('\u{feff}') {
+            *first = rest.to_owned();
+        }
+    }
+}
+
+/// The separator that splits the first lines into the same number (> 1) of
+/// fields most consistently; `,` if none does.
+fn detect_delimiter(path: &Path) -> Result<u8, DbError> {
+    let mut best = (0, 0, b',');
+    for delimiter in DELIMITERS {
+        let mut counts = Vec::new();
+        for record in reader(path, delimiter)?.records().take(50) {
+            match record {
+                Ok(record) => counts.push(record.len()),
+                // Bad UTF-8 is reported by the preview itself.
+                Err(_) => break,
+            }
+        }
+        let Some(&mode) = counts
+            .iter()
+            .max_by_key(|&&n| counts.iter().filter(|&&m| m == n).count())
+        else {
+            continue;
+        };
+        let consistent = counts.iter().filter(|&&n| n == mode).count();
+        if mode > 1 && (consistent, mode) > (best.0, best.1) {
+            best = (consistent, mode, delimiter);
+        }
+    }
+    Ok(best.2)
+}
+
+/// A first row of non-numeric names (empty cells allowed) that do not occur
+/// again in their columns, or that do not fit a column's type, is a header.
+fn detect_header(records: &[Vec<String>]) -> bool {
+    let Some((first, rest)) = records.split_first() else {
+        return false;
+    };
+    let looks_like_names = first.iter().any(|cell| !cell.trim().is_empty())
+        && first.iter().all(|cell| {
+            let cell = cell.trim();
+            cell.is_empty() || cell.parse::<f64>().is_err()
+        });
+    if !looks_like_names {
+        return false;
+    }
+    if rest.is_empty() {
+        return true;
+    }
+    first.iter().enumerate().any(|(column, name)| {
+        let values = rest.iter().filter_map(|row| row.get(column).map(String::as_str));
+        let kind = ColumnType::infer(values.clone());
+        (kind != ColumnType::Text && kind.parse(name).is_err()) || !values.clone().any(|value| value == name)
+    })
+}
+
+/// Header cells as column names: trimmed, `column_N` when empty, and made
+/// unique with a `_2`, `_3`... suffix.
+fn column_names(header: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::with_capacity(header.len());
+    for (index, cell) in header.iter().enumerate() {
+        let base = match cell.trim() {
+            "" => format!("column_{}", index + 1),
+            name => name.to_owned(),
+        };
+        let mut name = base.clone();
+        let mut suffix = 2;
+        while names.iter().any(|taken| taken.eq_ignore_ascii_case(&name)) {
+            name = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        names.push(name);
+    }
+    names
+}
+
+/// One column to import: which CSV field, into which table column, as what.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportColumn {
+    /// Index of the field in each CSV record.
+    pub source: usize,
+    /// Column of the target table.
+    pub name: String,
+    pub kind: ColumnType,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportPlan {
+    pub path: PathBuf,
+    pub delimiter: u8,
+    pub has_header: bool,
+    pub table: TableRef,
+    /// Create `table` first (in the same transaction).
+    pub create: bool,
+    pub columns: Vec<ImportColumn>,
+}
+
+impl ImportPlan {
+    pub fn create_sql(&self, driver: DriverKind) -> String {
+        let columns: Vec<String> = self
+            .columns
+            .iter()
+            .map(|column| {
+                format!(
+                    "{} {}",
+                    quote_identifier(&column.name),
+                    column.kind.sql_type(driver)
+                )
+            })
+            .collect();
+        format!("CREATE TABLE {} ({})", self.table.sql_name(), columns.join(", "))
+    }
+}
+
+/// How far an import got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportProgress {
+    pub rows: u64,
+    pub bytes: u64,
+    pub total_bytes: u64,
+}
+
+/// What the CSV reader hands to the driver. The driver commits only on
+/// `Done`; a closed channel without it means the reader died.
+#[derive(Debug)]
+pub enum ImportBatch {
+    Rows(Vec<Row>),
+    Done,
+    Failed(DbError),
+}
+
+/// Imports the whole file as planned in one transaction and returns the
+/// number of rows written. `progress` is called after each batch.
+pub async fn import_csv(
+    driver: Arc<dyn DatabaseDriver>,
+    plan: ImportPlan,
+    cancel: CancellationToken,
+    progress: impl Fn(ImportProgress) + Send + 'static,
+) -> Result<u64, DbError> {
+    if plan.columns.is_empty() {
+        return Err(DbError::Import(String::from(
+            "choose at least one column to import",
+        )));
+    }
+    let setup = plan.create.then(|| plan.create_sql(driver.kind()));
+    let names: Vec<String> = plan.columns.iter().map(|column| column.name.clone()).collect();
+    let (tx, rx) = mpsc::channel(2);
+    let reader_cancel = cancel.clone();
+    let table = plan.table.clone();
+    let reader = tokio::task::spawn_blocking(move || {
+        let outcome = read_batches(&plan, &tx, &reader_cancel, &progress);
+        let last = match outcome {
+            Ok(()) => ImportBatch::Done,
+            Err(error) => ImportBatch::Failed(error),
+        };
+        // The driver may have stopped already (database error, cancel).
+        let _ = tx.blocking_send(last);
+    });
+    let result = driver.import(setup, &table, &names, rx, &cancel).await;
+    // The reader stops on its own once the channel is closed.
+    let _ = reader.await;
+    result
+}
+
+fn read_batches(
+    plan: &ImportPlan,
+    tx: &mpsc::Sender<ImportBatch>,
+    cancel: &CancellationToken,
+    progress: &impl Fn(ImportProgress),
+) -> Result<(), DbError> {
+    let total_bytes = std::fs::metadata(&plan.path)?.len();
+    let mut reader = reader(&plan.path, plan.delimiter)?;
+    let mut record = csv::StringRecord::new();
+    let mut batch = Vec::with_capacity(BATCH_ROWS);
+    let mut rows: u64 = 0;
+    let mut first = true;
+    while reader.read_record(&mut record)? {
+        if std::mem::take(&mut first) && plan.has_header {
+            continue;
+        }
+        let line = record.position().map_or(0, csv::Position::line);
+        let row = plan
+            .columns
+            .iter()
+            .map(|column| {
+                let field = record.get(column.source).unwrap_or_default();
+                // The BOM can only precede the very first field of the file.
+                let field = if line == 1 {
+                    field.trim_start_matches('\u{feff}')
+                } else {
+                    field
+                };
+                column.kind.parse(field).map_err(|problem| {
+                    DbError::Import(format!("line {line}, column {:?}: {problem}", column.name))
+                })
+            })
+            .collect::<Result<Row, DbError>>()?;
+        batch.push(row);
+        rows += 1;
+        if batch.len() == BATCH_ROWS {
+            if cancel.is_cancelled() {
+                return Err(DbError::Cancelled);
+            }
+            if tx
+                .blocking_send(ImportBatch::Rows(std::mem::take(&mut batch)))
+                .is_err()
+            {
+                return Ok(());
+            }
+            progress(ImportProgress {
+                rows,
+                bytes: reader.position().byte(),
+                total_bytes,
+            });
+        }
+    }
+    if !batch.is_empty() && tx.blocking_send(ImportBatch::Rows(batch)).is_err() {
+        return Ok(());
+    }
+    progress(ImportProgress {
+        rows,
+        bytes: total_bytes,
+        total_bytes,
+    });
+    Ok(())
+}
+
+/// What a driver does with the next message from the reader.
+pub(crate) enum Next {
+    Rows(Vec<Row>),
+    Commit,
+}
+
+/// Waits for the reader; errors (including a reader that died, and
+/// cancellation) mean the driver must roll back.
+pub(crate) async fn recv_batch(
+    rows: &mut mpsc::Receiver<ImportBatch>,
+    cancel: &CancellationToken,
+) -> Result<Next, DbError> {
+    let batch = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(DbError::Cancelled),
+        batch = rows.recv() => batch,
+    };
+    match batch {
+        Some(ImportBatch::Rows(rows)) => Ok(Next::Rows(rows)),
+        Some(ImportBatch::Done) => Ok(Next::Commit),
+        Some(ImportBatch::Failed(error)) => Err(error),
+        None => Err(DbError::Internal(String::from(
+            "the CSV reader stopped unexpectedly",
+        ))),
+    }
+}
+
+/// Encodes rows for PostgreSQL `COPY ... (FORMAT csv)`: NULL is an unquoted
+/// empty field, text is always quoted so an empty string stays empty.
+pub(crate) fn copy_csv(rows: &[Row]) -> Vec<u8> {
+    let mut out = String::new();
+    for row in rows {
+        for (index, value) in row.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            match value {
+                Value::Null => {}
+                Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+                Value::Int(i) => out.push_str(&i.to_string()),
+                Value::Float(f) => out.push_str(&f.to_string()),
+                Value::Text(text) => {
+                    out.push('"');
+                    out.push_str(&text.replace('"', "\"\""));
+                    out.push('"');
+                }
+                Value::Bytes(bytes) => {
+                    out.push_str("\\x");
+                    for byte in bytes {
+                        out.push_str(&format!("{byte:02x}"));
+                    }
+                }
+            }
+        }
+        out.push('\n');
+    }
+    out.into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn csv_file(contents: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("data.csv");
+        File::create(&path)
+            .and_then(|mut file| file.write_all(contents.as_bytes()))
+            .expect("write csv");
+        (dir, path)
+    }
+
+    #[test]
+    fn detects_separator_header_and_types() {
+        let (_dir, path) = csv_file(
+            "\u{feff}id;name;price;active;born;zip\n\
+             1;Ann;9.5;yes;2001-02-03;01234\n\
+             2;\"Bo; Jr\";10;no;;00042\n",
+        );
+        let preview = preview(&path, None).expect("preview");
+        assert_eq!(preview.delimiter, b';');
+        assert!(preview.has_header);
+        assert_eq!(preview.headers, ["id", "name", "price", "active", "born", "zip"]);
+        assert_eq!(preview.rows[1][1], "Bo; Jr");
+        use ColumnType::*;
+        assert_eq!(preview.types, [Integer, Text, Decimal, Boolean, Date, Text]);
+    }
+
+    #[test]
+    fn headerless_files_get_generated_names() {
+        let (_dir, path) = csv_file("1,2\n3,4\n5\n");
+        let preview = preview(&path, None).expect("preview");
+        assert_eq!(preview.delimiter, b',');
+        assert!(!preview.has_header);
+        assert_eq!(preview.headers, ["column_1", "column_2"]);
+        assert_eq!(preview.rows, [["1", "2"], ["3", "4"], ["5", ""]]);
+
+        let forced = super::preview(&path, Some((b',', true))).expect("preview");
+        assert_eq!(forced.headers, ["1", "2"]);
+        assert_eq!(forced.rows.len(), 2);
+    }
+
+    #[test]
+    fn tab_and_pipe_separators_and_duplicate_names() {
+        let (_dir, path) = csv_file("a\ta\t\n1\t2\t3\n");
+        let preview = preview(&path, None).expect("preview");
+        assert_eq!(preview.delimiter, b'\t');
+        assert_eq!(preview.headers, ["a", "a_2", "column_3"]);
+        let (_dir, path) = csv_file("x|y\nfoo|bar\nbaz|qux\n");
+        assert_eq!(super::preview(&path, None).expect("preview").delimiter, b'|');
+    }
+
+    #[test]
+    fn fields_parse_by_type() {
+        use ColumnType::*;
+        assert_eq!(Integer.parse(" 42 "), Ok(Value::Int(42)));
+        assert_eq!(Integer.parse(""), Ok(Value::Null));
+        assert!(Integer.parse("4.2").is_err());
+        assert_eq!(Decimal.parse(" -1.5e3"), Ok(Value::Text("-1.5e3".into())));
+        assert!(Decimal.parse("NaN").is_err());
+        assert_eq!(Boolean.parse("Yes"), Ok(Value::Bool(true)));
+        assert!(Date.parse("2024-13-01").is_err());
+        assert_eq!(
+            DateTime.parse("2024-01-02T03:04:05Z"),
+            Ok(Value::Text("2024-01-02T03:04:05Z".into()))
+        );
+        assert!(DateTime.parse("2024-01-02").is_err());
+        assert_eq!(Text.parse(""), Ok(Value::Text(String::new())));
+        assert_eq!(
+            Integer.parse("abc"),
+            Err(String::from("\"abc\" is not a whole number"))
+        );
+    }
+
+    #[test]
+    fn existing_column_types_pick_a_conversion() {
+        use ColumnType::*;
+        let cases = [
+            ("INTEGER", Integer),
+            ("bigint", Integer),
+            ("numeric(12,2)", Decimal),
+            ("double precision", Decimal),
+            ("boolean", Boolean),
+            ("date", Date),
+            ("timestamp with time zone", DateTime),
+            ("DATETIME", DateTime),
+            ("interval", Text),
+            ("character varying", Text),
+            ("", Text),
+        ];
+        for (sql_type, kind) in cases {
+            assert_eq!(ColumnType::for_sql_type(sql_type), kind, "{sql_type}");
+        }
+    }
+
+    #[test]
+    fn create_sql_quotes_names_per_driver() {
+        let plan = ImportPlan {
+            path: PathBuf::new(),
+            delimiter: b',',
+            has_header: true,
+            table: TableRef {
+                schema: None,
+                name: "my data".into(),
+            },
+            create: true,
+            columns: vec![
+                ImportColumn {
+                    source: 0,
+                    name: "Id".into(),
+                    kind: ColumnType::Integer,
+                },
+                ImportColumn {
+                    source: 2,
+                    name: "when \"x\"".into(),
+                    kind: ColumnType::DateTime,
+                },
+            ],
+        };
+        assert_eq!(
+            plan.create_sql(DriverKind::Sqlite),
+            r#"CREATE TABLE "my data" ("Id" INTEGER, "when ""x""" DATETIME)"#
+        );
+        assert_eq!(
+            plan.create_sql(DriverKind::Postgres),
+            r#"CREATE TABLE "my data" ("Id" bigint, "when ""x""" timestamp)"#
+        );
+    }
+
+    #[test]
+    fn copy_rows_keep_null_apart_from_empty_text() {
+        let rows = vec![vec![
+            Value::Null,
+            Value::Text(String::new()),
+            Value::Text("a\"b,c".into()),
+        ]];
+        assert_eq!(copy_csv(&rows), b",\"\",\"a\"\"b,c\"\n");
+    }
+}

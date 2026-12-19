@@ -17,6 +17,7 @@ use crate::config::{ConnectionConfig, DriverKind};
 use crate::driver::{self, DatabaseDriver};
 use crate::error::DbError;
 use crate::export::{self, ExportFormat};
+use crate::import::{self, ImportPlan, ImportProgress};
 use crate::query::{QueryCursor, QueryOptions};
 use crate::sample;
 use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableRef};
@@ -55,6 +56,13 @@ pub enum Request {
     /// Stops and forgets query `id` silently (its tab was closed or re-run).
     Release {
         id: QueryId,
+    },
+    /// Imports a CSV file as planned, in one transaction. Reports
+    /// [`Event::ImportProgress`], then `ImportFinished`, `ImportFailed` or
+    /// `ImportCancelled`. [`Request::Cancel`] with the same id stops it.
+    Import {
+        id: QueryId,
+        plan: ImportPlan,
     },
     /// Writes `loaded` rows plus the rest of query `id` (if still open) to
     /// `path` in `format`, reporting [`Event::ExportProgress`] as it goes.
@@ -110,6 +118,23 @@ pub enum Event {
         id: QueryId,
         rows_written: u64,
     },
+    ImportProgress {
+        id: QueryId,
+        progress: ImportProgress,
+    },
+    ImportFinished {
+        id: QueryId,
+        table: TableRef,
+        rows: u64,
+    },
+    /// Nothing was imported: the transaction was rolled back.
+    ImportFailed {
+        id: QueryId,
+        error: String,
+    },
+    ImportCancelled {
+        id: QueryId,
+    },
     ExportFinished {
         id: QueryId,
         path: PathBuf,
@@ -151,6 +176,7 @@ pub fn spawn(page_size: usize) -> (EngineHandle, mpsc::UnboundedReceiver<Event>)
         driver: None,
         generation: 0,
         active: HashMap::new(),
+        imports: HashMap::new(),
     };
     tokio::spawn(engine.run(request_rx));
     (EngineHandle { requests: request_tx }, event_rx)
@@ -170,7 +196,12 @@ enum Internal {
         result: Result<(Arc<dyn DatabaseDriver>, Vec<TableInfo>), DbError>,
     },
     /// Query `id` delivered its last page, failed, or was drained by an export.
-    QueryFinished { id: QueryId },
+    QueryFinished {
+        id: QueryId,
+    },
+    ImportDone {
+        id: QueryId,
+    },
 }
 
 type InternalSender = mpsc::UnboundedSender<Internal>;
@@ -183,6 +214,8 @@ struct Engine {
     generation: u64,
     /// Open queries, kept so that pages can be fetched on demand.
     active: HashMap<QueryId, ActiveQuery>,
+    /// Running imports, to cancel them.
+    imports: HashMap<QueryId, CancellationToken>,
 }
 
 impl Engine {
@@ -224,6 +257,13 @@ impl Engine {
                     ));
                 }
             }
+            Request::Cancel { id } if self.imports.contains_key(&id) => {
+                // The import task reports `ImportCancelled` once rolled back.
+                if let Some(cancel) = self.imports.get(&id) {
+                    cancel.cancel();
+                }
+            }
+            Request::Import { id, plan } => self.import(id, plan, internal.clone()),
             Request::Cancel { id } => {
                 if let Some(active) = self.active.remove(&id) {
                     active.cancel.cancel();
@@ -295,6 +335,9 @@ impl Engine {
                     }
                     Err(error) => self.emit(Event::ConnectFailed(error.to_string())),
                 }
+            }
+            Internal::ImportDone { id } => {
+                self.imports.remove(&id);
             }
             Internal::QueryFinished { id } => {
                 // Finished: nothing left to cancel, just free the cursor.
@@ -406,9 +449,42 @@ impl Engine {
         self.active.insert(id, ActiveQuery { cursor, cancel });
     }
 
+    fn import(&mut self, id: QueryId, plan: ImportPlan, internal: InternalSender) {
+        let Some(driver) = self.driver.clone() else {
+            self.emit(Event::ImportFailed {
+                id,
+                error: DbError::NotConnected.to_string(),
+            });
+            return;
+        };
+        let cancel = CancellationToken::new();
+        self.imports.insert(id, cancel.clone());
+        let events = self.events.clone();
+        let progress_events = self.events.clone();
+        tokio::spawn(async move {
+            let table = plan.table.clone();
+            let progress = move |progress| {
+                let _ = progress_events.send(Event::ImportProgress { id, progress });
+            };
+            let event = match import::import_csv(driver, plan, cancel, progress).await {
+                Ok(rows) => Event::ImportFinished { id, table, rows },
+                Err(DbError::Cancelled) => Event::ImportCancelled { id },
+                Err(error) => Event::ImportFailed {
+                    id,
+                    error: error.to_string(),
+                },
+            };
+            let _ = internal.send(Internal::ImportDone { id });
+            let _ = events.send(event);
+        });
+    }
+
     fn cancel_all(&mut self) {
         for (_, active) in self.active.drain() {
             active.cancel.cancel();
+        }
+        for (_, cancel) in self.imports.drain() {
+            cancel.cancel();
         }
     }
 

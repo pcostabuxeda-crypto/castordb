@@ -2,14 +2,19 @@ use std::path::Path;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteQueryResult, SqliteRow};
-use sqlx::{Row as _, Sqlite, TypeInfo, ValueRef};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions, SqliteQueryResult, SqliteRow,
+};
+use sqlx::{AssertSqlSafe, Row as _, SqlSafeStr, Sqlite, TypeInfo, ValueRef};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 use super::DatabaseDriver;
 use crate::config::DriverKind;
 use crate::error::DbError;
+use crate::import::{self, ImportBatch, Next};
 use crate::query::{self, QueryCursor, QueryOptions, RowCodec};
-use crate::types::{ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
+use crate::types::{quote_identifier, ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
 const MAX_CONNECTIONS: u32 = 8;
@@ -126,8 +131,78 @@ impl DatabaseDriver for SqliteDriver {
         cursor
     }
 
+    async fn import(
+        &self,
+        setup: Option<String>,
+        table: &TableRef,
+        columns: &[String],
+        mut rows: mpsc::Receiver<ImportBatch>,
+        cancel: &CancellationToken,
+    ) -> Result<u64, DbError> {
+        let mut tx = self.pool.begin().await?;
+        match insert_all(&mut tx, setup, table, columns, &mut rows, cancel).await {
+            Ok(written) => {
+                tx.commit().await?;
+                Ok(written)
+            }
+            Err(error) => {
+                // The import error matters more than a failed rollback.
+                let _ = tx.rollback().await;
+                Err(error)
+            }
+        }
+    }
+
     async fn close(&self) {
         self.pool.close().await;
+    }
+}
+
+/// One prepared `INSERT` per row: SQLite is fast inside a transaction and
+/// the values keep their parsed types.
+async fn insert_all(
+    conn: &mut SqliteConnection,
+    setup: Option<String>,
+    table: &TableRef,
+    columns: &[String],
+    rows: &mut mpsc::Receiver<ImportBatch>,
+    cancel: &CancellationToken,
+) -> Result<u64, DbError> {
+    if let Some(setup) = setup {
+        // Names in `setup` are quoted with `quote_identifier`.
+        sqlx::query(AssertSqlSafe(setup)).execute(&mut *conn).await?;
+    }
+    let names: Vec<String> = columns.iter().map(|name| quote_identifier(name)).collect();
+    let placeholders: Vec<String> = (1..=columns.len()).map(|n| format!("?{n}")).collect();
+    let sql = format!(
+        "INSERT INTO {} ({}) VALUES ({})",
+        table.sql_name(),
+        names.join(", "),
+        placeholders.join(", ")
+    );
+    // Table and column names are quoted; values are bound.
+    let sql = AssertSqlSafe(sql).into_sql_str();
+    let mut written = 0;
+    loop {
+        match import::recv_batch(rows, cancel).await? {
+            Next::Rows(batch) => {
+                for row in batch {
+                    let query = row
+                        .into_iter()
+                        .fold(sqlx::query(sql.clone()), |query, value| match value {
+                            Value::Null => query.bind(None::<String>),
+                            Value::Bool(b) => query.bind(b),
+                            Value::Int(i) => query.bind(i),
+                            Value::Float(f) => query.bind(f),
+                            Value::Text(text) => query.bind(text),
+                            Value::Bytes(bytes) => query.bind(bytes),
+                        });
+                    query.execute(&mut *conn).await?;
+                    written += 1;
+                }
+            }
+            Next::Commit => return Ok(written),
+        }
     }
 }
 
