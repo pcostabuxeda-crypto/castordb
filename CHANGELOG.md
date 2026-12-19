@@ -12,6 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Home tab with shortcuts to SQLite, PostgreSQL, the sample database and new SQL tabs.
 - Filter tables and views in the explorer. Toggle the sidebar with Ctrl/Cmd+B and the
   results panel with Ctrl/Cmd+J.
+- Export results as JSON or JSON Lines as well as CSV. NULLs, numbers and booleans keep their
+  JSON type, rows are streamed to disk, and the toolbar shows how many rows are written.
 
 ### Changed
 

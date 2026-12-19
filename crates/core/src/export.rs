@@ -1,15 +1,51 @@
-//! CSV export that streams rows to disk instead of collecting them in RAM.
+//! CSV, JSON and JSON Lines export that streams rows to disk instead of
+//! collecting them in RAM.
 
+use std::collections::HashSet;
+use std::fmt;
 use std::fs::File;
-use std::io::BufWriter;
-use std::path::PathBuf;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
 
 use crate::error::DbError;
 use crate::query::QueryCursor;
-use crate::types::{ColumnMeta, Row};
+use crate::types::{ColumnMeta, Row, Value};
+
+/// File format of an export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportFormat {
+    #[default]
+    Csv,
+    /// One JSON array of objects, one object per row.
+    Json,
+    /// One JSON object per line (`.jsonl`).
+    JsonLines,
+}
+
+impl ExportFormat {
+    pub const ALL: [Self; 3] = [Self::Csv, Self::Json, Self::JsonLines];
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Json => "json",
+            Self::JsonLines => "jsonl",
+        }
+    }
+}
+
+impl fmt::Display for ExportFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Csv => "CSV",
+            Self::Json => "JSON",
+            Self::JsonLines => "JSON Lines",
+        })
+    }
+}
 
 /// Outcome of a successful export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,33 +57,37 @@ pub struct ExportSummary {
 }
 
 /// Writes `columns` + `loaded` rows, then every page still pending in
-/// `cursor` (if any), to a CSV file at `path`.
+/// `cursor` (if any), to `path` in `format`. `progress` is called with the
+/// number of rows written so far after the loaded rows and after each page.
 ///
 /// File I/O runs on a blocking thread fed through a small channel, so at most
 /// a couple of pages are in memory at any time.
-pub async fn export_csv(
+pub async fn export(
     path: PathBuf,
+    format: ExportFormat,
     columns: Arc<[ColumnMeta]>,
     loaded: Arc<Vec<Row>>,
     cursor: Option<Arc<Mutex<QueryCursor>>>,
+    progress: impl Fn(u64) + Send + 'static,
 ) -> Result<ExportSummary, DbError> {
     let (tx, mut rx) = mpsc::channel::<Vec<Row>>(2);
 
     let writer = tokio::task::spawn_blocking(move || -> Result<u64, DbError> {
-        let mut csv = csv::Writer::from_writer(BufWriter::new(File::create(&path)?));
-        csv.write_record(columns.iter().map(|column| column.name.as_str()))?;
+        let mut sink = Sink::create(&path, format, &columns)?;
         let mut written: u64 = 0;
         for row in loaded.iter() {
-            write_row(&mut csv, row)?;
+            sink.row(row)?;
             written += 1;
         }
+        progress(written);
         while let Some(rows) = rx.blocking_recv() {
             for row in &rows {
-                write_row(&mut csv, row)?;
+                sink.row(row)?;
                 written += 1;
             }
+            progress(written);
         }
-        csv.flush()?;
+        sink.finish()?;
         Ok(written)
     });
 
@@ -78,18 +118,164 @@ pub async fn export_csv(
 
     let rows_written = writer
         .await
-        .map_err(|error| DbError::Internal(format!("CSV writer task failed: {error}")))??;
+        .map_err(|error| DbError::Internal(format!("export writer task failed: {error}")))??;
     Ok(ExportSummary {
         rows_written,
         cursor_drained,
     })
 }
 
-fn write_row<W: std::io::Write>(csv: &mut csv::Writer<W>, row: &Row) -> Result<(), DbError> {
-    for value in row {
-        csv.write_field(value.to_text().as_bytes())?;
+enum Sink {
+    Csv(Box<csv::Writer<BufWriter<File>>>),
+    Json {
+        out: BufWriter<File>,
+        /// Column names, already JSON-encoded and made unique.
+        keys: Vec<String>,
+        lines: bool,
+        first: bool,
+    },
+}
+
+impl Sink {
+    fn create(path: &Path, format: ExportFormat, columns: &[ColumnMeta]) -> Result<Self, DbError> {
+        let mut out = BufWriter::new(File::create(path)?);
+        Ok(match format {
+            ExportFormat::Csv => {
+                let mut csv = csv::Writer::from_writer(out);
+                csv.write_record(columns.iter().map(|column| column.name.as_str()))?;
+                Self::Csv(Box::new(csv))
+            }
+            ExportFormat::Json | ExportFormat::JsonLines => {
+                let lines = format == ExportFormat::JsonLines;
+                if !lines {
+                    out.write_all(b"[")?;
+                }
+                Self::Json {
+                    out,
+                    keys: json_keys(columns),
+                    lines,
+                    first: true,
+                }
+            }
+        })
     }
-    // Terminates the record started by the `write_field` calls above.
-    csv.write_record(None::<&[u8]>)?;
+
+    fn row(&mut self, row: &Row) -> Result<(), DbError> {
+        match self {
+            Self::Csv(csv) => {
+                for value in row {
+                    csv.write_field(value.to_text().as_bytes())?;
+                }
+                // Terminates the record started by the `write_field` calls above.
+                csv.write_record(None::<&[u8]>)?;
+            }
+            Self::Json {
+                out,
+                keys,
+                lines,
+                first,
+            } => {
+                if !*lines {
+                    out.write_all(if *first { b"\n" } else { b",\n" })?;
+                }
+                *first = false;
+                out.write_all(b"{")?;
+                for (index, (key, value)) in keys.iter().zip(row).enumerate() {
+                    if index > 0 {
+                        out.write_all(b",")?;
+                    }
+                    out.write_all(key.as_bytes())?;
+                    out.write_all(b":")?;
+                    write_json_value(out, value)?;
+                }
+                out.write_all(b"}")?;
+                if *lines {
+                    out.write_all(b"\n")?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<(), DbError> {
+        match self {
+            Self::Csv(mut csv) => csv.flush()?,
+            Self::Json { mut out, lines, .. } => {
+                if !lines {
+                    out.write_all(b"\n]\n")?;
+                }
+                out.flush()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// JSON-encoded object keys. Repeated names (`SELECT a.id, b.id`) get a
+/// `_2`, `_3`... suffix so no column is lost when the object is parsed.
+fn json_keys(columns: &[ColumnMeta]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    columns
+        .iter()
+        .map(|column| {
+            let mut name = column.name.clone();
+            let mut suffix = 2;
+            while !seen.insert(name.clone()) {
+                name = format!("{}_{suffix}", column.name);
+                suffix += 1;
+            }
+            serde_json::Value::String(name).to_string()
+        })
+        .collect()
+}
+
+/// NULL stays `null` and numbers and booleans keep their JSON type. Text,
+/// binary data (hex, as in CSV) and non-finite floats, which JSON cannot
+/// represent as numbers, become strings.
+fn write_json_value(out: &mut impl Write, value: &Value) -> Result<(), DbError> {
+    match value {
+        Value::Null => out.write_all(b"null")?,
+        Value::Bool(b) => write!(out, "{b}")?,
+        Value::Int(i) => write!(out, "{i}")?,
+        Value::Float(f) if f.is_finite() => serde_json::to_writer(out, f).map_err(std::io::Error::from)?,
+        other => serde_json::to_writer(out, other.to_text().as_ref()).map_err(std::io::Error::from)?,
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn column(name: &str) -> ColumnMeta {
+        ColumnMeta {
+            name: name.into(),
+            type_name: String::new(),
+        }
+    }
+
+    #[test]
+    fn repeated_column_names_get_unique_keys() {
+        let columns = [column("id"), column("id_2"), column("id"), column("say \"hi\"")];
+        assert_eq!(
+            json_keys(&columns),
+            [r#""id""#, r#""id_2""#, r#""id_3""#, r#""say \"hi\"""#]
+        );
+    }
+
+    #[test]
+    fn json_values_keep_their_types() {
+        let encode = |value: Value| {
+            let mut out = Vec::new();
+            write_json_value(&mut out, &value).expect("write");
+            String::from_utf8(out).expect("utf8")
+        };
+        assert_eq!(encode(Value::Null), "null");
+        assert_eq!(encode(Value::Bool(true)), "true");
+        assert_eq!(encode(Value::Int(-7)), "-7");
+        assert_eq!(encode(Value::Float(0.5)), "0.5");
+        assert_eq!(encode(Value::Float(f64::NAN)), r#""NaN""#);
+        assert_eq!(encode(Value::Text("a\n\"b\"".into())), r#""a\n\"b\"""#);
+        assert_eq!(encode(Value::Bytes(vec![0xca, 0xfe])), r#""0xcafe""#);
+    }
 }

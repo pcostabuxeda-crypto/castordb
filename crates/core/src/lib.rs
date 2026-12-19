@@ -15,6 +15,7 @@ pub mod types;
 pub use config::{ConnectionConfig, DriverKind, PostgresConfig, SslMode};
 pub use driver::{connect, DatabaseDriver};
 pub use error::DbError;
+pub use export::ExportFormat;
 pub use query::{QueryCursor, QueryOptions};
 pub use types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
 

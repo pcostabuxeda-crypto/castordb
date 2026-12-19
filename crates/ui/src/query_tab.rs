@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use crate::design::{self as ui, Icon};
 use castordb_core::engine::QueryId;
-use castordb_core::{Page, TableRef};
+use castordb_core::{ExportFormat, Page, TableRef};
 use iced::widget::text_editor::{self, Binding, KeyPress};
-use iced::widget::{button, column, container, row, space, text, text_editor as editor_widget};
+use iced::widget::{button, column, container, pick_list, row, space, text, text_editor as editor_widget};
 use iced::{Center, Element, Fill, Font, Task};
 
 use crate::app::{run_shortcut, Message};
@@ -36,7 +36,9 @@ pub struct QueryTab {
     /// The query whose results the grid shows, if any.
     pub query: Option<QueryId>,
     pub status: QueryStatus,
-    pub exporting: bool,
+    /// Rows written so far while an export runs.
+    pub exporting: Option<u64>,
+    pub export_format: ExportFormat,
     /// Set when the tab was opened by clicking a table, so clicking the same
     /// table again reuses it.
     pub preview_of: Option<TableRef>,
@@ -50,7 +52,8 @@ impl QueryTab {
             grid: ResultGrid::default(),
             query: None,
             status: QueryStatus::Idle,
-            exporting: false,
+            exporting: None,
+            export_format: ExportFormat::default(),
             preview_of: None,
         }
     }
@@ -208,11 +211,19 @@ impl QueryTab {
                 results = results.push(ui::action(Icon::More, "Load more", Message::LoadMore));
             }
             results = results.push(ui::action(Icon::Copy, "Copy", Message::CopyCell));
-            if self.exporting {
-                results = results.push(text("Exporting…").size(13).color(ui::MUTED));
+            if let Some(rows) = self.exporting {
+                results = results.push(text(format!("Exporting… {rows} rows")).size(13).color(ui::MUTED));
             } else {
                 results = results
-                    .push(ui::action(Icon::Download, "Export CSV", Message::ExportCsv).style(ui::secondary));
+                    .push(
+                        pick_list(
+                            &ExportFormat::ALL[..],
+                            Some(self.export_format),
+                            Message::ExportFormatPicked,
+                        )
+                        .text_size(12),
+                    )
+                    .push(ui::action(Icon::Download, "Export", Message::Export).style(ui::secondary));
             }
         }
         let display = if has_results {

@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::{ConnectionConfig, DriverKind};
 use crate::driver::{self, DatabaseDriver};
 use crate::error::DbError;
-use crate::export;
+use crate::export::{self, ExportFormat};
 use crate::query::{QueryCursor, QueryOptions};
 use crate::sample;
 use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableRef};
@@ -56,10 +56,12 @@ pub enum Request {
     Release {
         id: QueryId,
     },
-    /// Writes `loaded` rows plus the rest of query `id` (if still open) to CSV.
-    ExportCsv {
+    /// Writes `loaded` rows plus the rest of query `id` (if still open) to
+    /// `path` in `format`, reporting [`Event::ExportProgress`] as it goes.
+    Export {
         id: QueryId,
         path: PathBuf,
+        format: ExportFormat,
         columns: Arc<[ColumnMeta]>,
         loaded: Arc<Vec<Row>>,
     },
@@ -102,6 +104,11 @@ pub enum Event {
     },
     QueryCancelled {
         id: QueryId,
+    },
+    /// Rows of export `id` written so far.
+    ExportProgress {
+        id: QueryId,
+        rows_written: u64,
     },
     ExportFinished {
         id: QueryId,
@@ -228,33 +235,39 @@ impl Engine {
                     active.cancel.cancel();
                 }
             }
-            Request::ExportCsv {
+            Request::Export {
                 id,
                 path,
+                format,
                 columns,
                 loaded,
             } => {
                 let cursor = self.active.get(&id).map(|active| Arc::clone(&active.cursor));
                 let events = self.events.clone();
+                let progress_events = self.events.clone();
+                let progress = move |rows_written| {
+                    let _ = progress_events.send(Event::ExportProgress { id, rows_written });
+                };
                 let internal = internal.clone();
                 tokio::spawn(async move {
-                    let event = match export::export_csv(path.clone(), columns, loaded, cursor).await {
-                        Ok(summary) => {
-                            if summary.cursor_drained {
-                                let _ = internal.send(Internal::QueryFinished { id });
+                    let event =
+                        match export::export(path.clone(), format, columns, loaded, cursor, progress).await {
+                            Ok(summary) => {
+                                if summary.cursor_drained {
+                                    let _ = internal.send(Internal::QueryFinished { id });
+                                }
+                                Event::ExportFinished {
+                                    id,
+                                    path,
+                                    rows_written: summary.rows_written,
+                                    cursor_drained: summary.cursor_drained,
+                                }
                             }
-                            Event::ExportFinished {
+                            Err(error) => Event::ExportFailed {
                                 id,
-                                path,
-                                rows_written: summary.rows_written,
-                                cursor_drained: summary.cursor_drained,
-                            }
-                        }
-                        Err(error) => Event::ExportFailed {
-                            id,
-                            error: error.to_string(),
-                        },
-                    };
+                                error: error.to_string(),
+                            },
+                        };
                     let _ = events.send(event);
                 });
             }
