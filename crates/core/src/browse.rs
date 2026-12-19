@@ -139,7 +139,7 @@ impl Browse {
 
 // Preview SQL is also shown in the editor. Use explicit PostgreSQL escape
 // strings so interpretation does not depend on standard_conforming_strings.
-fn literal(kind: DriverKind, input: &str) -> Result<String, &'static str> {
+pub(crate) fn literal(kind: DriverKind, input: &str) -> Result<String, &'static str> {
     if input.contains('\0') {
         return Err("Filter values cannot contain NUL");
     }

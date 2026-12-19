@@ -4,6 +4,7 @@
 mod app;
 mod connection_form;
 mod design;
+mod editing;
 mod editor;
 mod filters;
 mod grid;
@@ -22,6 +23,7 @@ fn main() -> iced::Result {
         .subscription(App::subscription)
         .theme(App::theme)
         .window(iced::window::Settings {
+            exit_on_close_request: false,
             size: iced::Size::new(1240.0, 780.0),
             min_size: Some(iced::Size::new(820.0, 540.0)),
             ..Default::default()

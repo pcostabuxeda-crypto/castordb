@@ -20,6 +20,8 @@ use castordb_core::{
 
 const ROWS: i64 = 1234;
 
+mod common;
+
 fn pg_url() -> Option<String> {
     std::env::var("CASTORDB_PG_URL")
         .ok()
@@ -41,6 +43,13 @@ macro_rules! require_pg {
 
 fn config(url: &str) -> PostgresConfig {
     PostgresConfig::from_url(url).expect("CASTORDB_PG_URL must be a valid postgres:// URL")
+}
+
+#[tokio::test]
+async fn transactional_grid_edits() {
+    let url = require_pg!();
+    let driver = fixture(&url, "castor_edit").await;
+    common::exercise_edits(driver.as_ref(), Some("castor_edit".into())).await;
 }
 
 async fn driver(url: &str) -> Arc<dyn DatabaseDriver> {

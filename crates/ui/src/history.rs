@@ -158,7 +158,14 @@ impl History {
         };
         let (status, rows, more_rows, error) = match outcome {
             Outcome::Page { rows, done, affected } => {
-                (Status::Success, affected.or(Some(rows as u64)), !done, None)
+                // A completed SELECT can also report zero affected rows.
+                // Prefer returned rows, falling back to the DML count.
+                let count = if rows == 0 {
+                    affected.unwrap_or(0)
+                } else {
+                    rows as u64
+                };
+                (Status::Success, Some(count), !done, None)
             }
             Outcome::Failed(error) => {
                 let error = run.secrets.iter().fold(error.to_owned(), |error, secret| {
@@ -280,9 +287,12 @@ impl History {
     pub fn view(&self) -> Element<'_, Message> {
         let header = row![
             ui::heading("QUERY HISTORY").width(Fill),
-            text(format!("{} queries", self.entries.len()))
-                .size(12)
-                .color(ui::MUTED),
+            text(match self.entries.len() {
+                1 => "1 query".to_owned(),
+                count => format!("{count} queries"),
+            })
+            .size(12)
+            .color(ui::MUTED),
         ]
         .align_y(iced::Center);
         let search = text_input("Search queries or connections", &self.search)
@@ -700,6 +710,22 @@ mod tests {
         assert_eq!(entry.sql, "ALTER ROLE app PASSWORD '***' x");
         assert_eq!(entry.error.as_deref(), Some("syntax error near \"***\""));
         assert_eq!(entry.status, Status::Failed);
+    }
+
+    #[test]
+    fn completed_select_counts_returned_rows_even_when_no_rows_were_affected() {
+        let mut history = History::new(None);
+        history.start(1, "SELECT * FROM products", "catalog.db");
+        history.finish(
+            1,
+            Outcome::Page {
+                rows: 31,
+                done: true,
+                affected: Some(0),
+            },
+        );
+        assert_eq!(history.entries[0].rows, Some(31));
+        assert!(!history.entries[0].more_rows);
     }
 
     #[test]
