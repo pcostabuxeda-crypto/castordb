@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod completion;
 mod connection_form;
 mod design;
 mod editing;
@@ -9,7 +10,9 @@ mod editor;
 mod filters;
 mod grid;
 mod highlighter;
+mod history;
 mod import_wizard;
+mod inspector;
 mod profiles;
 mod query_tab;
 mod sidebar;

@@ -1,5 +1,6 @@
 //! One editor tab: its SQL, its query and its result grid.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,8 @@ use iced::widget::text_editor::{self, Binding, KeyPress};
 use iced::widget::{button, column, container, pick_list, row, space, text, text_editor as editor_widget};
 use iced::{Center, Element, Fill, Font, Task};
 
-use crate::app::{run_shortcut, Message};
+use crate::app::{file_shortcut, run_shortcut, Message};
+use crate::completion::{self, Menu};
 use crate::editor::RunScope;
 use crate::filters::{Action, Filters};
 use crate::grid::ResultGrid;
@@ -31,8 +33,19 @@ pub enum QueryStatus {
 }
 
 pub struct QueryTab {
+    /// Stable identity: unlike its index, it survives other tabs closing.
+    pub number: u32,
     pub title: String,
+    /// The `.sql` file the editor was opened from or saved to.
+    pub file: Option<PathBuf>,
+    /// Editor text as last opened or saved, to tell whether it changed since.
+    saved_text: String,
+    /// The file used CRLF line endings; saving keeps them.
+    crlf: bool,
+    /// The editor has changes that are not in `file` (or, without a file, any text).
+    pub dirty: bool,
     pub editor: text_editor::Content,
+    pub completion: Option<Menu>,
     pub grid: ResultGrid,
     pub filters: Filters,
     /// The query whose results the grid shows, if any.
@@ -49,8 +62,14 @@ pub struct QueryTab {
 impl QueryTab {
     pub fn new(number: u32) -> Self {
         Self {
+            number,
             title: format!("Query {number}"),
+            file: None,
+            saved_text: String::new(),
+            crlf: false,
+            dirty: false,
             editor: text_editor::Content::new(),
+            completion: None,
             grid: ResultGrid::default(),
             filters: Filters::default(),
             query: None,
@@ -63,7 +82,44 @@ impl QueryTab {
 
     /// Nothing typed and nothing run: can be reused instead of opening a tab.
     pub fn is_blank(&self) -> bool {
-        self.query.is_none() && self.editor.text().trim().is_empty()
+        self.file.is_none() && self.query.is_none() && self.editor.text().trim().is_empty()
+    }
+
+    /// Call after the user edits the editor text.
+    pub fn refresh_dirty(&mut self) {
+        self.dirty = self.editor.text() != self.saved_text;
+    }
+
+    /// Replaces the editor with the contents of a `.sql` file.
+    pub fn load_file(&mut self, path: PathBuf, contents: &str) {
+        self.editor = text_editor::Content::with_text(contents);
+        self.saved_text = self.editor.text();
+        self.crlf = contents.contains("\r\n");
+        self.dirty = false;
+        self.preview_of = None;
+        self.title = file_title(&path);
+        self.file = Some(path);
+    }
+
+    /// The bytes to write when saving: the editor text, with the file's line endings.
+    pub fn file_contents(&self) -> String {
+        let text = self.editor.text();
+        if self.crlf {
+            text.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            text
+        }
+    }
+
+    /// Records that `text` (the editor text when saving started) is now in `path`.
+    pub fn mark_saved(&mut self, path: PathBuf, text: String) {
+        // A saved query belongs to its file. Opening the table again must
+        // never reuse this tab or silently replace its SQL.
+        self.detach_preview();
+        self.title = file_title(&path);
+        self.file = Some(path);
+        self.saved_text = text;
+        self.refresh_dirty();
     }
 
     /// Once the editor or connection changes the old results are a snapshot.
@@ -183,7 +239,7 @@ impl QueryTab {
             } else {
                 iced::Length::FillPortion(2)
             })
-            .key_binding(editor_key_binding)
+            .key_binding(|key| editor_key_binding(key, self.completion.as_ref()))
             .highlight_with::<SqlHighlighter>((), highlighter::format);
 
         let run = button(
@@ -238,7 +294,7 @@ impl QueryTab {
             .push(ui::tool(toggle.0, toggle.1, Message::ToggleEditor));
         let mut layout = column![container(toolbar).padding([9, 14]).width(Fill), sql_editor].height(Fill);
         if expanded {
-            return layout.into();
+            return completion::overlay(layout.into(), self.completion.as_ref());
         }
 
         let has_results = !self.grid.columns().is_empty();
@@ -279,7 +335,13 @@ impl QueryTab {
             if self.grid.has_more() && !self.grid.is_loading() {
                 results = results.push(ui::action(Icon::More, "Load more", Message::LoadMore));
             }
-            results = results.push(ui::action(Icon::Copy, "Copy", Message::CopyCell));
+            results = results
+                .push(ui::tool(Icon::Copy, "Copy selection", Message::CopyCell))
+                .push(ui::tool(
+                    Icon::Inspect,
+                    "Toggle data inspector",
+                    Message::ToggleInspector,
+                ));
             if let Some(rows) = self.exporting {
                 results = results.push(text(format!("Exporting… {rows} rows")).size(13).color(ui::MUTED));
             } else {
@@ -350,7 +412,7 @@ impl QueryTab {
                 .height(iced::Length::FillPortion(3))
                 .width(Fill),
         );
-        layout.into()
+        completion::overlay(layout.into(), self.completion.as_ref())
     }
 }
 
@@ -374,11 +436,23 @@ fn plural(count: u64, word: &str) -> String {
 
 /// The run shortcuts work inside the editor too; every other key keeps its
 /// default editing behaviour.
-fn editor_key_binding(key_press: KeyPress) -> Option<Binding<Message>> {
+fn editor_key_binding(key_press: KeyPress, menu: Option<&Menu>) -> Option<Binding<Message>> {
+    if let Some(action) = completion::shortcut(&key_press, menu) {
+        return Some(Binding::Custom(Message::Complete(action)));
+    }
+    if let Some(message) = file_shortcut(&key_press.key, key_press.modifiers) {
+        return Some(Binding::Custom(message));
+    }
     match run_shortcut(&key_press.key, key_press.modifiers) {
         Some(scope) => Some(Binding::Custom(Message::Run(scope))),
         None => Binding::from_key_press(key_press),
     }
+}
+
+fn file_title(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 #[cfg(test)]
