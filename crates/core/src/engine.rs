@@ -39,6 +39,10 @@ pub enum Request {
     /// Lists tables again (e.g. after running DDL).
     RefreshTables,
     LoadColumns(TableRef),
+    ApplyEdits {
+        id: QueryId,
+        plan: Arc<crate::edits::EditPlan>,
+    },
     /// Runs `sql`; the first page is sent automatically. Queries are
     /// independent: several can be open at once (one per editor tab).
     Execute {
@@ -77,6 +81,10 @@ pub enum Request {
 
 #[derive(Debug, Clone)]
 pub enum Event {
+    EditsApplied {
+        id: QueryId,
+        result: Result<(), String>,
+    },
     Connected {
         kind: DriverKind,
         label: String,
@@ -246,6 +254,24 @@ impl Engine {
             }
             Request::RefreshTables => self.refresh_tables(),
             Request::LoadColumns(table) => self.load_columns(table),
+            Request::ApplyEdits { id, plan } => {
+                // Release the preview's read lock before writing to SQLite.
+                if let Some(active) = self.active.remove(&id) {
+                    active.cancel.cancel();
+                }
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => driver.apply_edits(&plan).await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::EditsApplied {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
             Request::Execute { id, sql } => self.execute(id, sql, internal.clone()),
             Request::FetchMore { id } => {
                 if let Some(active) = self.active.get(&id) {

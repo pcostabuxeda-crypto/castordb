@@ -15,6 +15,14 @@ use tokio::sync::Mutex;
 
 const ROWS: i64 = 1234;
 
+mod common;
+
+#[tokio::test]
+async fn transactional_grid_edits() {
+    let fx = fixture().await;
+    common::exercise_edits(fx.driver.as_ref(), None).await;
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     path: PathBuf,
@@ -48,6 +56,61 @@ async fn fixture() -> Fixture {
         path,
         driver,
     }
+}
+
+#[tokio::test]
+async fn applying_edits_releases_a_paged_preview() {
+    use castordb_core::edits::{Change, EditPlan, Fields};
+    let fx = fixture().await;
+    let table = TableRef {
+        name: "people".into(),
+        schema: None,
+    };
+    let columns = fx.driver.list_columns(&table).await.unwrap();
+    let (handle, mut events) = engine::spawn(10);
+    handle
+        .send(Request::Connect(ConnectionConfig::Sqlite {
+            path: fx.path.clone(),
+        }))
+        .unwrap();
+    assert!(matches!(events.recv().await, Some(Event::Connected { .. })));
+    handle
+        .send(Request::Execute {
+            id: 8,
+            sql: table.preview_sql(),
+        })
+        .unwrap();
+    let Some(Event::Page { page, .. }) = events.recv().await else {
+        panic!("missing page")
+    };
+    assert!(!page.done);
+    let fields = Fields::from([(1, Value::Text("edited".into()))]);
+    let plan = EditPlan::new(
+        fx.driver.kind(),
+        &table,
+        &columns,
+        [Change::Update(&page.rows[0], &fields)],
+    )
+    .unwrap();
+    handle
+        .send(Request::ApplyEdits {
+            id: 8,
+            plan: Arc::new(plan),
+        })
+        .unwrap();
+    let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            event,
+            Some(Event::EditsApplied {
+                id: 8,
+                result: Ok(())
+            })
+        ),
+        "{event:?}"
+    );
 }
 
 #[tokio::test]

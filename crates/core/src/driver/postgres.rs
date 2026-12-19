@@ -153,6 +153,21 @@ impl DatabaseDriver for PostgresDriver {
             .collect()
     }
 
+    async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
+        plan.validate(self).await?;
+        let mut tx = self.pool.begin().await?;
+        for statement in plan.statements() {
+            // Only EditPlan can construct these quoted, single-statement queries.
+            let result = sqlx::query(sqlx::AssertSqlSafe(statement.clone()))
+                .persistent(false)
+                .execute(&mut *tx)
+                .await?;
+            crate::edits::check_count(result.rows_affected())?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor {
         let (tx, cursor) = QueryCursor::channel(options.cancel.clone());
         let pool = self.pool.clone();

@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Edit SQLite and PostgreSQL table previews with a primary key. Stage cell changes,
+  inserts and deletions, undo pending edits and review the SQL before one atomic commit.
 - Click a result header to cycle through ascending, descending and original order.
   Use Ctrl/Cmd+F to search all columns and apply a column filter. Explorer previews
   query the full table. Custom SQL results use loaded rows and keep the original export.

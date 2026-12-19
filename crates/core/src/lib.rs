@@ -5,6 +5,7 @@
 pub mod browse;
 pub mod config;
 pub mod driver;
+pub mod edits;
 pub mod engine;
 pub mod error;
 pub mod export;
