@@ -1,20 +1,26 @@
 name: Suggest an improvement
 description: Describe a task you want to make easier.
+labels: [enhancement]
 body:
   - type: textarea
-    id: task
+    id: problem
     attributes:
-      label: What are you trying to do?
+      label: What problem or workflow does it solve?
       description: Describe your current steps using fictional data. Keep credentials and private SQL out of the report.
     validations:
       required: true
   - type: textarea
-    id: result
+    id: solution
     attributes:
-      label: What would a better result look like?
-      description: Give a small example we could use to check the change.
+      label: Proposed solution
+      description: What would a better result look like? Give a small example we could use to check the change.
     validations:
       required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use today, or how other tools handle it.
   - type: checkboxes
     id: help
     attributes:

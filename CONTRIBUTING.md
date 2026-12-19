@@ -25,6 +25,8 @@ You can help without a Rust toolchain. Try the [sample database](README.md#try-i
 [search existing issues](https://github.com/pcostabuxeda-crypto/castordb/issues) before opening
 a report. Include the OS, processor, CastorDB version and the shortest steps to reproduce it.
 Use synthetic data and remove credentials, connection URLs and personal information.
+Report security problems privately as described in [SECURITY.md](SECURITY.md). By taking part
+you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 For a first patch, pick a small task and describe your approach in an issue to avoid duplicate work.
 Here are three starting points.
