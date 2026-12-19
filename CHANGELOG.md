@@ -17,6 +17,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   results panel with Ctrl/Cmd+J.
 - Export results as JSON or JSON Lines as well as CSV. NULLs, numbers and booleans keep their
   JSON type, rows are streamed to disk, and the toolbar shows how many rows are written.
+- Query history in the sidebar: each query run from the editor with its time, connection,
+  duration, rows and status. Search it, show only favorites or failed queries, star the
+  ones to keep, and open any of them in a new tab. History is saved in `history.toml` in
+  your data directory. You can turn saving off or clear the history (favorites are kept).
+  Passwords in `PASSWORD '...'`, `IDENTIFIED BY '...'`, `password=` connection strings and
+  `user:password@` URLs are replaced with `***` before anything is stored.
 
 ### Changed
 

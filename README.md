@@ -76,6 +76,9 @@ Remove `LIMIT 5` and run the query again. Pick CSV, JSON or JSON Lines and choos
 
 - **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
   paste a URL or enter the host, port, database, user, password and SSL mode.
+- **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
+  took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
+  query in a new tab. Saving to disk can be turned off. Passwords in the SQL are masked first.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see

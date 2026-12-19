@@ -8,6 +8,7 @@ mod editor;
 mod filters;
 mod grid;
 mod highlighter;
+mod history;
 mod profiles;
 mod query_tab;
 mod sidebar;
