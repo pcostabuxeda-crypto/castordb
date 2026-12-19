@@ -8,7 +8,9 @@
 mod palette;
 #[cfg(test)]
 mod screenshots;
+mod workspaces;
 pub use palette::shortcut as palette_shortcut;
+pub use workspaces::Desktop;
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -143,6 +145,12 @@ pub enum Message {
     Import(ImportAction),
 }
 
+#[derive(Clone, Copy)]
+enum CloseTarget {
+    Workspace,
+    Window(window::Id),
+}
+
 pub struct App {
     palette: Option<palette::Palette>,
     diagram: Option<Diagram>,
@@ -167,7 +175,7 @@ pub struct App {
     active_tab: usize,
     /// Number of the tab with unsaved changes the user asked to close.
     pending_close: Option<u32>,
-    closing_window: Option<window::Id>,
+    closing: Option<CloseTarget>,
     next_tab_number: u32,
     next_query_id: QueryId,
     notice: Option<String>,
@@ -234,7 +242,17 @@ impl App {
             None => Task::none(),
         };
         let load = Task::batch([load, load_history]);
-        let app = Self {
+        let app = Self::empty(startup, store, History::new(history_store), notice);
+        (app, load)
+    }
+
+    fn empty(
+        startup: Option<Startup>,
+        store: Option<ProfileStore>,
+        history: History,
+        notice: Option<String>,
+    ) -> Self {
+        Self {
             palette: None,
             diagram: None,
             editing: None,
@@ -243,7 +261,7 @@ impl App {
             store,
             profiles: Vec::new(),
             pending_delete: None,
-            history: History::new(history_store),
+            history,
             history_open: false,
             form: ConnectionForm::default(),
             form_open: true,
@@ -256,14 +274,13 @@ impl App {
             tabs: vec![QueryTab::new(1)],
             active_tab: 0,
             pending_close: None,
-            closing_window: None,
+            closing: None,
             next_tab_number: 2,
             next_query_id: 1,
             notice,
             import: None,
             startup,
-        };
-        (app, load)
+        }
     }
 
     pub fn title(&self) -> String {
@@ -279,7 +296,6 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            Subscription::run(engine_events),
             window::close_requests().map(Message::CloseWindow),
             if self.palette.is_some() {
                 event::listen_with(palette::navigation)
@@ -337,7 +353,7 @@ impl App {
                 }
                 Message::CloseWindow(id) => {
                     self.diagram = None;
-                    return self.request_window_close(id);
+                    return self.request_close_all(CloseTarget::Window(id));
                 }
                 Message::Diagram(_)
                 | Message::ChartSaved(_)
@@ -345,6 +361,7 @@ impl App {
                 | Message::FileSaved { .. }
                 | Message::HistoryLoaded(_)
                 | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
                 | Message::ProfilesLoaded(_) => {}
                 _ => return Task::none(),
             }
@@ -357,13 +374,15 @@ impl App {
                 Message::Cancel => return self.edit(editing::Action::Back),
                 Message::CloseWindow(id) if !editing.dirty() => {
                     self.editing = None;
-                    return self.request_window_close(id);
+                    return self.request_close_all(CloseTarget::Window(id));
                 }
                 Message::CloseWindow(_) => return self.edit(editing::Action::Exit),
                 Message::Engine(_)
                 | Message::GridSelect(_)
                 | Message::ChartSaved(_)
                 | Message::FileSaved { .. }
+                | Message::ProfilesLoaded(_)
+                | Message::ProfilesSaved(_)
                 | Message::HistoryLoaded(_)
                 | Message::HistorySaved(_) => {}
                 Message::GridScrolled(_) | Message::LoadMore if !editing.saving() => {}
@@ -395,7 +414,7 @@ impl App {
                 .diagram
                 .as_mut()
                 .map_or_else(Task::none, |d| d.update(action)),
-            Message::CloseWindow(id) => self.request_window_close(id),
+            Message::CloseWindow(id) => self.request_close_all(CloseTarget::Window(id)),
             Message::Edit(editing::Action::Start) => {
                 if let (Some(id), Some(table)) = (self.tab().query, self.tab().preview_of.clone()) {
                     if self.send(Request::LoadColumns(table)) {
@@ -673,7 +692,7 @@ impl App {
                 None => Task::none(),
             },
             Message::CloseCancel => {
-                self.closing_window = None;
+                self.closing = None;
                 self.pending_close = None;
                 Task::none()
             }
@@ -696,7 +715,7 @@ impl App {
             },
             Message::SavePathPicked(number, None) => {
                 if self.pending_close == Some(number) {
-                    self.closing_window = None;
+                    self.closing = None;
                     self.pending_close = None;
                 }
                 Task::none()
@@ -1325,7 +1344,7 @@ impl App {
         let closing = self.pending_close == Some(number);
         if let Err(error) = result {
             if closing {
-                self.closing_window = None;
+                self.closing = None;
                 self.pending_close = None;
             }
             self.notice = Some(format!("Could not save {}: {error}", path.display()));
@@ -1340,7 +1359,7 @@ impl App {
             self.pending_close = None;
             if self.tabs[index].dirty {
                 // A later edit was not part of this asynchronous write.
-                self.closing_window = None;
+                self.closing = None;
                 return self.request_close(index);
             }
             return self.close_tab(index);
@@ -1348,12 +1367,13 @@ impl App {
         Task::none()
     }
 
-    fn request_window_close(&mut self, id: window::Id) -> Task<Message> {
+    fn request_close_all(&mut self, target: CloseTarget) -> Task<Message> {
+        self.closing = Some(target);
         if let Some(index) = self.tabs.iter().position(|tab| tab.dirty) {
-            self.closing_window = Some(id);
             self.request_close(index)
         } else {
-            window::close(id)
+            // Desktop checks the other workspaces before closing the window.
+            Task::none()
         }
     }
 
@@ -1374,8 +1394,8 @@ impl App {
         if self.active_tab > index || self.active_tab >= self.tabs.len() {
             self.active_tab = self.active_tab.saturating_sub(1);
         }
-        if let Some(id) = self.closing_window.take() {
-            return self.request_window_close(id);
+        if let Some(target) = self.closing.take() {
+            return self.request_close_all(target);
         }
         if self.home {
             Task::none()
@@ -2614,7 +2634,7 @@ mod startup_tests {
         assert!(app.tab().dirty);
         assert_eq!(app.pending_close, Some(2));
         let _ = app.update(Message::CloseCancel);
-        assert!(app.closing_window.is_none());
+        assert!(app.closing.is_none());
         assert_eq!(app.tab().editor.text(), "SELECT 2;");
     }
 
