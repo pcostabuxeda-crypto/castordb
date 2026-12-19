@@ -10,6 +10,7 @@ mod filters;
 mod grid;
 mod highlighter;
 mod history;
+mod inspector;
 mod profiles;
 mod query_tab;
 mod sidebar;
