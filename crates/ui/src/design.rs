@@ -156,6 +156,7 @@ pub enum Icon {
     Trash,
     More,
     Clock,
+    Chart,
     Expand,
     Shrink,
     Star,
@@ -167,6 +168,7 @@ impl Icon {
             Self::Columns => "M4 4H20V20H4ZM9 4V20M15 4V20",
             Self::Function => "M4 9H13M4 20Q8 21 9 14L10 7Q11 2 15 4M14 13L20 20M20 13L14 20",
             Self::Search => "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6",
+            Self::Chart => "M3 3V21H21M8 16V10M13 16V5M18 16V12",
             Self::Filter => "M3 5H21M6 12H18M9 19H15",
             Self::Database => {
                 "M3 6a9 3.5 0 1 0 18 0a9 3.5 0 1 0 -18 0v12a9 3.5 0 0 0 18 0V6M3 12a9 3.5 0 0 0 18 0"

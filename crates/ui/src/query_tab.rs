@@ -47,6 +47,7 @@ pub struct QueryTab {
     pub editor: text_editor::Content,
     pub completion: Option<Menu>,
     pub grid: ResultGrid,
+    pub chart: Option<crate::chart::Chart>,
     pub filters: Filters,
     /// The query whose results the grid shows, if any.
     pub query: Option<QueryId>,
@@ -71,6 +72,7 @@ impl QueryTab {
             editor: text_editor::Content::new(),
             completion: None,
             grid: ResultGrid::default(),
+            chart: None,
             filters: Filters::default(),
             query: None,
             status: QueryStatus::Idle,
@@ -138,6 +140,7 @@ impl QueryTab {
 
     /// Switches the tab to query `id`, which has just been sent.
     pub fn start(&mut self, id: QueryId) -> Task<Message> {
+        self.chart = None;
         self.exporting = None;
         self.query = Some(id);
         self.status = QueryStatus::Running {
@@ -219,6 +222,9 @@ impl QueryTab {
 
     /// Editor, toolbar and result grid of this tab.
     pub fn view(&self, connected: bool, expanded: bool) -> Element<'_, Message> {
+        if let Some(chart) = &self.chart {
+            return chart.view();
+        }
         let sql_editor = editor_widget(&self.editor)
             .id("sql-editor")
             .placeholder("Write a SQL query…")
@@ -328,6 +334,12 @@ impl QueryTab {
                 )
                 .style(ui::frame(ui::RAISED, ui::LINE))
                 .padding(6),
+            );
+        }
+        if self.grid.visible_count() > 0 && !self.is_busy() {
+            results = results.push(
+                ui::action(Icon::Chart, "Chart", Message::Chart(crate::chart::Action::Open))
+                    .style(ui::secondary),
             );
         }
         results = results.push(space().width(Fill));

@@ -53,6 +53,8 @@ pub enum Message {
     ToggleSidebar,
     ToggleEditor,
     FilterTables(String),
+    Chart(crate::chart::Action),
+    ChartSaved(Result<Option<String>, String>),
     SqliteFilePicked(Option<PathBuf>),
     Connect,
     OpenSample,
@@ -299,6 +301,7 @@ impl App {
                 Message::CloseWindow(_) => return self.edit(editing::Action::Exit),
                 Message::Engine(_)
                 | Message::GridSelect(_)
+                | Message::ChartSaved(_)
                 | Message::FileSaved { .. }
                 | Message::HistoryLoaded(_)
                 | Message::HistorySaved(_) => {}
@@ -348,6 +351,39 @@ impl App {
             }
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
+                Task::none()
+            }
+            Message::ChartSaved(result) => {
+                match result {
+                    Ok(Some(path)) => self.notice = Some(format!("Saved chart to {path}")),
+                    Ok(None) => {}
+                    Err(e) => self.notice = Some(format!("Chart export failed. {e}")),
+                }
+                Task::none()
+            }
+            Message::Chart(crate::chart::Action::Open) => {
+                let tab = self.tab_mut();
+                if !tab.is_busy() {
+                    tab.chart = crate::chart::Chart::new(&tab.grid);
+                }
+                Task::none()
+            }
+            Message::Chart(crate::chart::Action::Close) | Message::Cancel
+                if !self.home && self.tab().chart.is_some() =>
+            {
+                self.tab_mut().chart = None;
+                self.tab().grid.restore_scroll()
+            }
+            Message::Chart(action) => {
+                let tab = self.tab_mut();
+                match &mut tab.chart {
+                    Some(chart) => chart.update(action, &tab.grid),
+                    None => Task::none(),
+                }
+            }
+            Message::ToggleEditor | Message::Run(_) | Message::CopyCell | Message::Filter(_)
+                if self.tab().chart.is_some() =>
+            {
                 Task::none()
             }
             Message::ToggleEditor if self.home => Task::none(),

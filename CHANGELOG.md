@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Plot visible query results as bar, line, pie or scatter charts. Pick columns
+  and colors, inspect values on hover and export the chart to PNG.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
