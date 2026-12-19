@@ -149,6 +149,15 @@ contains schema names and column metadata, so review it before sharing.
 
 ## Shortcuts
 
+Use **Commands** in the tab bar or press **Ctrl+Shift+P** to
+[search the workspace](docs/assets/workspace-commands.jpg). Filter by commands,
+tables and views, or open tabs. Type part of a name, use **↑** and **↓** to
+choose a match, then press **Enter** to open it or **Esc** to return.
+
+Try **Ctrl+P** in the sample database and type `ordit` to find `order_items`.
+Searching uses the loaded catalog. Opening a table or view runs its usual preview.
+Switching to an open tab preserves the current results.
+
 Type `SELECT * FROM products AS p WHERE p.` in the sample database
 to see [column suggestions and types](docs/assets/workspace-autocomplete.jpg).
 Press **Ctrl+Space** to request suggestions, use **↑** and **↓** to navigate,
@@ -159,6 +168,8 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 
 | Action | Keys |
 | --- | --- |
+| Search commands, tabs and database objects | **Ctrl+Shift+P** |
+| Find a table or view | **Ctrl+P** |
 | Open or close a query tab | **Ctrl+T** / **Ctrl+W** |
 | Open a `.sql` file | **Ctrl+O** |
 | Save the tab / save it under a new name | **Ctrl+S** / **Ctrl+Shift+S** |

@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Search commands, open tabs, tables and views from the command palette with
+  Ctrl/Cmd+Shift+P. Jump straight to tables and views with Ctrl/Cmd+P.
 - Explore SQLite and PostgreSQL foreign keys in a searchable schema diagram.
   Move tables, highlight links, pan, zoom and export the complete layout to SVG.
 - Plot visible query results as bar, line, pie or scatter charts. Pick columns

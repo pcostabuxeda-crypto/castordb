@@ -5,6 +5,9 @@
 //! [`Event`]s through a subscription. File dialogs and the clipboard run as
 //! Iced tasks, so the UI thread is never blocked.
 
+mod palette;
+pub use palette::shortcut as palette_shortcut;
+
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,6 +43,7 @@ const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Palette(palette::Action),
     Diagram(diagram::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
@@ -138,6 +142,7 @@ pub enum Message {
 }
 
 pub struct App {
+    palette: Option<palette::Palette>,
     diagram: Option<Diagram>,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
@@ -228,6 +233,7 @@ impl App {
         };
         let load = Task::batch([load, load_history]);
         let app = Self {
+            palette: None,
             diagram: None,
             editing: None,
             pending_edit: None,
@@ -273,7 +279,11 @@ impl App {
         Subscription::batch([
             Subscription::run(engine_events),
             window::close_requests().map(Message::CloseWindow),
-            keyboard::listen().filter_map(global_shortcut),
+            if self.palette.is_some() {
+                event::listen_with(palette::navigation)
+            } else {
+                keyboard::listen().filter_map(global_shortcut)
+            },
             event::listen_with(dropped_file),
         ])
     }
@@ -292,6 +302,31 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        if self.palette.is_some() {
+            match &message {
+                Message::Palette(_) => {}
+                Message::Engine(Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected)
+                | Message::CloseWindow(_)
+                | Message::FileDropped(_)
+                | Message::SqlFileLoaded(..)
+                | Message::Import(_) => self.palette = None,
+                Message::Engine(_)
+                | Message::EngineReady(_)
+                | Message::ProfilesLoaded(_)
+                | Message::ProfilesSaved(_)
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::StoredPasswordLoaded(_)
+                | Message::ExportPathPicked(..)
+                | Message::FilePicked(_)
+                | Message::SqlFilePicked(_)
+                | Message::SqliteFilePicked(_)
+                | Message::SavePathPicked(..) => {}
+                _ => return Task::none(),
+            }
+        }
         if self.diagram.is_some() {
             match message {
                 Message::Cancel | Message::Diagram(diagram::Action::Close) => {
@@ -342,6 +377,7 @@ impl App {
             self.tab_mut().completion = None;
         }
         match message {
+            Message::Palette(action) => self.palette_action(action),
             Message::Diagram(diagram::Action::Open) => {
                 if matches!(self.connection, ConnectionState::Connected { .. }) && self.import.is_none() {
                     let id = self.next_query_id;
@@ -1771,8 +1807,12 @@ impl App {
                 .width(Fill)
                 .style(ui::surface(ui::PANEL))
         ];
+        let mut layers = stack![screen];
+        if let Some(palette) = &self.palette {
+            layers = layers.push(palette.view());
+        }
         let Some(wizard) = &self.import else {
-            return screen.into();
+            return layers.into();
         };
         let driver = match &self.connection {
             ConnectionState::Connected { kind, .. } => Some(*kind),
@@ -1783,7 +1823,7 @@ impl App {
             .center_x(Fill)
             .height(Fill)
             .style(ui::surface(ui::BASE.scale_alpha(0.78)));
-        stack![screen, opaque(wizard)].into()
+        layers.push(opaque(wizard)).into()
     }
 
     /// "Save changes?" bar above a tab with unsaved changes that is being closed.
@@ -1877,6 +1917,7 @@ impl App {
             ui::tool(Icon::Panel, "Toggle sidebar", Message::ToggleSidebar),
             home,
             strip,
+            palette::launcher(),
             ui::tool(Icon::Upload, "Import CSV", Message::Import(ImportAction::Open)),
             ui::tool(Icon::Plus, "New query tab", Message::NewTab),
         ]
@@ -1985,6 +2026,9 @@ fn global_shortcut(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
         return None;
     };
+    if let Some(message) = palette_shortcut(&key, modifiers) {
+        return Some(message);
+    }
     if let Some(scope) = run_shortcut(&key, modifiers) {
         return Some(Message::Run(scope));
     }
