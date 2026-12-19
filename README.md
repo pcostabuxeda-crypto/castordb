@@ -108,6 +108,17 @@ Explorer previews search the full table and show the generated SQL in the editor
 For custom SQL, filtering and sorting use only loaded rows so your script never runs
 again automatically. **Load more** adds rows to that view. Export uses the original query.
 
+**Edit a table preview.** Open a SQLite or PostgreSQL table with a primary key in the
+explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.jpg).
+Use **Add row** or **Delete row** to stage inserts or deletions. **Revert** resets a field
+and **Undo** reverses a pending row change. On inserts, **Default** leaves the column out
+of the statement. **Empty** writes an empty string and **NULL** writes a database null.
+
+Choose [**Review SQL**](docs/assets/workspace-review.jpg) to inspect the statements, then
+**Commit changes** to apply them in one transaction. If a row has changed since you loaded
+it, the batch rolls back. Exit and reload the table to see the latest data. Views and
+custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
+
 ## Shortcuts
 
 Use **Cmd** in place of **Ctrl** on macOS.

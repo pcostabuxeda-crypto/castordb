@@ -209,6 +209,21 @@ impl QueryTab {
             "Ctrl + Enter    /    F5"
         };
         let mut toolbar = row![run, script].align_y(Center).spacing(6);
+        if connected
+            && self.preview_of.is_some()
+            && self.exporting.is_none()
+            && matches!(self.status, QueryStatus::Ready { .. })
+            && !expanded
+        {
+            toolbar = toolbar.push(
+                ui::action(
+                    Icon::Edit,
+                    "Edit data",
+                    Message::Edit(crate::editing::Action::Start),
+                )
+                .style(ui::secondary),
+            );
+        }
         if self.is_busy() {
             toolbar = toolbar.push(ui::action(Icon::Stop, "Cancel", Message::Cancel).style(ui::danger));
         }
