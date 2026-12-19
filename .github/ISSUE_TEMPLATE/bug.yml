@@ -1,0 +1,44 @@
+name: Report a bug
+description: Help us reproduce a problem in CastorDB.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Use the sample database or synthetic data.
+        Remove passwords, connection URLs, personal data and private SQL from text and screenshots.
+  - type: input
+    id: environment
+    attributes:
+      label: CastorDB version, operating system and processor
+      placeholder: v0.1.0, Windows 11, x64
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - Sample SQLite database
+        - Other SQLite file
+        - PostgreSQL
+        - No connection yet
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal query if relevant.
+      placeholder: |
+        1. Open the sample database.
+        2. Click products.
+        3. Choose Export CSV.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What happened and what did you expect?
+      description: Include the exact error message after removing sensitive details.
+    validations:
+      required: true
