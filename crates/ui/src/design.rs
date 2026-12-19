@@ -127,6 +127,8 @@ pub fn logo(size: f32) -> Svg<'static> {
 
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Search,
+    Filter,
     Database,
     Table,
     View,
@@ -157,6 +159,8 @@ pub enum Icon {
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Self::Search => "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6",
+            Self::Filter => "M3 5H21M6 12H18M9 19H15",
             Self::Database => {
                 "M3 6a9 3.5 0 1 0 18 0a9 3.5 0 1 0 -18 0v12a9 3.5 0 0 0 18 0V6M3 12a9 3.5 0 0 0 18 0"
             }

@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use castordb_core::browse::{Browse, Sort};
 use castordb_core::{ColumnMeta, Page, Row as DataRow};
 use iced::alignment::Vertical;
 use iced::font::{Style, Weight};
@@ -18,6 +19,7 @@ use iced::{Border, Element, Fill, Font, Task};
 
 use crate::app::Message;
 use crate::design as ui;
+use crate::filters::{self, Action};
 
 const ROW_HEIGHT: f32 = 29.0;
 const HEADER_HEIGHT: f32 = 45.0;
@@ -66,6 +68,7 @@ pub struct ResultGrid {
     widths: Vec<f32>,
     /// Shared so that a CSV export can read the loaded rows without copying.
     rows: Arc<Vec<DataRow>>,
+    local: Option<(Browse, Vec<usize>)>,
     has_more: bool,
     loading: bool,
     scroll_x: f32,
@@ -91,6 +94,7 @@ impl Default for ResultGrid {
             columns: Arc::from(Vec::new()),
             widths: Vec::new(),
             rows: Arc::new(Vec::new()),
+            local: None,
             has_more: false,
             loading: false,
             scroll_x: 0.0,
@@ -123,9 +127,26 @@ impl ResultGrid {
         if !page.rows.is_empty() {
             // Only clones if an export is still reading the previous rows.
             Arc::make_mut(&mut self.rows).extend(page.rows);
+            if let Some((view, indices)) = &mut self.local {
+                *indices = filters::project(&self.rows, view);
+            }
         }
         self.has_more = !page.done;
         self.loading = false;
+    }
+
+    pub fn apply_local(&mut self, view: &Browse) -> Task<Message> {
+        self.local = (view.filtered() || view.sort.is_some())
+            .then(|| (view.clone(), filters::project(&self.rows, view)));
+        self.selected = None;
+        self.scroll_y = 0.0;
+        self.restore_scroll()
+    }
+
+    pub fn visible_count(&self) -> usize {
+        self.local
+            .as_ref()
+            .map_or(self.rows.len(), |(_, indices)| indices.len())
     }
 
     pub fn stop_loading(&mut self) {
@@ -144,7 +165,7 @@ impl ResultGrid {
             return false;
         }
         let (_, last_visible) = self.visible_range();
-        if self.rows.len().saturating_sub(last_visible) <= PREFETCH_ROWS {
+        if self.visible_count().saturating_sub(last_visible) <= PREFETCH_ROWS {
             self.loading = true;
             true
         } else {
@@ -246,16 +267,16 @@ impl ResultGrid {
     fn visible_range(&self) -> (usize, usize) {
         let first = (self.scroll_y / ROW_HEIGHT).floor().max(0.0) as usize;
         let count = (self.viewport_height / ROW_HEIGHT).ceil().max(0.0) as usize;
-        let start = first.saturating_sub(OVERSCAN_ROWS).min(self.rows.len());
-        let end = (first + count + OVERSCAN_ROWS).min(self.rows.len());
+        let start = first.saturating_sub(OVERSCAN_ROWS).min(self.visible_count());
+        let end = (first + count + OVERSCAN_ROWS).min(self.visible_count());
         (start, end)
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
-        iced::widget::responsive(move |size| self.view_at_width(size.width)).into()
+    pub fn view(&self, sort: Option<Sort>) -> Element<'_, Message> {
+        iced::widget::responsive(move |size| self.view_at_width(size.width, sort)).into()
     }
 
-    fn view_at_width(&self, available: f32) -> Element<'_, Message> {
+    fn view_at_width(&self, available: f32, sort: Option<Sort>) -> Element<'_, Message> {
         let natural = ROW_NUMBER_WIDTH + self.widths.iter().sum::<f32>();
         let extra = (available - natural).max(0.0) / self.widths.len().max(1) as f32;
         let total_width = natural.max(available);
@@ -264,9 +285,22 @@ impl ResultGrid {
             .columns
             .iter()
             .zip(&self.widths)
+            .enumerate()
             .fold(
                 Row::new().push(header_cell("#", "", ROW_NUMBER_WIDTH)),
-                |row, (column, width)| row.push(header_cell(&column.name, &column.type_name, width + extra)),
+                |row, (index, (column, width))| {
+                    let arrow = match sort.filter(|sort| sort.column == index) {
+                        Some(sort) if sort.descending => "↓ ",
+                        Some(_) => "↑ ",
+                        None => "",
+                    };
+                    let label = format!("{arrow}{}", column.name);
+                    row.push(
+                        mouse_area(header_cell(label, &column.type_name, width + extra))
+                            .interaction(iced::mouse::Interaction::Pointer)
+                            .on_press(Message::Filter(Action::Sort(index))),
+                    )
+                },
             )
             .width(total_width)
             .height(HEADER_HEIGHT);
@@ -276,6 +310,10 @@ impl ResultGrid {
             .id(header_id())
             .direction(Direction::Horizontal(Scrollbar::new().width(0).scroller_width(0)));
 
+        if self.visible_count() == 0 {
+            let empty = container(text("No rows to display").size(14).color(ui::MUTED)).center(Fill);
+            return column![header, empty].into();
+        }
         let (start, end) = self.visible_range();
         let mut body = Column::new()
             .width(total_width)
@@ -283,7 +321,7 @@ impl ResultGrid {
         for index in start..end {
             body = body.push(self.row_view(index, extra));
         }
-        body = body.push(space().height((self.rows.len() - end) as f32 * ROW_HEIGHT));
+        body = body.push(space().height((self.visible_count() - end) as f32 * ROW_HEIGHT));
 
         let body = Scrollable::new(body)
             .id(body_id())
@@ -298,14 +336,18 @@ impl ResultGrid {
         column![header, body].into()
     }
 
-    fn row_view(&self, index: usize, extra: f32) -> Element<'_, Message> {
+    fn row_view(&self, position: usize, extra: f32) -> Element<'_, Message> {
+        let index = self
+            .local
+            .as_ref()
+            .map_or(position, |(_, indices)| indices[position]);
         let Some(values) = self.rows.get(index) else {
             return space().height(ROW_HEIGHT).into();
         };
-        let striped = index % 2 == 1;
+        let striped = position % 2 == 1;
         let row_selected = self.selected == Some(Selection::Row(index));
         let number = mouse_area(cell(
-            text((index + 1).to_string()).size(12),
+            text((position + 1).to_string()).size(12),
             ROW_NUMBER_WIDTH,
             if row_selected {
                 CellStyle::Selected
@@ -382,10 +424,10 @@ fn cell<'a>(content: impl Into<Element<'a, Message>>, width: f32, style: CellSty
         .into()
 }
 
-fn header_cell<'a>(name: &'a str, type_name: &'a str, width: f32) -> Element<'a, Message> {
+fn header_cell(name: impl Into<String>, type_name: &str, width: f32) -> Element<'static, Message> {
     container(
         column![
-            text(name).size(13).font(BOLD).wrapping(Wrapping::None),
+            text(name.into()).size(13).font(BOLD).wrapping(Wrapping::None),
             text(type_name.to_lowercase())
                 .size(11)
                 .color(ui::MUTED)
@@ -416,7 +458,7 @@ fn column_widths(columns: &[ColumnMeta], rows: &[DataRow]) -> Vec<f32> {
         .iter()
         .enumerate()
         .map(|(index, column)| {
-            let header_chars = column.name.chars().count().max(column.type_name.chars().count());
+            let header_chars = (column.name.chars().count() + 2).max(column.type_name.chars().count());
             let widest = rows
                 .iter()
                 .take(WIDTH_SAMPLE_ROWS)
@@ -432,6 +474,39 @@ fn column_widths(columns: &[ColumnMeta], rows: &[DataRow]) -> Vec<f32> {
 mod tests {
     use super::*;
     use castordb_core::Value;
+
+    #[test]
+    fn filtering_then_loading_more_keeps_selection_and_original_rows() {
+        use castordb_core::browse::Operator;
+        let mut grid = grid_with(vec![
+            vec![Value::Int(10), Value::Text("Blue".into())],
+            vec![Value::Int(2), Value::Text("blue".into())],
+            vec![Value::Int(20), Value::Null],
+        ]);
+        let mut view = Browse {
+            search: "BLUE".into(),
+            column: Some(0),
+            operator: Operator::Less,
+            value: "11".into(),
+            ..Browse::default()
+        };
+        view.cycle_sort(0);
+        let _ = grid.apply_local(&view);
+        assert_eq!(grid.local.as_ref().unwrap().1, [1, 0]);
+        grid.select(Selection::Cell { row: 1, column: 0 });
+        grid.append(Page {
+            columns: grid.columns.clone(),
+            rows: vec![vec![Value::Int(1), Value::Text("blue".into())]],
+            done: true,
+            rows_affected: None,
+        });
+        assert_eq!(grid.local.as_ref().unwrap().1, [3, 1, 0]);
+        assert_eq!(grid.selected_text().unwrap().0, "2");
+        assert_eq!(grid.rows()[0][0], Value::Int(10));
+        let _ = grid.apply_local(&Browse::default());
+        assert_eq!(grid.visible_count(), 4);
+        assert!(grid.selected_text().is_none());
+    }
 
     fn grid_with(rows: Vec<DataRow>) -> ResultGrid {
         let mut grid = ResultGrid::default();

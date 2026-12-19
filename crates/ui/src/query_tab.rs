@@ -12,6 +12,7 @@ use iced::{Center, Element, Fill, Font, Task};
 
 use crate::app::{run_shortcut, Message};
 use crate::editor::RunScope;
+use crate::filters::{Action, Filters};
 use crate::grid::ResultGrid;
 use crate::highlighter::{self, SqlHighlighter};
 
@@ -33,6 +34,7 @@ pub struct QueryTab {
     pub title: String,
     pub editor: text_editor::Content,
     pub grid: ResultGrid,
+    pub filters: Filters,
     /// The query whose results the grid shows, if any.
     pub query: Option<QueryId>,
     pub status: QueryStatus,
@@ -50,6 +52,7 @@ impl QueryTab {
             title: format!("Query {number}"),
             editor: text_editor::Content::new(),
             grid: ResultGrid::default(),
+            filters: Filters::default(),
             query: None,
             status: QueryStatus::Idle,
             exporting: None,
@@ -63,12 +66,23 @@ impl QueryTab {
         self.query.is_none() && self.editor.text().trim().is_empty()
     }
 
+    /// Once the editor or connection changes the old results are a snapshot.
+    pub fn detach_preview(&mut self) {
+        if self.preview_of.take().is_some() {
+            self.filters = Filters {
+                columns: Arc::clone(self.grid.columns()),
+                ..Filters::default()
+            };
+        }
+    }
+
     pub fn is_busy(&self) -> bool {
         matches!(self.status, QueryStatus::Running { .. }) || self.grid.is_loading()
     }
 
     /// Switches the tab to query `id`, which has just been sent.
     pub fn start(&mut self, id: QueryId) -> Task<Message> {
+        self.exporting = false;
         self.query = Some(id);
         self.status = QueryStatus::Running {
             started: Instant::now(),
@@ -89,6 +103,9 @@ impl QueryTab {
             (page.done, page.rows_affected, &mut self.status)
         {
             *rows_affected = Some(affected);
+        }
+        if !page.columns.is_empty() {
+            self.filters.columns = Arc::clone(&page.columns);
         }
         self.grid.append(page);
     }
@@ -113,6 +130,19 @@ impl QueryTab {
             } => {
                 let rows = self.grid.row_count();
                 let time = format_duration(*elapsed);
+                if self.preview_of.is_none()
+                    && (self.filters.active.filtered() || self.filters.active.sort.is_some())
+                {
+                    let more = if self.grid.has_more() {
+                        " · more available"
+                    } else {
+                        ""
+                    };
+                    return format!(
+                        "{} of {rows} loaded rows{more} · Export uses original query",
+                        self.grid.visible_count()
+                    );
+                }
                 let has_result_set = !self.grid.columns().is_empty();
                 if self.grid.is_loading() {
                     format!("{rows} rows loaded, loading more… · first page in {time}")
@@ -205,6 +235,30 @@ impl QueryTab {
                 .push(Icon::Clock.draw(14.0, ui::MUTED))
                 .push(text(format_duration(elapsed)).size(12).color(ui::MUTED));
         }
+        if !self.filters.columns.is_empty() {
+            let active = self.filters.active.filtered() || self.filters.active.sort.is_some();
+            let toggle = if self.filters.open {
+                Action::Close
+            } else {
+                Action::Open
+            };
+            results = results.push(
+                iced::widget::tooltip(
+                    button(Icon::Filter.draw(16.0, if active { ui::ACCENT } else { ui::SOFT }))
+                        .padding(6)
+                        .style(if active || self.filters.open {
+                            ui::selected
+                        } else {
+                            ui::quiet
+                        })
+                        .on_press(Message::Filter(toggle)),
+                    text("Search & filter").size(12),
+                    iced::widget::tooltip::Position::Bottom,
+                )
+                .style(ui::frame(ui::RAISED, ui::LINE))
+                .padding(6),
+            );
+        }
         results = results.push(space().width(Fill));
         if has_results {
             if self.grid.has_more() && !self.grid.is_loading() {
@@ -227,7 +281,7 @@ impl QueryTab {
             }
         }
         let display = if has_results {
-            self.grid.view()
+            self.grid.view(self.filters.active.sort)
         } else {
             let (title, hint) = match &self.status {
                 QueryStatus::Idle if connected => (
@@ -270,12 +324,17 @@ impl QueryTab {
                     .padding([0, 14])
                     .style(ui::surface(ui::PANEL)),
             )
-            .push(ui::divider())
-            .push(
-                container(display)
-                    .height(iced::Length::FillPortion(3))
-                    .width(Fill),
-            );
+            .push(ui::divider());
+        if self.filters.open {
+            layout = layout
+                .push(self.filters.view(self.preview_of.is_some()))
+                .push(ui::divider());
+        }
+        layout = layout.push(
+            container(display)
+                .height(iced::Length::FillPortion(3))
+                .width(Fill),
+        );
         layout.into()
     }
 }

@@ -51,6 +51,57 @@ async fn fixture() -> Fixture {
 }
 
 #[tokio::test]
+async fn browse_filters_the_whole_table_before_paging() {
+    use castordb_core::browse::{Browse, Operator, Sort};
+    use castordb_core::DriverKind;
+    let fx = fixture().await;
+    let table = TableRef {
+        name: "people".into(),
+        schema: None,
+    };
+    let mut first = fx.driver.execute(table.preview_sql(), QueryOptions::new(500));
+    let columns = first.next_page().await.unwrap().unwrap().columns;
+    drop(first);
+    let mut view = Browse {
+        search: "PERSON 12".into(),
+        column: Some(0),
+        operator: Operator::Less,
+        value: "1220".into(),
+        sort: Some(Sort {
+            column: 0,
+            descending: true,
+        }),
+    };
+    let query = |v: &Browse| {
+        fx.driver.execute(
+            v.sql(&table, DriverKind::Sqlite, &columns).unwrap(),
+            QueryOptions::new(2),
+        )
+    };
+    let mut cursor = query(&view);
+    let page = cursor.next_page().await.unwrap().unwrap();
+    assert_eq!(page.rows[0][0], Value::Int(1219));
+    assert!(!page.done);
+    assert_eq!(
+        cursor.next_page().await.unwrap().unwrap().rows[0][0],
+        Value::Int(1217)
+    );
+    drop(cursor);
+    for literal in ["%", "_", "x'); DROP TABLE people; --"] {
+        view.search = literal.into();
+        let empty = query(&view).next_page().await.unwrap().unwrap();
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.columns, columns);
+    }
+    view.search.clear();
+    view.column = Some(3);
+    view.operator = Operator::NotNull;
+    let page = query(&view).next_page().await.unwrap().unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0][0], Value::Int(1));
+}
+
+#[tokio::test]
 async fn missing_file_is_an_error_not_a_new_database() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("nope.db");
