@@ -110,7 +110,13 @@ again automatically. **Load more** adds rows to that view. Export uses the origi
 
 ## Shortcuts
 
-Use **Cmd** in place of **Ctrl** on macOS.
+On `develop`, type `SELECT * FROM products AS p WHERE p.` in the sample database
+to see [column suggestions and types](docs/assets/workspace-autocomplete.jpg).
+Press **Ctrl+Space** to request suggestions, use **↑** and **↓** to navigate,
+**Tab** or **Enter** to insert, and **Esc** to dismiss. Suggestions use schema
+metadata without executing the SQL in the editor.
+
+For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 
 | Action | Keys |
 | --- | --- |

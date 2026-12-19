@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- SQL editor suggestions for tables, columns, aliases, keywords, types and functions.
+  Press Ctrl+Space to open suggestions, use the arrows to navigate, then Tab or Enter
+  to insert. Escape dismisses the menu.
 - Click a result header to cycle through ascending, descending and original order.
   Use Ctrl/Cmd+F to search all columns and apply a column filter. Explorer previews
   query the full table. Custom SQL results use loaded rows and keep the original export.

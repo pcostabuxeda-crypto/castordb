@@ -20,6 +20,7 @@ use iced::widget::text_editor;
 use iced::widget::{button, column, container, row, scrollable, space, text, Row};
 use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 
+use crate::completion::{Action as Completion, Menu};
 use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::design::{self as ui, Icon};
 use crate::editor::{self, RunScope};
@@ -76,6 +77,7 @@ pub enum Message {
     CloseActiveTab,
 
     EditorAction(text_editor::Action),
+    Complete(Completion),
     Run(RunScope),
     Cancel,
 
@@ -217,6 +219,14 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Only a live editor interaction may own a popup. Background pages
+        // and column lookups must not steal it or reopen a dismissed one.
+        if !matches!(
+            &message,
+            Message::Complete(_) | Message::Engine(_) | Message::GridScrolled(_)
+        ) {
+            self.tab_mut().completion = None;
+        }
         match message {
             Message::EngineReady(handle) => {
                 self.engine = Some(handle);
@@ -263,7 +273,29 @@ impl App {
             Message::FilePicked(None) => Task::none(),
             Message::OpenSample => self.open_sample(),
             Message::OpenTable(index) => self.open_table(index),
-            Message::Engine(event) => self.on_engine_event(event),
+            Message::Engine(event) => {
+                let refresh = match &event {
+                    Event::Columns { table, .. } | Event::ColumnsFailed { table, .. } => self
+                        .tab()
+                        .completion
+                        .as_ref()
+                        .filter(|menu| menu.pending.contains(table))
+                        .map(|menu| menu.explicit),
+                    Event::Connected { .. }
+                    | Event::Disconnected
+                    | Event::Tables(_)
+                    | Event::ConnectFailed(_) => {
+                        self.tab_mut().completion = None;
+                        None
+                    }
+                    _ => None,
+                };
+                let task = self.on_engine_event(event);
+                if let Some(explicit) = refresh {
+                    self.suggest(explicit);
+                }
+                task
+            }
 
             Message::Form(message) => {
                 if let Some(notice) = self.form.update(message) {
@@ -370,11 +402,20 @@ impl App {
             Message::CloseActiveTab if self.home => self.select_tab(self.active_tab),
             Message::CloseActiveTab => self.close_tab(self.active_tab),
 
+            Message::Complete(action) => self.complete(action),
             Message::EditorAction(action) => {
+                use text_editor::{
+                    Action::Edit,
+                    Edit::{Backspace, Delete, Insert},
+                };
+                let automatic = matches!(action, Edit(Insert(_) | Backspace | Delete));
                 if matches!(action, text_editor::Action::Edit(_)) {
                     self.tab_mut().detach_preview();
                 }
                 self.tab_mut().editor.perform(action);
+                if automatic {
+                    self.suggest(false);
+                }
                 Task::none()
             }
             // Keyboard shortcuts must never run SQL or copy data from a hidden tab.
@@ -739,6 +780,68 @@ impl App {
             }),
             Message::ProfilesSaved,
         )
+    }
+
+    fn suggest(&mut self, explicit: bool) {
+        let driver = match self.connection {
+            ConnectionState::Connected { kind, .. } => Some(kind),
+            _ => None,
+        };
+        let tables = if driver.is_some() {
+            self.tables.as_slice()
+        } else {
+            &[]
+        };
+        let mut menu = Menu::build(&self.tab().editor, tables, driver, explicit);
+        if let Some(menu) = &mut menu {
+            menu.pending.retain(|table| {
+                let Some(i) = self.tables.iter().position(|node| node.info.table == *table) else {
+                    return false;
+                };
+                if matches!(self.tables[i].columns, ColumnsState::Loading) {
+                    return true;
+                }
+                if self.send(Request::LoadColumns(table.clone())) {
+                    self.tables[i].columns = ColumnsState::Loading;
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+        self.tab_mut().completion = menu;
+    }
+
+    fn complete(&mut self, action: Completion) -> Task<Message> {
+        if self.home {
+            return Task::none();
+        }
+        match action {
+            Completion::Open => self.suggest(true),
+            Completion::Dismiss => self.tab_mut().completion = None,
+            Completion::Next | Completion::Previous => {
+                if let Some(menu) = &mut self.tab_mut().completion {
+                    menu.navigate(matches!(action, Completion::Next));
+                }
+            }
+            Completion::Accept(index) => {
+                let tab = self.tab_mut();
+                if let Some((edit, function)) = tab
+                    .completion
+                    .take()
+                    .and_then(|menu| menu.accept(&mut tab.editor, index))
+                {
+                    let task = self.update(Message::EditorAction(edit));
+                    if function {
+                        self.tab_mut()
+                            .editor
+                            .perform(text_editor::Action::Move(text_editor::Motion::Left));
+                    }
+                    return Task::batch([task, iced::widget::operation::focus("sql-editor")]);
+                }
+            }
+        }
+        Task::none()
     }
 
     fn toggle_table(&mut self, index: usize) {
@@ -1213,6 +1316,88 @@ mod tests {
         assert_eq!(app.tab().editor.text(), "DELETE FROM items RETURNING id");
         let _ = app.update(Message::Filter(Action::Clear));
         assert_eq!(app.tab().grid.visible_count(), 2);
+    }
+
+    #[test]
+    fn dismissed_completion_does_not_reopen_when_metadata_arrives() {
+        use castordb_core::{TableInfo, TableKind, TableRef};
+        let (mut app, _) = App::with_startup(None);
+        let table = TableRef {
+            schema: None,
+            name: "items".into(),
+        };
+        let _ = app.update(Message::Engine(Event::Connected {
+            kind: castordb_core::DriverKind::Sqlite,
+            label: "sample".into(),
+            tables: vec![TableInfo {
+                table: table.clone(),
+                kind: TableKind::Table,
+            }],
+        }));
+        app.tables[0].columns = ColumnsState::Loading;
+        app.tab_mut().editor = text_editor::Content::with_text("SELECT * FROM items i WHERE i");
+        app.tab_mut()
+            .editor
+            .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+        let _ = app.update(Message::EditorAction(text_editor::Action::Edit(
+            text_editor::Edit::Insert('.'),
+        )));
+        assert!(app.tab().completion.is_some());
+        let _ = app.update(Message::Complete(Completion::Dismiss));
+        let _ = app.update(Message::Engine(Event::Columns {
+            table,
+            columns: vec![],
+        }));
+        assert!(app.tab().completion.is_none());
+        assert!(!app.tables[0].expanded);
+        assert!(app.tab().query.is_none());
+    }
+
+    #[tokio::test]
+    async fn postgres_completion_loads_real_columns_without_executing_editor_sql() {
+        use castordb_core::{ConnectionConfig, DriverKind, TableInfo, TableKind, TableRef};
+        let Some(url) = std::env::var("CASTORDB_PG_URL").ok().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let (handle, mut events) = engine::spawn(100);
+        let config = PostgresConfig::from_url(&url).unwrap();
+        handle
+            .send(Request::Connect(ConnectionConfig::Postgres(config)))
+            .unwrap();
+        assert!(matches!(events.recv().await, Some(Event::Connected { .. })));
+        // The explorer normally excludes system views. This read-only fixture
+        // exists in every PostgreSQL database and requires no schema writes.
+        let info = TableInfo {
+            table: TableRef {
+                schema: Some("information_schema".into()),
+                name: "tables".into(),
+            },
+            kind: TableKind::View,
+        };
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::EngineReady(handle));
+        let _ = app.update(Message::Engine(Event::Connected {
+            kind: DriverKind::Postgres,
+            label: "test".into(),
+            tables: vec![info],
+        }));
+        app.tab_mut().editor =
+            text_editor::Content::with_text("SELECT * FROM information_schema.tables AS t WHERE t.table_n");
+        app.tab_mut()
+            .editor
+            .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+        let _ = app.update(Message::Complete(Completion::Open));
+        assert!(matches!(app.tables[0].columns, ColumnsState::Loading));
+        let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let _ = app.update(Message::Engine(event));
+        assert!(app.tab().completion.as_ref().is_some_and(Menu::has_items));
+        let _ = app.update(Message::Complete(Completion::Accept(None)));
+        assert!(app.tab().editor.text().ends_with("t.table_name"));
+        assert!(app.tab().query.is_none());
+        assert!(!app.tables[0].expanded);
     }
 
     #[test]
