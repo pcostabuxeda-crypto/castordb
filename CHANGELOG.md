@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 ### Added
 
 - Double-click a cell or row number to inspect its contents in a side panel. Switch
@@ -45,6 +47,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Updated the dark workspace, connection form, tab strip and query toolbar. Results now
   use the available width, and the status bar shows the connection and cursor position.
+- **Breaking (`castordb-core`):** `DatabaseDriver` implementors must add `apply_edits` and
+  `import`. Exhaustive matches on the engine must handle `Request::ApplyEdits`,
+  `Request::Import`, `Event::EditsApplied` and the `Event::Import*` events.
 
 ## [0.1.0] - 2026-12-18
 
@@ -65,5 +70,6 @@ First public version. Requires Rust 1.94 or newer to build from source.
   row copy as tab-separated values, streaming CSV export.
 - Status bar with row counts, affected rows and execution time.
 
-[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.1.0
