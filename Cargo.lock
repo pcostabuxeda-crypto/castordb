@@ -481,6 +481,7 @@ dependencies = [
  "csv",
  "futures-util",
  "percent-encoding",
+ "serde_json",
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",

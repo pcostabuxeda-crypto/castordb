@@ -1,12 +1,13 @@
 //! End-to-end tests of the SQLite driver, the paged cursor, cancellation,
-//! CSV export and the channel-based engine.
+//! CSV/JSON export and the channel-based engine.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use castordb_core::engine::{self, Event, Request};
-use castordb_core::export::export_csv;
+use castordb_core::export::{export, ExportFormat, ExportSummary};
 use castordb_core::{
     connect, ColumnMeta, ConnectionConfig, DatabaseDriver, DbError, QueryOptions, TableKind, TableRef, Value,
 };
@@ -214,30 +215,102 @@ async fn infinite_query_streams_and_can_be_cancelled() {
     assert!(matches!(result, Err(DbError::Cancelled)));
 }
 
-#[tokio::test]
-async fn csv_export_writes_loaded_and_pending_rows() {
-    let fx = fixture().await;
-    let mut cursor = fx.driver.execute(
-        "SELECT id, name, avatar FROM people ORDER BY id".into(),
-        QueryOptions::new(300),
-    );
+/// Exports `sql` with its first page already "loaded" in the grid and the rest
+/// pending in the cursor, as the UI does. Returns the file text.
+async fn export_people(fx: &Fixture, sql: &str, format: ExportFormat) -> String {
+    let mut cursor = fx.driver.execute(sql.into(), QueryOptions::new(300));
     let first = cursor.next_page().await.expect("page").expect("page");
     let columns: Arc<[ColumnMeta]> = Arc::clone(&first.columns);
     let loaded = Arc::new(first.rows);
 
-    let out = fx.path.with_file_name("out.csv");
-    let summary = export_csv(out.clone(), columns, loaded, Some(Arc::new(Mutex::new(cursor))))
-        .await
-        .expect("export");
-    assert_eq!(summary.rows_written, ROWS as u64);
-    assert!(summary.cursor_drained);
+    let out = fx.path.with_file_name(format!("out.{}", format.extension()));
+    let progress = Arc::new(AtomicU64::new(0));
+    let seen = Arc::clone(&progress);
+    let summary = export(
+        out.clone(),
+        format,
+        columns,
+        loaded,
+        Some(Arc::new(Mutex::new(cursor))),
+        move |rows| seen.store(rows, Ordering::Relaxed),
+    )
+    .await
+    .expect("export");
+    assert_eq!(
+        summary,
+        ExportSummary {
+            rows_written: ROWS as u64,
+            cursor_drained: true
+        }
+    );
+    assert_eq!(progress.load(Ordering::Relaxed), ROWS as u64);
+    std::fs::read_to_string(&out).expect("read export")
+}
 
-    let text = std::fs::read_to_string(&out).expect("read csv");
+#[tokio::test]
+async fn csv_export_writes_loaded_and_pending_rows() {
+    let fx = fixture().await;
+    let text = export_people(
+        &fx,
+        "SELECT id, name, avatar FROM people ORDER BY id",
+        ExportFormat::Csv,
+    )
+    .await;
+
     let mut lines = text.lines();
     assert_eq!(lines.next(), Some("id,name,avatar"));
     assert_eq!(lines.next(), Some("1,person 1,0xcafe"));
     assert_eq!(lines.next(), Some("2,person 2,"));
     assert_eq!(text.lines().count(), ROWS as usize + 1);
+}
+
+const PEOPLE_JSON_SQL: &str = "SELECT id, name, score, avatar, id = 1 AS first, id FROM people ORDER BY id";
+
+#[tokio::test]
+async fn json_export_keeps_types_and_nulls() {
+    let fx = fixture().await;
+    let text = export_people(&fx, PEOPLE_JSON_SQL, ExportFormat::Json).await;
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&text).expect("valid JSON array");
+    assert_eq!(rows.len(), ROWS as usize);
+    assert_eq!(
+        rows[0],
+        serde_json::json!({"id": 1, "name": "person 1", "score": 0.5, "avatar": "0xcafe", "first": 1, "id_2": 1})
+    );
+    assert_eq!(rows[1]["avatar"], serde_json::Value::Null);
+    assert_eq!(rows[1]["score"], serde_json::json!(1.0));
+}
+
+#[tokio::test]
+async fn json_lines_export_writes_one_object_per_line() {
+    let fx = fixture().await;
+    let text = export_people(&fx, PEOPLE_JSON_SQL, ExportFormat::JsonLines).await;
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid JSON line"))
+        .collect();
+    assert_eq!(rows.len(), ROWS as usize);
+    assert_eq!(rows[1]["id"], serde_json::json!(2));
+    assert_eq!(rows[1]["avatar"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn empty_json_export_is_an_empty_array() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let out = dir.path().join("empty.json");
+    let columns: Arc<[ColumnMeta]> = Arc::new([]);
+    export(
+        out.clone(),
+        ExportFormat::Json,
+        columns,
+        Arc::new(Vec::new()),
+        None,
+        |_| {},
+    )
+    .await
+    .expect("export");
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(&out).expect("read")).expect("valid JSON");
+    assert!(rows.is_empty());
 }
 
 #[tokio::test]

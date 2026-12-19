@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
 use castordb_core::sample::SAMPLE_FILE_NAME;
-use castordb_core::PostgresConfig;
+use castordb_core::{ExportFormat, PostgresConfig};
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
@@ -84,9 +84,10 @@ pub enum Message {
     LoadMore,
     GridSelect(Selection),
     CopyCell,
-    ExportCsv,
-    /// The chosen file, for the query that was shown when export started.
-    ExportPathPicked(QueryId, Option<PathBuf>),
+    ExportFormatPicked(ExportFormat),
+    Export,
+    /// The chosen file and format, for the query that was shown when export started.
+    ExportPathPicked(QueryId, ExportFormat, Option<PathBuf>),
 }
 
 pub struct App {
@@ -424,15 +425,24 @@ impl App {
                     Task::none()
                 }
             },
-            Message::ExportCsv => match self.tab().query {
-                Some(id) => Task::perform(pick_csv_path(), move |path| Message::ExportPathPicked(id, path)),
-                None => Task::none(),
-            },
-            Message::ExportPathPicked(id, Some(path)) => {
-                self.export_csv(id, path);
+            Message::ExportFormatPicked(format) => {
+                self.tab_mut().export_format = format;
                 Task::none()
             }
-            Message::ExportPathPicked(_, None) => Task::none(),
+            Message::Export => match self.tab().query {
+                Some(id) => {
+                    let format = self.tab().export_format;
+                    Task::perform(pick_export_path(format), move |path| {
+                        Message::ExportPathPicked(id, format, path)
+                    })
+                }
+                None => Task::none(),
+            },
+            Message::ExportPathPicked(id, format, Some(path)) => {
+                self.export(id, format, path);
+                Task::none()
+            }
+            Message::ExportPathPicked(_, _, None) => Task::none(),
         }
     }
 
@@ -511,6 +521,11 @@ impl App {
                     tab.on_cancelled();
                 }
             }
+            Event::ExportProgress { id, rows_written } => {
+                if let Some(tab) = self.tab_of_query(id) {
+                    tab.exporting = Some(rows_written);
+                }
+            }
             Event::ExportFinished {
                 id,
                 path,
@@ -518,7 +533,7 @@ impl App {
                 cursor_drained,
             } => {
                 if let Some(tab) = self.tab_of_query(id) {
-                    tab.exporting = false;
+                    tab.exporting = None;
                     if cursor_drained {
                         tab.grid.mark_complete();
                     }
@@ -527,7 +542,7 @@ impl App {
             }
             Event::ExportFailed { id, error } => {
                 if let Some(tab) = self.tab_of_query(id) {
-                    tab.exporting = false;
+                    tab.exporting = None;
                 }
                 self.notice = Some(format!("Export failed: {error}"));
             }
@@ -829,20 +844,21 @@ impl App {
         }
     }
 
-    fn export_csv(&mut self, id: QueryId, path: PathBuf) {
+    fn export(&mut self, id: QueryId, format: ExportFormat, path: PathBuf) {
         let Some(tab) = self.tab_of_query(id) else {
             self.notice = Some(String::from("Those results are no longer open"));
             return;
         };
-        let request = Request::ExportCsv {
+        let request = Request::Export {
             id,
             path,
+            format,
             columns: Arc::clone(tab.grid.columns()),
             loaded: Arc::clone(tab.grid.rows()),
         };
         if self.send(request) {
             if let Some(tab) = self.tab_of_query(id) {
-                tab.exporting = true;
+                tab.exporting = Some(0);
             }
             self.notice = Some(String::from("Exporting…"));
         }
@@ -1072,11 +1088,12 @@ async fn pick_sqlite_file() -> Option<PathBuf> {
         .map(|file| file.path().to_path_buf())
 }
 
-async fn pick_csv_path() -> Option<PathBuf> {
+async fn pick_export_path(format: ExportFormat) -> Option<PathBuf> {
+    let extension = format.extension();
     rfd::AsyncFileDialog::new()
-        .set_title("Export results as CSV")
-        .set_file_name("results.csv")
-        .add_filter("CSV", &["csv"])
+        .set_title(format!("Export results as {format}"))
+        .set_file_name(format!("results.{extension}"))
+        .add_filter(format.to_string(), &[extension])
         .save_file()
         .await
         .map(|file| file.path().to_path_buf())
