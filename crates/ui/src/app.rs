@@ -55,6 +55,8 @@ pub enum Message {
     ToggleSidebar,
     ToggleEditor,
     FilterTables(String),
+    Chart(crate::chart::Action),
+    ChartSaved(Result<Option<String>, String>),
     SqliteFilePicked(Option<PathBuf>),
     Connect,
     OpenSample,
@@ -301,6 +303,7 @@ impl App {
                     return self.request_window_close(id);
                 }
                 Message::Diagram(_)
+                | Message::ChartSaved(_)
                 | Message::Engine(_)
                 | Message::FileSaved { .. }
                 | Message::HistoryLoaded(_)
@@ -322,6 +325,7 @@ impl App {
                 Message::CloseWindow(_) => return self.edit(editing::Action::Exit),
                 Message::Engine(_)
                 | Message::GridSelect(_)
+                | Message::ChartSaved(_)
                 | Message::FileSaved { .. }
                 | Message::HistoryLoaded(_)
                 | Message::HistorySaved(_) => {}
@@ -386,6 +390,39 @@ impl App {
             }
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
+                Task::none()
+            }
+            Message::ChartSaved(result) => {
+                match result {
+                    Ok(Some(path)) => self.notice = Some(format!("Saved chart to {path}")),
+                    Ok(None) => {}
+                    Err(e) => self.notice = Some(format!("Chart export failed. {e}")),
+                }
+                Task::none()
+            }
+            Message::Chart(crate::chart::Action::Open) => {
+                let tab = self.tab_mut();
+                if !tab.is_busy() {
+                    tab.chart = crate::chart::Chart::new(&tab.grid);
+                }
+                Task::none()
+            }
+            Message::Chart(crate::chart::Action::Close) | Message::Cancel
+                if !self.home && self.tab().chart.is_some() =>
+            {
+                self.tab_mut().chart = None;
+                self.tab().grid.restore_scroll()
+            }
+            Message::Chart(action) => {
+                let tab = self.tab_mut();
+                match &mut tab.chart {
+                    Some(chart) => chart.update(action, &tab.grid),
+                    None => Task::none(),
+                }
+            }
+            Message::ToggleEditor | Message::Run(_) | Message::CopyCell | Message::Filter(_)
+                if self.tab().chart.is_some() =>
+            {
                 Task::none()
             }
             Message::ToggleEditor if self.home => Task::none(),
@@ -2014,6 +2051,34 @@ mod tests {
 
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn diagram_returns_to_chart_then_grid_without_replaying_sql() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        app.tab_mut().grid.append(castordb_core::Page {
+            columns: vec![castordb_core::ColumnMeta {
+                name: "value".into(),
+                type_name: "integer".into(),
+            }]
+            .into(),
+            rows: vec![vec![castordb_core::Value::Int(7)]],
+            done: true,
+            rows_affected: None,
+        });
+        let _ = app.update(Message::Chart(crate::chart::Action::Open));
+        assert!(app.tab().chart.is_some());
+        app.diagram = Some(Diagram::loading(12));
+        let _ = app.update(Message::Cancel);
+        assert!(app.diagram.is_none());
+        assert!(app.tab().chart.is_some());
+        app.notice = None;
+        let _ = app.update(Message::Run(RunScope::All));
+        assert!(app.notice.is_none());
+        let _ = app.update(Message::Cancel);
+        assert!(app.tab().chart.is_none());
+        assert_eq!(app.tab().grid.visible_count(), 1);
     }
 
     #[test]

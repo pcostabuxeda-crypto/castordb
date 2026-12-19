@@ -498,6 +498,7 @@ dependencies = [
  "directories",
  "iced",
  "keyring",
+ "resvg",
  "rfd",
  "serde",
  "serde_json",

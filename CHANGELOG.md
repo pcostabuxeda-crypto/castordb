@@ -11,6 +11,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Explore SQLite and PostgreSQL foreign keys in a searchable schema diagram.
   Move tables, highlight links, pan, zoom and export the complete layout to SVG.
+- Plot visible query results as bar, line, pie or scatter charts. Pick columns
+  and colors, inspect values on hover and export the chart to PNG.
 
 ### Changed
 
