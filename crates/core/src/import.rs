@@ -226,7 +226,7 @@ pub fn preview(path: &Path, options: Option<(u8, bool)>) -> Result<CsvPreview, D
     };
     let mut records = Vec::with_capacity(PREVIEW_ROWS + 1);
     for record in reader(path, delimiter)?.records().take(PREVIEW_ROWS + 1) {
-        let record = record?;
+        let record = record.map_err(read_error)?;
         records.push(record.iter().map(str::to_owned).collect::<Vec<_>>());
     }
     strip_bom(&mut records);
@@ -263,6 +263,18 @@ fn reader(path: &Path, delimiter: u8) -> Result<csv::Reader<BufReader<File>>, Db
         .has_headers(false)
         .flexible(true)
         .from_reader(BufReader::new(File::open(path)?)))
+}
+
+/// Spells out the usual cause of bad UTF-8: a CSV saved in a legacy code
+/// page (Excel's plain "CSV" on Windows).
+fn read_error(error: csv::Error) -> DbError {
+    match error.kind() {
+        csv::ErrorKind::Utf8 { pos, .. } => DbError::Import(format!(
+            "line {} is not UTF-8 text: save the file as \"CSV UTF-8\" and try again",
+            pos.as_ref().map_or(1, csv::Position::line)
+        )),
+        _ => DbError::Csv(error),
+    }
 }
 
 fn strip_bom(records: &mut [Vec<String>]) {
@@ -444,7 +456,7 @@ fn read_batches(
     let mut batch = Vec::with_capacity(BATCH_ROWS);
     let mut rows: u64 = 0;
     let mut first = true;
-    while reader.read_record(&mut record)? {
+    while reader.read_record(&mut record).map_err(read_error)? {
         if std::mem::take(&mut first) && plan.has_header {
             continue;
         }
@@ -606,6 +618,19 @@ mod tests {
         assert_eq!(preview.headers, ["a", "a_2", "column_3"]);
         let (_dir, path) = csv_file("x|y\nfoo|bar\nbaz|qux\n");
         assert_eq!(super::preview(&path, None).expect("preview").delimiter, b'|');
+    }
+
+    #[test]
+    fn legacy_encodings_are_explained() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("latin1.csv");
+        // "Població;Nom" and "Girona;Àngels" in Windows-1252.
+        std::fs::write(&path, b"Poblaci\xf3;Nom\r\nGirona;\xc0ngels\r\n").expect("write csv");
+        let error = preview(&path, None).expect_err("not UTF-8").to_string();
+        assert_eq!(
+            error,
+            "line 1 is not UTF-8 text: save the file as \"CSV UTF-8\" and try again"
+        );
     }
 
     #[test]

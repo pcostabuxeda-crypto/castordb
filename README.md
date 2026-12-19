@@ -91,6 +91,7 @@ Remove `LIMIT 5` and run the query again. Pick CSV, JSON or JSON Lines and choos
   CastorDB detects the separator, the header row and each column's type, which you can change,
   and previews the first 100 rows. Create a new table or match the CSV columns to an existing one.
   The whole file goes in one transaction: if a value does not fit, or you cancel, nothing is imported.
+  Save the file as UTF-8 (in Excel, **CSV UTF-8**). Quoted values can contain separators, quotes and line breaks.
 
 Version 0.1.0 does not support SSH tunnels, advanced SSL certificate settings, inline row
 editing, autocomplete, themes or plugins.

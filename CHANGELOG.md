@@ -23,7 +23,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first 100 rows with the detected separator, header and column types, then create a new table
   or map the columns onto an existing one. The import runs in one transaction with a progress
   bar and a Cancel button; an error or a cancel rolls everything back. Works on SQLite and
-  PostgreSQL (through `COPY`).
+  PostgreSQL (through `COPY`). Files must be UTF-8 text; any other encoding gets a message
+  saying which line is affected and how to save the file.
 
 ### Changed
 

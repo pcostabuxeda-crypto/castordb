@@ -1082,12 +1082,20 @@ fn sample(preview: &CsvPreview, index: Option<usize>) -> Element<'_, Message> {
                 .filter_map(|row| row.get(index))
                 .find(|value| !value.trim().is_empty())
         })
-        .map_or("", String::as_str);
+        .map_or(String::new(), |value| one_line(value));
     text(value)
         .size(12)
         .color(ui::MUTED)
         .wrapping(text::Wrapping::None)
         .into()
+}
+
+/// A value for a one-line cell: line breaks as `↵`, tabs as spaces.
+fn one_line(value: &str) -> String {
+    value
+        .replace("\r\n", "↵")
+        .replace(['\n', '\r'], "↵")
+        .replace('\t', " ")
 }
 
 fn preview_grid(preview: &CsvPreview) -> Element<'_, Message> {
@@ -1112,7 +1120,7 @@ fn preview_grid(preview: &CsvPreview) -> Element<'_, Message> {
         let mut line = Row::new();
         for value in values {
             line = line.push(cell(
-                text(value.clone())
+                text(one_line(value))
                     .size(12)
                     .color(if value.is_empty() { ui::MUTED } else { ui::SOFT })
                     .wrapping(text::Wrapping::None)
@@ -1329,6 +1337,7 @@ mod tests {
         wizard.update(ImportAction::Previewed(1, Err(String::from("old"))));
         assert!(wizard.preview.is_none());
         assert!(is_csv_file(Path::new("a/b.CSV")));
+        assert_eq!(one_line("a\r\nb\nc\td"), "a↵b↵c d");
         assert!(!is_csv_file(Path::new("a/b.sql")));
     }
 }
