@@ -1,18 +1,27 @@
 //! End-to-end tests of the SQLite driver, the paged cursor, cancellation,
-//! CSV export and the channel-based engine.
+//! CSV/JSON export and the channel-based engine.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use castordb_core::engine::{self, Event, Request};
-use castordb_core::export::export_csv;
+use castordb_core::export::{export, ExportFormat, ExportSummary};
 use castordb_core::{
     connect, ColumnMeta, ConnectionConfig, DatabaseDriver, DbError, QueryOptions, TableKind, TableRef, Value,
 };
 use tokio::sync::Mutex;
 
 const ROWS: i64 = 1234;
+
+mod common;
+
+#[tokio::test]
+async fn transactional_grid_edits() {
+    let fx = fixture().await;
+    common::exercise_edits(fx.driver.as_ref(), None).await;
+}
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -47,6 +56,112 @@ async fn fixture() -> Fixture {
         path,
         driver,
     }
+}
+
+#[tokio::test]
+async fn applying_edits_releases_a_paged_preview() {
+    use castordb_core::edits::{Change, EditPlan, Fields};
+    let fx = fixture().await;
+    let table = TableRef {
+        name: "people".into(),
+        schema: None,
+    };
+    let columns = fx.driver.list_columns(&table).await.unwrap();
+    let (handle, mut events) = engine::spawn(10);
+    handle
+        .send(Request::Connect(ConnectionConfig::Sqlite {
+            path: fx.path.clone(),
+        }))
+        .unwrap();
+    assert!(matches!(events.recv().await, Some(Event::Connected { .. })));
+    handle
+        .send(Request::Execute {
+            id: 8,
+            sql: table.preview_sql(),
+        })
+        .unwrap();
+    let Some(Event::Page { page, .. }) = events.recv().await else {
+        panic!("missing page")
+    };
+    assert!(!page.done);
+    let fields = Fields::from([(1, Value::Text("edited".into()))]);
+    let plan = EditPlan::new(
+        fx.driver.kind(),
+        &table,
+        &columns,
+        [Change::Update(&page.rows[0], &fields)],
+    )
+    .unwrap();
+    handle
+        .send(Request::ApplyEdits {
+            id: 8,
+            plan: Arc::new(plan),
+        })
+        .unwrap();
+    let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            event,
+            Some(Event::EditsApplied {
+                id: 8,
+                result: Ok(())
+            })
+        ),
+        "{event:?}"
+    );
+}
+
+#[tokio::test]
+async fn browse_filters_the_whole_table_before_paging() {
+    use castordb_core::browse::{Browse, Operator, Sort};
+    use castordb_core::DriverKind;
+    let fx = fixture().await;
+    let table = TableRef {
+        name: "people".into(),
+        schema: None,
+    };
+    let mut first = fx.driver.execute(table.preview_sql(), QueryOptions::new(500));
+    let columns = first.next_page().await.unwrap().unwrap().columns;
+    drop(first);
+    let mut view = Browse {
+        search: "PERSON 12".into(),
+        column: Some(0),
+        operator: Operator::Less,
+        value: "1220".into(),
+        sort: Some(Sort {
+            column: 0,
+            descending: true,
+        }),
+    };
+    let query = |v: &Browse| {
+        fx.driver.execute(
+            v.sql(&table, DriverKind::Sqlite, &columns).unwrap(),
+            QueryOptions::new(2),
+        )
+    };
+    let mut cursor = query(&view);
+    let page = cursor.next_page().await.unwrap().unwrap();
+    assert_eq!(page.rows[0][0], Value::Int(1219));
+    assert!(!page.done);
+    assert_eq!(
+        cursor.next_page().await.unwrap().unwrap().rows[0][0],
+        Value::Int(1217)
+    );
+    drop(cursor);
+    for literal in ["%", "_", "x'); DROP TABLE people; --"] {
+        view.search = literal.into();
+        let empty = query(&view).next_page().await.unwrap().unwrap();
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.columns, columns);
+    }
+    view.search.clear();
+    view.column = Some(3);
+    view.operator = Operator::NotNull;
+    let page = query(&view).next_page().await.unwrap().unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0][0], Value::Int(1));
 }
 
 #[tokio::test]
@@ -163,30 +278,102 @@ async fn infinite_query_streams_and_can_be_cancelled() {
     assert!(matches!(result, Err(DbError::Cancelled)));
 }
 
-#[tokio::test]
-async fn csv_export_writes_loaded_and_pending_rows() {
-    let fx = fixture().await;
-    let mut cursor = fx.driver.execute(
-        "SELECT id, name, avatar FROM people ORDER BY id".into(),
-        QueryOptions::new(300),
-    );
+/// Exports `sql` with its first page already "loaded" in the grid and the rest
+/// pending in the cursor, as the UI does. Returns the file text.
+async fn export_people(fx: &Fixture, sql: &str, format: ExportFormat) -> String {
+    let mut cursor = fx.driver.execute(sql.into(), QueryOptions::new(300));
     let first = cursor.next_page().await.expect("page").expect("page");
     let columns: Arc<[ColumnMeta]> = Arc::clone(&first.columns);
     let loaded = Arc::new(first.rows);
 
-    let out = fx.path.with_file_name("out.csv");
-    let summary = export_csv(out.clone(), columns, loaded, Some(Arc::new(Mutex::new(cursor))))
-        .await
-        .expect("export");
-    assert_eq!(summary.rows_written, ROWS as u64);
-    assert!(summary.cursor_drained);
+    let out = fx.path.with_file_name(format!("out.{}", format.extension()));
+    let progress = Arc::new(AtomicU64::new(0));
+    let seen = Arc::clone(&progress);
+    let summary = export(
+        out.clone(),
+        format,
+        columns,
+        loaded,
+        Some(Arc::new(Mutex::new(cursor))),
+        move |rows| seen.store(rows, Ordering::Relaxed),
+    )
+    .await
+    .expect("export");
+    assert_eq!(
+        summary,
+        ExportSummary {
+            rows_written: ROWS as u64,
+            cursor_drained: true
+        }
+    );
+    assert_eq!(progress.load(Ordering::Relaxed), ROWS as u64);
+    std::fs::read_to_string(&out).expect("read export")
+}
 
-    let text = std::fs::read_to_string(&out).expect("read csv");
+#[tokio::test]
+async fn csv_export_writes_loaded_and_pending_rows() {
+    let fx = fixture().await;
+    let text = export_people(
+        &fx,
+        "SELECT id, name, avatar FROM people ORDER BY id",
+        ExportFormat::Csv,
+    )
+    .await;
+
     let mut lines = text.lines();
     assert_eq!(lines.next(), Some("id,name,avatar"));
     assert_eq!(lines.next(), Some("1,person 1,0xcafe"));
     assert_eq!(lines.next(), Some("2,person 2,"));
     assert_eq!(text.lines().count(), ROWS as usize + 1);
+}
+
+const PEOPLE_JSON_SQL: &str = "SELECT id, name, score, avatar, id = 1 AS first, id FROM people ORDER BY id";
+
+#[tokio::test]
+async fn json_export_keeps_types_and_nulls() {
+    let fx = fixture().await;
+    let text = export_people(&fx, PEOPLE_JSON_SQL, ExportFormat::Json).await;
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&text).expect("valid JSON array");
+    assert_eq!(rows.len(), ROWS as usize);
+    assert_eq!(
+        rows[0],
+        serde_json::json!({"id": 1, "name": "person 1", "score": 0.5, "avatar": "0xcafe", "first": 1, "id_2": 1})
+    );
+    assert_eq!(rows[1]["avatar"], serde_json::Value::Null);
+    assert_eq!(rows[1]["score"], serde_json::json!(1.0));
+}
+
+#[tokio::test]
+async fn json_lines_export_writes_one_object_per_line() {
+    let fx = fixture().await;
+    let text = export_people(&fx, PEOPLE_JSON_SQL, ExportFormat::JsonLines).await;
+    let rows: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid JSON line"))
+        .collect();
+    assert_eq!(rows.len(), ROWS as usize);
+    assert_eq!(rows[1]["id"], serde_json::json!(2));
+    assert_eq!(rows[1]["avatar"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn empty_json_export_is_an_empty_array() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let out = dir.path().join("empty.json");
+    let columns: Arc<[ColumnMeta]> = Arc::new([]);
+    export(
+        out.clone(),
+        ExportFormat::Json,
+        columns,
+        Arc::new(Vec::new()),
+        None,
+        |_| {},
+    )
+    .await
+    .expect("export");
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(&out).expect("read")).expect("valid JSON");
+    assert!(rows.is_empty());
 }
 
 #[tokio::test]

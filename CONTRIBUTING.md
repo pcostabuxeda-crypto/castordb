@@ -1,9 +1,9 @@
 # Contributing to CastorDB
 
 Thanks for helping! This guide is the single source of truth for how we work: branches, commits,
-pull requests, releases and hotfixes. Humans and AI assistants (Claude Code reads `CLAUDE.md`, which
-points here) follow the same rules.
+pull requests, releases and hotfixes. Claude Code and Codex follow the same rules as contributors.
 
+- [Your first contribution](#your-first-contribution)
 - [Branching model](#branching-model)
 - [Day-to-day workflow](#day-to-day-workflow)
 - [Commit messages](#commit-messages)
@@ -15,8 +15,40 @@ points here) follow the same rules.
 - [Code guidelines](#code-guidelines)
 - [Repository settings (maintainers)](#repository-settings-maintainers)
 - [Working with Claude Code](#working-with-claude-code)
+- [Working with Codex](#working-with-codex)
 
 ---
+
+## Your first contribution
+
+You can help without a Rust toolchain. Try the [sample database](README.md#try-it) and
+[search existing issues](https://github.com/pcostabuxeda-crypto/castordb/issues) before opening
+a report. Include the OS, processor, CastorDB version and the shortest steps to reproduce it.
+Use synthetic data and remove credentials, connection URLs and personal information.
+
+For a first patch, pick a small task and describe your approach in an issue to avoid duplicate work.
+Here are three starting points.
+
+- **Docs** — add a sample query for the `order_totals` view with the expected output.
+- **Tests** — extend [the SQLite tests](crates/core/tests/sqlite.rs) with a CSV round trip for
+  embedded quotes, commas and newlines.
+- **UI** — test copying a row containing a `NULL` and a tab in [the grid](crates/ui/src/grid.rs).
+
+Fork the project on GitHub, then replace `YOUR-USERNAME` with your account name.
+
+```sh
+git clone https://github.com/YOUR-USERNAME/castordb.git
+cd castordb
+git remote add upstream https://github.com/pcostabuxeda-crypto/castordb.git
+git fetch upstream
+git switch -c docs/order-totals upstream/develop --no-track
+cargo test -p castordb-core --test sqlite --locked
+```
+
+Choose a [branch name](#branch-names) that fits your change. Run the [quality gates](#quality-gates)
+before committing. Push the branch to your fork with `git push -u origin HEAD` and open a PR
+against `pcostabuxeda-crypto/castordb:develop`. Explain what you tried and which checks you ran.
+In the workflow below, contributors using forks should fetch project changes from `upstream`.
 
 ## Branching model
 
@@ -231,6 +263,19 @@ git push origin v0.2.0
 
 Publishing binaries and the GitHub Release notes happen from the tag.
 
+### Desktop packages
+
+Run **Actions → Desktop packages → Run workflow** on `develop` with the published tag
+(for example, `v0.1.0`). Check the logged source commit against the release. The workflow
+builds the tag in a separate worktree, packages each native binary and checks that the
+extracted app stays running for ten seconds. Packaging PRs exercise the same steps on
+the latest release reachable from the base branch.
+
+Download and unpack the four Actions artifacts. Verify each inner archive against its
+`.sha256` file and combine those files into `SHA256SUMS`. Test the [sample flow](README.md#try-it)
+on the target desktops. With maintainer approval, attach the four inner archives and
+`SHA256SUMS` to the corresponding GitHub Release. Keep signing limitations in the release notes.
+
 ---
 
 ## Hotfixes
@@ -296,3 +341,19 @@ The repository ships a shared Claude Code configuration so assistants follow thi
 | `.claude/skills/hotfix/` | `/hotfix <version>`: run the hotfix procedure step by step. |
 
 Personal overrides go in `.claude/settings.local.json`, which is git-ignored.
+
+## Working with Codex
+
+[AGENTS.md](AGENTS.md) gives Codex the project instructions. The [repository skills](.agents/skills)
+use the same step-by-step procedures as Claude Code so both assistants follow changes to Git Flow.
+
+| Task | Example Codex prompt |
+|---|---|
+| Start a branch | `$feature start docs/postgres-setup` |
+| Check a branch and prepare its PR | `$feature finish` |
+| Prepare a release | `$release 0.2.0` |
+| Patch a released version | `$hotfix 0.2.1 fix cancellation on PostgreSQL` |
+
+In a trusted checkout, restart Codex to load the [command rules](.codex/rules/git-flow.rules).
+They prompt for publishing commands and block common destructive Git commands outside the sandbox.
+They match command prefixes only. Keep branch protection enabled on GitHub.

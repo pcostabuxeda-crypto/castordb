@@ -13,6 +13,9 @@ pub enum DbError {
     NotConnected,
 
     #[error("{0}")]
+    Edit(&'static str),
+
+    #[error("{0}")]
     InvalidConfig(String),
 
     #[error("could not reach the server within {0} seconds")]
@@ -26,6 +29,10 @@ pub enum DbError {
 
     #[error("CSV error: {0}")]
     Csv(#[from] csv::Error),
+
+    /// A CSV value that does not fit its column, or an impossible import plan.
+    #[error("{0}")]
+    Import(String),
 
     #[error("internal error: {0}")]
     Internal(String),

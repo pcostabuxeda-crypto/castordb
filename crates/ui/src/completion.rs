@@ -1,0 +1,284 @@
+//! SQL completions use the explorer's column cache. No editor SQL is executed.
+
+mod context;
+mod popup;
+#[cfg(test)]
+mod tests;
+pub use popup::{overlay, shortcut};
+
+use std::sync::Arc;
+
+use castordb_core::sql::{KEYWORDS, TYPES};
+use castordb_core::types::quote_identifier;
+use castordb_core::{DriverKind, TableRef};
+use iced::widget::text_editor::{self, Content, Cursor, Position};
+
+use crate::editor;
+use crate::sidebar::{ColumnsState, TableNode};
+
+const COMMON: &[&str] = &[
+    "ABS", "AVG", "COALESCE", "COUNT", "LENGTH", "LOWER", "MAX", "MIN", "NULLIF", "ROUND", "SUBSTR", "SUM",
+    "TRIM", "UPPER",
+];
+const SQLITE: &[&str] = &[
+    "DATE",
+    "DATETIME",
+    "GROUP_CONCAT",
+    "IFNULL",
+    "JSON_ARRAY",
+    "JSON_EXTRACT",
+    "JSON_OBJECT",
+    "PRINTF",
+    "STRFTIME",
+];
+const POSTGRES: &[&str] = &[
+    "ARRAY_AGG",
+    "DATE_TRUNC",
+    "GENERATE_SERIES",
+    "JSONB_BUILD_OBJECT",
+    "NOW",
+    "STRING_AGG",
+    "TO_CHAR",
+];
+
+#[derive(Debug, Clone, Copy)]
+pub enum Action {
+    Open,
+    Next,
+    Previous,
+    Accept(Option<usize>),
+    Dismiss,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Column,
+    Table,
+    Function,
+    Keyword,
+    Type,
+}
+
+struct Item {
+    label: String,
+    detail: String,
+    insert: String,
+    kind: Kind,
+}
+
+pub struct Menu {
+    items: Vec<Item>,
+    selected: usize,
+    replace: Cursor,
+    x: usize,
+    pub pending: Vec<TableRef>,
+    pub explicit: bool,
+}
+
+fn matches_name(name: &str, reference: &str) -> bool {
+    if reference.starts_with('"') {
+        quote_identifier(name) == reference
+    } else {
+        name.eq_ignore_ascii_case(reference)
+    }
+}
+
+fn identifier(name: &str) -> String {
+    if name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && !KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(name))
+    {
+        name.to_owned()
+    } else {
+        quote_identifier(name)
+    }
+}
+
+impl Menu {
+    pub fn build(
+        editor: &Content,
+        tables: &[TableNode],
+        driver: Option<DriverKind>,
+        explicit: bool,
+    ) -> Option<Self> {
+        let cursor = editor.cursor();
+        if cursor.selection.is_some() {
+            return None;
+        }
+        let sql = editor.text();
+        let offset = editor::cursor_offset(editor);
+        let ctx = context::context(&sql, offset)?;
+        if !explicit && ctx.prefix.is_empty() && ctx.qualifier.is_none() && !ctx.relation {
+            return None;
+        }
+        let prefix = ctx.prefix.to_lowercase();
+        let mut items = Vec::new();
+        let mut pending = Vec::new();
+        let matches = |s: &str| s.to_lowercase().starts_with(&prefix);
+        let schema_context = ctx.relation && ctx.qualifier.is_some();
+        let mut targets = Vec::new();
+        for node in tables {
+            let table = &node.info.table;
+            if (ctx.qualifier.is_none()
+                || schema_context
+                    && table
+                        .schema
+                        .as_deref()
+                        .zip(ctx.qualifier)
+                        .is_some_and(|(schema, q)| matches_name(schema, q)))
+                && matches(&table.name)
+            {
+                let mut insert = identifier(&table.name);
+                if let Some(schema) = table.schema.as_deref().filter(|_| !schema_context) {
+                    insert = format!("{}.{insert}", identifier(schema));
+                }
+                items.push(Item {
+                    label: table.name.clone(),
+                    detail: table.schema.clone().unwrap_or_else(|| "table".into()),
+                    insert,
+                    kind: Kind::Table,
+                });
+            }
+            if ctx.relation {
+                continue;
+            }
+            for source in &ctx.sources {
+                if !matches_name(&table.name, source.table)
+                    || source
+                        .schema
+                        .is_some_and(|s| !table.schema.as_deref().is_some_and(|n| matches_name(n, s)))
+                {
+                    continue;
+                }
+                let alias = source.alias.unwrap_or(source.table);
+                if ctx.qualifier.is_none_or(|q| q.eq_ignore_ascii_case(alias)) {
+                    targets.push((node, alias));
+                }
+            }
+        }
+        if targets.is_empty() && !ctx.relation {
+            if let Some(q) = ctx.qualifier {
+                targets.extend(
+                    tables
+                        .iter()
+                        .filter(|node| matches_name(&node.info.table.name, q))
+                        .map(|node| (node, q)),
+                );
+            }
+        }
+        for (node, alias) in &targets {
+            match &node.columns {
+                ColumnsState::Loaded(columns) => {
+                    for column in columns.iter().filter(|col| matches(&col.name)) {
+                        let name = identifier(&column.name);
+                        let insert = if ctx.qualifier.is_none() && targets.len() > 1 {
+                            format!("{alias}.{name}")
+                        } else {
+                            name
+                        };
+                        items.push(Item {
+                            label: column.name.clone(),
+                            detail: format!("{alias} · {}", column.data_type.to_lowercase()),
+                            insert,
+                            kind: Kind::Column,
+                        });
+                    }
+                }
+                ColumnsState::NotLoaded | ColumnsState::Loading => {
+                    if !pending.contains(&node.info.table) && pending.len() < 12 {
+                        pending.push(node.info.table.clone());
+                    }
+                }
+                ColumnsState::Failed(_) => {}
+            }
+        }
+        if !ctx.relation && ctx.qualifier.is_none() {
+            let dialect = match driver {
+                Some(DriverKind::Postgres) => POSTGRES,
+                Some(DriverKind::Sqlite) => SQLITE,
+                None => &[],
+            };
+            for (list, kind, detail) in [
+                (COMMON, Kind::Function, "function"),
+                (dialect, Kind::Function, "function"),
+                (KEYWORDS, Kind::Keyword, "keyword"),
+                (TYPES, Kind::Type, "type"),
+            ] {
+                for &word in list.iter().filter(|word| matches(word)) {
+                    items.push(Item {
+                        label: word.into(),
+                        detail: detail.into(),
+                        insert: word.into(),
+                        kind,
+                    });
+                }
+            }
+        }
+        items.sort_by_key(|item| (item.kind, item.label.len()));
+        items.dedup_by(|a, b| a.insert == b.insert && a.kind == b.kind);
+        items.truncate(100);
+        if !explicit
+            && pending.is_empty()
+            && (items.is_empty()
+                || items.len() == 1
+                    && (items[0].insert == ctx.prefix
+                        || matches!(items[0].kind, Kind::Keyword | Kind::Type)
+                            && items[0].insert.eq_ignore_ascii_case(ctx.prefix))
+                    && items[0].kind != Kind::Function
+                    && ctx.suffix == 0)
+        {
+            return None;
+        }
+        let mut start = cursor.position;
+        start.column = start.column.checked_sub(ctx.prefix.len())?;
+        let mut end = cursor.position;
+        end.column += ctx.suffix;
+        let x = editor.line(start.line)?.text.get(..start.column)?.chars().count();
+        let replace = Cursor {
+            position: end,
+            selection: (start != end).then_some(start),
+        };
+        Some(Self {
+            items,
+            selected: 0,
+            replace,
+            x,
+            pending,
+            explicit,
+        })
+    }
+
+    pub fn navigate(&mut self, next: bool) {
+        let count = self.items.len().max(1);
+        self.selected = (self.selected + if next { 1 } else { count - 1 }) % count;
+    }
+
+    pub fn has_items(&self) -> bool {
+        !self.items.is_empty()
+    }
+
+    /// Use one ordinary editor edit for the replacement, preserving surrounding
+    /// SQL, the editor's undo history and the normal file-change handling.
+    pub fn accept(self, editor: &mut Content, index: Option<usize>) -> Option<(text_editor::Action, bool)> {
+        let item = self.items.get(index.unwrap_or(self.selected))?;
+        let mut insert = item.insert.clone();
+        let Position { line, column } = self.replace.position;
+        let current = editor.line(line)?;
+        let tail = current.text.get(column..)?;
+        let function = item.kind == Kind::Function && !tail.trim_start().starts_with('(');
+        if function {
+            insert.push_str("()");
+        } else if self.replace.selection.is_none()
+            && tail.starts_with(|c: char| c.is_alphabetic() || c == '_')
+        {
+            insert.push(' ');
+        }
+        editor.move_to(self.replace);
+        Some((
+            text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(insert))),
+            function,
+        ))
+    }
+}

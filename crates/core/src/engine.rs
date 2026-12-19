@@ -16,7 +16,8 @@ use tokio_util::sync::CancellationToken;
 use crate::config::{ConnectionConfig, DriverKind};
 use crate::driver::{self, DatabaseDriver};
 use crate::error::DbError;
-use crate::export;
+use crate::export::{self, ExportFormat};
+use crate::import::{self, ImportPlan, ImportProgress};
 use crate::query::{QueryCursor, QueryOptions};
 use crate::sample;
 use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableRef};
@@ -38,6 +39,10 @@ pub enum Request {
     /// Lists tables again (e.g. after running DDL).
     RefreshTables,
     LoadColumns(TableRef),
+    ApplyEdits {
+        id: QueryId,
+        plan: Arc<crate::edits::EditPlan>,
+    },
     /// Runs `sql`; the first page is sent automatically. Queries are
     /// independent: several can be open at once (one per editor tab).
     Execute {
@@ -56,10 +61,19 @@ pub enum Request {
     Release {
         id: QueryId,
     },
-    /// Writes `loaded` rows plus the rest of query `id` (if still open) to CSV.
-    ExportCsv {
+    /// Imports a CSV file as planned, in one transaction. Reports
+    /// [`Event::ImportProgress`], then `ImportFinished`, `ImportFailed` or
+    /// `ImportCancelled`. [`Request::Cancel`] with the same id stops it.
+    Import {
+        id: QueryId,
+        plan: ImportPlan,
+    },
+    /// Writes `loaded` rows plus the rest of query `id` (if still open) to
+    /// `path` in `format`, reporting [`Event::ExportProgress`] as it goes.
+    Export {
         id: QueryId,
         path: PathBuf,
+        format: ExportFormat,
         columns: Arc<[ColumnMeta]>,
         loaded: Arc<Vec<Row>>,
     },
@@ -67,6 +81,10 @@ pub enum Request {
 
 #[derive(Debug, Clone)]
 pub enum Event {
+    EditsApplied {
+        id: QueryId,
+        result: Result<(), String>,
+    },
     Connected {
         kind: DriverKind,
         label: String,
@@ -101,6 +119,28 @@ pub enum Event {
         error: String,
     },
     QueryCancelled {
+        id: QueryId,
+    },
+    /// Rows of export `id` written so far.
+    ExportProgress {
+        id: QueryId,
+        rows_written: u64,
+    },
+    ImportProgress {
+        id: QueryId,
+        progress: ImportProgress,
+    },
+    ImportFinished {
+        id: QueryId,
+        table: TableRef,
+        rows: u64,
+    },
+    /// Nothing was imported: the transaction was rolled back.
+    ImportFailed {
+        id: QueryId,
+        error: String,
+    },
+    ImportCancelled {
         id: QueryId,
     },
     ExportFinished {
@@ -144,6 +184,7 @@ pub fn spawn(page_size: usize) -> (EngineHandle, mpsc::UnboundedReceiver<Event>)
         driver: None,
         generation: 0,
         active: HashMap::new(),
+        imports: HashMap::new(),
     };
     tokio::spawn(engine.run(request_rx));
     (EngineHandle { requests: request_tx }, event_rx)
@@ -163,7 +204,12 @@ enum Internal {
         result: Result<(Arc<dyn DatabaseDriver>, Vec<TableInfo>), DbError>,
     },
     /// Query `id` delivered its last page, failed, or was drained by an export.
-    QueryFinished { id: QueryId },
+    QueryFinished {
+        id: QueryId,
+    },
+    ImportDone {
+        id: QueryId,
+    },
 }
 
 type InternalSender = mpsc::UnboundedSender<Internal>;
@@ -176,6 +222,8 @@ struct Engine {
     generation: u64,
     /// Open queries, kept so that pages can be fetched on demand.
     active: HashMap<QueryId, ActiveQuery>,
+    /// Running imports, to cancel them.
+    imports: HashMap<QueryId, CancellationToken>,
 }
 
 impl Engine {
@@ -206,6 +254,24 @@ impl Engine {
             }
             Request::RefreshTables => self.refresh_tables(),
             Request::LoadColumns(table) => self.load_columns(table),
+            Request::ApplyEdits { id, plan } => {
+                // Release the preview's read lock before writing to SQLite.
+                if let Some(active) = self.active.remove(&id) {
+                    active.cancel.cancel();
+                }
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => driver.apply_edits(&plan).await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::EditsApplied {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
             Request::Execute { id, sql } => self.execute(id, sql, internal.clone()),
             Request::FetchMore { id } => {
                 if let Some(active) = self.active.get(&id) {
@@ -217,6 +283,13 @@ impl Engine {
                     ));
                 }
             }
+            Request::Cancel { id } if self.imports.contains_key(&id) => {
+                // The import task reports `ImportCancelled` once rolled back.
+                if let Some(cancel) = self.imports.get(&id) {
+                    cancel.cancel();
+                }
+            }
+            Request::Import { id, plan } => self.import(id, plan, internal.clone()),
             Request::Cancel { id } => {
                 if let Some(active) = self.active.remove(&id) {
                     active.cancel.cancel();
@@ -228,33 +301,39 @@ impl Engine {
                     active.cancel.cancel();
                 }
             }
-            Request::ExportCsv {
+            Request::Export {
                 id,
                 path,
+                format,
                 columns,
                 loaded,
             } => {
                 let cursor = self.active.get(&id).map(|active| Arc::clone(&active.cursor));
                 let events = self.events.clone();
+                let progress_events = self.events.clone();
+                let progress = move |rows_written| {
+                    let _ = progress_events.send(Event::ExportProgress { id, rows_written });
+                };
                 let internal = internal.clone();
                 tokio::spawn(async move {
-                    let event = match export::export_csv(path.clone(), columns, loaded, cursor).await {
-                        Ok(summary) => {
-                            if summary.cursor_drained {
-                                let _ = internal.send(Internal::QueryFinished { id });
+                    let event =
+                        match export::export(path.clone(), format, columns, loaded, cursor, progress).await {
+                            Ok(summary) => {
+                                if summary.cursor_drained {
+                                    let _ = internal.send(Internal::QueryFinished { id });
+                                }
+                                Event::ExportFinished {
+                                    id,
+                                    path,
+                                    rows_written: summary.rows_written,
+                                    cursor_drained: summary.cursor_drained,
+                                }
                             }
-                            Event::ExportFinished {
+                            Err(error) => Event::ExportFailed {
                                 id,
-                                path,
-                                rows_written: summary.rows_written,
-                                cursor_drained: summary.cursor_drained,
-                            }
-                        }
-                        Err(error) => Event::ExportFailed {
-                            id,
-                            error: error.to_string(),
-                        },
-                    };
+                                error: error.to_string(),
+                            },
+                        };
                     let _ = events.send(event);
                 });
             }
@@ -282,6 +361,9 @@ impl Engine {
                     }
                     Err(error) => self.emit(Event::ConnectFailed(error.to_string())),
                 }
+            }
+            Internal::ImportDone { id } => {
+                self.imports.remove(&id);
             }
             Internal::QueryFinished { id } => {
                 // Finished: nothing left to cancel, just free the cursor.
@@ -393,9 +475,42 @@ impl Engine {
         self.active.insert(id, ActiveQuery { cursor, cancel });
     }
 
+    fn import(&mut self, id: QueryId, plan: ImportPlan, internal: InternalSender) {
+        let Some(driver) = self.driver.clone() else {
+            self.emit(Event::ImportFailed {
+                id,
+                error: DbError::NotConnected.to_string(),
+            });
+            return;
+        };
+        let cancel = CancellationToken::new();
+        self.imports.insert(id, cancel.clone());
+        let events = self.events.clone();
+        let progress_events = self.events.clone();
+        tokio::spawn(async move {
+            let table = plan.table.clone();
+            let progress = move |progress| {
+                let _ = progress_events.send(Event::ImportProgress { id, progress });
+            };
+            let event = match import::import_csv(driver, plan, cancel, progress).await {
+                Ok(rows) => Event::ImportFinished { id, table, rows },
+                Err(DbError::Cancelled) => Event::ImportCancelled { id },
+                Err(error) => Event::ImportFailed {
+                    id,
+                    error: error.to_string(),
+                },
+            };
+            let _ = internal.send(Internal::ImportDone { id });
+            let _ = events.send(event);
+        });
+    }
+
     fn cancel_all(&mut self) {
         for (_, active) in self.active.drain() {
             active.cancel.cancel();
+        }
+        for (_, cancel) in self.imports.drain() {
+            cancel.cancel();
         }
     }
 

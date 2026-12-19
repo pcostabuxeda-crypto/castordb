@@ -1,12 +1,14 @@
 //! Left panel: saved connections, the connection form and the schema tree
 //! (tables → columns).
 
-use castordb_core::{ColumnInfo, DriverKind, TableInfo, TableKind};
-use iced::widget::{button, column, container, row, rule, scrollable, space, text, Column};
-use iced::{Element, Fill, Font, Padding};
+use castordb_core::{ColumnInfo, DriverKind, TableInfo, TableKind, TableRef};
+use iced::widget::{button, column, container, row, scrollable, space, text, text_input, Column};
+use iced::{Element, Fill, Padding};
 
 use crate::app::Message;
 use crate::connection_form::ConnectionForm;
+use crate::design::{self as ui, Icon};
+use crate::history::History;
 use crate::profiles::Profile;
 
 const SAVED_LIST_MAX_HEIGHT: f32 = 180.0;
@@ -15,7 +17,7 @@ const SAVED_LIST_MAX_HEIGHT: f32 = 180.0;
 pub enum ConnectionState {
     Disconnected,
     Connecting,
-    Connected { label: String },
+    Connected { label: String, kind: DriverKind },
 }
 
 #[derive(Debug, Clone)]
@@ -51,73 +53,113 @@ pub struct SidebarView<'a> {
     pub form_open: bool,
     pub state: &'a ConnectionState,
     pub tables: &'a [TableNode],
+    pub filter: &'a str,
+    pub preview: Option<&'a TableRef>,
+    pub history: &'a History,
+    /// Show the query history instead of connections and the explorer.
+    pub history_open: bool,
 }
 
 impl<'a> SidebarView<'a> {
     pub fn view(self) -> Element<'a, Message> {
         let busy = matches!(self.state, ConnectionState::Connecting);
-        let connected = matches!(self.state, ConnectionState::Connected { .. });
-
-        let header = row![
-            text("Connections").size(16).width(Fill),
-            button(text("New").size(12))
-                .style(button::secondary)
-                .on_press(Message::NewProfile),
+        let brand = container(
+            row![ui::logo(29.0), text("CastorDB").size(17).font(ui::BOLD),]
+                .align_y(iced::Center)
+                .spacing(9),
+        )
+        .padding([0, 14])
+        .align_y(iced::Center)
+        .height(44);
+        let mut content = column![row![
+            ui::heading("CONNECTIONS").width(Fill),
+            ui::tool(Icon::Plus, "New connection", Message::NewProfile),
+            ui::tool(
+                Icon::Settings,
+                "Toggle connection settings",
+                Message::ToggleConnectionForm
+            ),
         ]
-        .align_y(iced::Center);
+        .align_y(iced::Center)
+        .spacing(4)]
+        .spacing(12);
 
-        let form: Element<'a, Message> = if self.form_open {
-            self.form.view(busy)
+        if !self.profiles.is_empty() {
+            content = content.push(self.saved_list());
+        }
+        if self.form_open {
+            content = content.push(self.form.view(busy));
+        }
+        if let ConnectionState::Connected { label, .. } = self.state {
+            let session = row![
+                Icon::Database.draw(17.0, ui::ACCENT),
+                text(label).size(13).width(Fill),
+                ui::tool(Icon::Refresh, "Refresh schema", Message::RefreshTables),
+                ui::tool(Icon::Disconnect, "Disconnect", Message::Disconnect)
+            ]
+            .spacing(6)
+            .align_y(iced::Center);
+            content = content
+                .push(session)
+                .push(ui::divider())
+                .push(
+                    row![
+                        ui::heading("EXPLORER").width(Fill),
+                        text(format!("{} objects", self.tables.len()))
+                            .size(12)
+                            .color(ui::MUTED)
+                    ]
+                    .align_y(iced::Center),
+                )
+                .push(
+                    text_input("Filter tables and views", self.filter)
+                        .style(ui::input)
+                        .size(13)
+                        .padding(8)
+                        .on_input(Message::FilterTables),
+                )
+                .push(table_tree(self.tables, self.filter, self.preview));
+        } else if !self.form_open {
+            content = content.push(ui::action(Icon::Plus, "New connection", Message::NewProfile));
+        }
+
+        let panels = row![
+            panel_button(
+                Icon::Database,
+                "Explorer",
+                !self.history_open,
+                Message::ShowHistory(false)
+            ),
+            panel_button(
+                Icon::Clock,
+                "History",
+                self.history_open,
+                Message::ShowHistory(true)
+            ),
+        ]
+        .spacing(6);
+        let body: Element<'a, Message> = if self.history_open {
+            self.history.view()
         } else {
-            button(text("Show connection settings").size(12))
-                .style(button::text)
-                .padding([2, 0])
-                .on_press(Message::ToggleConnectionForm)
-                .into()
+            content.into()
         };
 
-        let status = match self.state {
-            ConnectionState::Disconnected => text("Not connected").size(12),
-            ConnectionState::Connecting => text("Connecting…").size(12),
-            ConnectionState::Connected { label } => text(format!("● {label}")).size(12),
-        };
-        let session = row![
-            status.width(Fill),
-            button(text("Refresh").size(12))
-                .style(button::secondary)
-                .on_press_maybe(connected.then_some(Message::RefreshTables)),
-            button(text("Disconnect").size(12))
-                .style(button::secondary)
-                .on_press_maybe(connected.then_some(Message::Disconnect)),
-        ]
-        .spacing(4)
-        .align_y(iced::Center);
-
-        let sample = button(text("Open sample SQLite DB").size(12))
-            .style(button::secondary)
-            .width(Fill)
-            .on_press_maybe((!busy).then_some(Message::OpenSample));
-
+        let sample = ui::action(Icon::Database, "Open sample SQLite DB", Message::OpenSample)
+            .on_press_maybe((!busy).then_some(Message::OpenSample))
+            .width(Fill);
         column![
-            header,
-            sample,
-            self.saved_list(),
-            form,
-            session,
-            rule::horizontal(1),
-            scrollable(table_tree(self.tables)).height(Fill),
+            brand,
+            ui::divider(),
+            container(panels).padding([8, 14]),
+            ui::divider(),
+            scrollable(container(body).padding([12, 14]).width(Fill)).height(Fill),
+            ui::divider(),
+            container(sample).padding(8)
         ]
-        .spacing(10)
-        .padding(10)
         .into()
     }
 
     fn saved_list(&self) -> Element<'a, Message> {
-        if self.profiles.is_empty() {
-            return text("No saved connections yet. Fill in the form and press Save.")
-                .size(11)
-                .into();
-        }
         let selected = self.form.profile_id.as_deref();
         let list = self
             .profiles
@@ -131,14 +173,16 @@ impl<'a> SidebarView<'a> {
                 let open = button(
                     column![
                         text(profile.name.as_str()).size(13),
-                        text(format!("{kind} · {}", profile.detail())).size(10),
+                        text(format!("{kind} · {}", profile.detail()))
+                            .size(11)
+                            .color(ui::MUTED),
                     ]
                     .spacing(1),
                 )
                 .style(if selected == Some(id) {
-                    button::subtle
+                    ui::selected
                 } else {
-                    button::text
+                    ui::quiet
                 })
                 .padding([3, 6])
                 .width(Fill)
@@ -150,19 +194,23 @@ impl<'a> SidebarView<'a> {
                             .style(button::danger)
                             .on_press(Message::ConfirmDeleteProfile(profile.id.clone())),
                         button(text("Keep").size(11))
-                            .style(button::secondary)
+                            .style(ui::secondary)
                             .on_press(Message::CancelDeleteProfile),
                     ]
                     .spacing(2)
                     .into()
                 } else {
                     row![
-                        button(text("Edit").size(11))
-                            .style(button::text)
-                            .on_press(Message::ProfileEdit(profile.id.clone())),
-                        button(text("x").size(11))
-                            .style(button::text)
-                            .on_press(Message::DeleteProfile(profile.id.clone())),
+                        ui::tool(
+                            Icon::Edit,
+                            "Edit connection",
+                            Message::ProfileEdit(profile.id.clone())
+                        ),
+                        ui::tool(
+                            Icon::Trash,
+                            "Delete connection",
+                            Message::DeleteProfile(profile.id.clone())
+                        ),
                     ]
                     .into()
                 };
@@ -174,36 +222,55 @@ impl<'a> SidebarView<'a> {
     }
 }
 
-fn table_tree(tables: &[TableNode]) -> Element<'_, Message> {
-    if tables.is_empty() {
-        return space().into();
-    }
-    let hint = text("Click a table to preview its rows; + shows its columns.").size(11);
-    let mut list = Column::new().spacing(1).padding([0, 4]).push(hint);
+fn table_tree<'a>(tables: &'a [TableNode], filter: &str, preview: Option<&TableRef>) -> Element<'a, Message> {
+    let mut list = Column::new().spacing(1);
+    let query = filter.trim().to_lowercase();
+    let mut matches = 0;
     for (index, node) in tables.iter().enumerate() {
-        let marker = if node.expanded { "-" } else { "+" };
-        let suffix = match node.info.kind {
-            TableKind::View => "  (view)",
-            TableKind::Table => "",
+        let name = node.info.table.display_name();
+        if !name.to_lowercase().contains(&query) {
+            continue;
+        }
+        matches += 1;
+        let active = preview == Some(&node.info.table);
+        let arrow = if node.expanded { Icon::Down } else { Icon::Right };
+        let (icon, color) = match node.info.kind {
+            TableKind::View => (Icon::View, ui::ORANGE),
+            TableKind::Table => (Icon::Table, ui::BLUE),
         };
-        let expand = button(text(marker).size(13).font(Font::MONOSPACE))
-            .style(button::text)
-            .padding([2, 4])
+        let expand = button(arrow.draw(15.0, ui::MUTED))
+            .style(ui::quiet)
+            .padding([6, 3])
             .on_press(Message::ToggleTable(index));
-        let open = button(text(format!("{}{suffix}", node.info.table.display_name())).size(13))
-            .style(button::text)
-            .padding([2, 4])
-            .width(Fill)
-            .on_press(Message::OpenTable(index));
+        let open = button(
+            row![icon.draw(16.0, color), text(name).size(13)]
+                .spacing(9)
+                .align_y(iced::Center),
+        )
+        .style(if active { ui::selected } else { ui::quiet })
+        .padding([6, 6])
+        .width(Fill)
+        .on_press(Message::OpenTable(index));
         list = list.push(row![expand, open].align_y(iced::Center));
         if node.expanded {
             list = list.push(container(columns_view(&node.columns)).padding(Padding {
                 top: 0.0,
                 right: 0.0,
                 bottom: 4.0,
-                left: 20.0,
+                left: 32.0,
             }));
         }
+    }
+    if matches == 0 {
+        list = list.push(
+            text(if tables.is_empty() {
+                "No tables or views"
+            } else {
+                "No matching objects"
+            })
+            .size(13)
+            .color(ui::MUTED),
+        );
     }
     list.into()
 }
@@ -216,16 +283,41 @@ fn columns_view(state: &ColumnsState) -> Element<'_, Message> {
         ColumnsState::Loaded(columns) => columns
             .iter()
             .fold(Column::new().spacing(1), |list, column| {
-                let pk = if column.primary_key { " pk" } else { "" };
+                let marker: Element<'_, Message> = if column.primary_key {
+                    Icon::Key.draw(13.0, ui::ORANGE).into()
+                } else {
+                    space().width(13).into()
+                };
                 let null = if column.nullable { "" } else { " not null" };
                 list.push(
                     row![
+                        marker,
                         text(column.name.as_str()).size(12).width(Fill),
-                        text(format!("{}{null}{pk}", column.data_type.to_lowercase())).size(11),
+                        text(format!("{}{null}", column.data_type.to_lowercase()))
+                            .size(11)
+                            .color(ui::MUTED),
                     ]
-                    .spacing(6),
+                    .spacing(6)
+                    .align_y(iced::Center)
+                    .padding([3, 0]),
                 )
             })
             .into(),
     }
+}
+
+fn panel_button(icon: Icon, label: &str, active: bool, message: Message) -> Element<'_, Message> {
+    button(
+        row![
+            icon.draw(15.0, if active { ui::ACCENT } else { ui::SOFT }),
+            text(label).size(13)
+        ]
+        .spacing(7)
+        .align_y(iced::Center),
+    )
+    .padding([5, 10])
+    .width(Fill)
+    .style(if active { ui::selected } else { ui::quiet })
+    .on_press(message)
+    .into()
 }

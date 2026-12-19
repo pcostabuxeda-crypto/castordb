@@ -2,13 +2,21 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod completion;
 mod connection_form;
+mod design;
+mod editing;
 mod editor;
+mod filters;
 mod grid;
 mod highlighter;
+mod history;
+mod import_wizard;
+mod inspector;
 mod profiles;
 mod query_tab;
 mod sidebar;
+mod welcome;
 
 use app::App;
 
@@ -17,7 +25,12 @@ fn main() -> iced::Result {
         .title(App::title)
         .subscription(App::subscription)
         .theme(App::theme)
-        .window_size((1200.0, 720.0))
+        .window(iced::window::Settings {
+            exit_on_close_request: false,
+            size: iced::Size::new(1240.0, 780.0),
+            min_size: Some(iced::Size::new(820.0, 540.0)),
+            ..Default::default()
+        })
         .antialiasing(true)
         .run()
 }

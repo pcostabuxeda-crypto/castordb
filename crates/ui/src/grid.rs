@@ -5,8 +5,11 @@
 //! and below with two empty spacers of the right height. Rendering cost is
 //! therefore independent of how many rows are loaded.
 
+mod grip;
+
 use std::sync::Arc;
 
+use castordb_core::browse::{Browse, Sort};
 use castordb_core::{ColumnMeta, Page, Row as DataRow};
 use iced::alignment::Vertical;
 use iced::font::{Style, Weight};
@@ -14,19 +17,23 @@ use iced::widget::operation::scroll_to;
 use iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, mouse_area, space, text, Column, Id, Row, Scrollable};
-use iced::{Border, Element, Fill, Font, Task, Theme};
+use iced::{Border, Element, Fill, Font, Task};
 
 use crate::app::Message;
+use crate::design as ui;
+use crate::editing::{self, Editing, Target};
+use crate::filters::{self, Action};
+use crate::inspector::Inspector;
 
-const ROW_HEIGHT: f32 = 24.0;
-const HEADER_HEIGHT: f32 = 38.0;
+const ROW_HEIGHT: f32 = 29.0;
+const HEADER_HEIGHT: f32 = 45.0;
 const ROW_NUMBER_WIDTH: f32 = 60.0;
 const OVERSCAN_ROWS: usize = 8;
 /// Characters shown per cell; the full value is still copied to the clipboard.
 const PREVIEW_CHARS: usize = 120;
 /// Start fetching the next page when fewer rows than this remain below the viewport.
 const PREFETCH_ROWS: usize = 100;
-const MIN_COLUMN_WIDTH: f32 = 64.0;
+const MIN_COLUMN_WIDTH: f32 = 96.0;
 const MAX_COLUMN_WIDTH: f32 = 360.0;
 const CHAR_WIDTH: f32 = 7.5;
 const WIDTH_SAMPLE_ROWS: usize = 200;
@@ -63,8 +70,11 @@ fn body_id() -> Id {
 pub struct ResultGrid {
     columns: Arc<[ColumnMeta]>,
     widths: Vec<f32>,
+    manual: Option<(Arc<[ColumnMeta]>, Vec<f32>)>,
+    inspector: Option<Inspector>,
     /// Shared so that a CSV export can read the loaded rows without copying.
     rows: Arc<Vec<DataRow>>,
+    local: Option<(Browse, Vec<usize>)>,
     has_more: bool,
     loading: bool,
     scroll_x: f32,
@@ -89,7 +99,10 @@ impl Default for ResultGrid {
         Self {
             columns: Arc::from(Vec::new()),
             widths: Vec::new(),
+            manual: None,
+            inspector: None,
             rows: Arc::new(Vec::new()),
+            local: None,
             has_more: false,
             loading: false,
             scroll_x: 0.0,
@@ -105,6 +118,7 @@ impl ResultGrid {
     pub fn reset(&mut self) -> Task<Message> {
         *self = Self {
             viewport_height: self.viewport_height,
+            manual: self.manual.take(),
             loading: true,
             ..Self::default()
         };
@@ -116,15 +130,40 @@ impl ResultGrid {
 
     pub fn append(&mut self, page: Page) {
         if self.columns.is_empty() && !page.columns.is_empty() {
+            if self
+                .manual
+                .as_ref()
+                .is_some_and(|(columns, _)| columns != &page.columns)
+            {
+                self.manual = None;
+            }
             self.widths = column_widths(&page.columns, &page.rows);
             self.columns = page.columns;
         }
         if !page.rows.is_empty() {
             // Only clones if an export is still reading the previous rows.
             Arc::make_mut(&mut self.rows).extend(page.rows);
+            if let Some((view, indices)) = &mut self.local {
+                *indices = filters::project(&self.rows, view);
+            }
         }
         self.has_more = !page.done;
         self.loading = false;
+    }
+
+    pub fn apply_local(&mut self, view: &Browse) -> Task<Message> {
+        self.local = (view.filtered() || view.sort.is_some())
+            .then(|| (view.clone(), filters::project(&self.rows, view)));
+        self.selected = None;
+        self.inspector = None;
+        self.scroll_y = 0.0;
+        self.restore_scroll()
+    }
+
+    pub fn visible_count(&self) -> usize {
+        self.local
+            .as_ref()
+            .map_or(self.rows.len(), |(_, indices)| indices.len())
     }
 
     pub fn stop_loading(&mut self) {
@@ -143,7 +182,7 @@ impl ResultGrid {
             return false;
         }
         let (_, last_visible) = self.visible_range();
-        if self.rows.len().saturating_sub(last_visible) <= PREFETCH_ROWS {
+        if self.visible_count().saturating_sub(last_visible) <= PREFETCH_ROWS {
             self.loading = true;
             true
         } else {
@@ -204,6 +243,56 @@ impl ResultGrid {
 
     pub fn select(&mut self, selection: Selection) {
         self.selected = Some(selection);
+        if self.inspector.is_some() {
+            self.inspector = Some(Inspector::new(self.selected, &self.rows));
+        }
+    }
+
+    pub fn inspect(&mut self, open: bool) -> Task<Message> {
+        if open {
+            self.inspector
+                .get_or_insert_with(|| Inspector::new(self.selected, &self.rows));
+            Inspector::scroll_top()
+        } else {
+            self.inspector = None;
+            Task::none()
+        }
+    }
+
+    pub fn inspecting(&self) -> bool {
+        self.inspector.is_some()
+    }
+
+    pub fn show_raw(&mut self, raw: bool) -> Task<Message> {
+        if let Some(inspector) = &mut self.inspector {
+            inspector.raw = raw;
+        }
+        Inspector::scroll_top()
+    }
+
+    pub fn resize(&mut self, index: usize, width: f32, extra: f32) {
+        if index >= self.widths.len() {
+            return;
+        }
+        // Freeze the displayed widths on the first drag. Re-distributing spare
+        // space while dragging would move the handle away from the pointer.
+        let (_, widths) = self.manual.get_or_insert_with(|| {
+            (
+                Arc::clone(&self.columns),
+                self.widths.iter().map(|w| w + extra).collect(),
+            )
+        });
+        widths[index] = width.clamp(MIN_COLUMN_WIDTH, 2048.0);
+    }
+
+    pub fn auto_fit(&mut self) -> Task<Message> {
+        self.manual = None;
+        self.scroll_x = 0.0;
+        self.restore_scroll()
+    }
+
+    fn widths(&self) -> &[f32] {
+        self.manual.as_ref().map_or(&self.widths, |(_, widths)| widths)
     }
 
     /// Text for the clipboard: a cell's full value, or a row as
@@ -245,29 +334,89 @@ impl ResultGrid {
     fn visible_range(&self) -> (usize, usize) {
         let first = (self.scroll_y / ROW_HEIGHT).floor().max(0.0) as usize;
         let count = (self.viewport_height / ROW_HEIGHT).ceil().max(0.0) as usize;
-        let start = first.saturating_sub(OVERSCAN_ROWS).min(self.rows.len());
-        let end = (first + count + OVERSCAN_ROWS).min(self.rows.len());
+        let start = first.saturating_sub(OVERSCAN_ROWS).min(self.visible_count());
+        let end = (first + count + OVERSCAN_ROWS).min(self.visible_count());
         (start, end)
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
-        if self.columns.is_empty() {
-            return container(text("No result set").size(13))
-                .padding(12)
-                .width(Fill)
-                .height(Fill)
-                .into();
-        }
+    pub fn view(&self, sort: Option<Sort>) -> Element<'_, Message> {
+        iced::widget::responsive(move |size| {
+            // Keep the grid at the same widget-tree position when toggling
+            // the inspector, preserving the virtual viewport and sticky header.
+            let detail = if self.inspecting() {
+                (size.width * 0.36).clamp(246.0, 480.0)
+            } else {
+                0.0
+            };
+            let grid = self.view_at_width((size.width - detail).max(0.0), sort, None);
+            let mut layout = iced::widget::row![container(grid).width(Fill).height(Fill).clip(true)];
+            if let Some(inspector) = &self.inspector {
+                layout = layout
+                    .push(
+                        container(space())
+                            .width(1)
+                            .height(Fill)
+                            .style(ui::surface(ui::LINE)),
+                    )
+                    .push(
+                        container(inspector.view(self.selected, &self.columns, &self.rows))
+                            .width(detail - 1.0)
+                            .height(Fill),
+                    );
+            }
+            layout.into()
+        })
+        .into()
+    }
 
-        let total_width = ROW_NUMBER_WIDTH + self.widths.iter().sum::<f32>();
+    /// The grid in table-edit mode: no inspector, double-click edits.
+    pub fn edit_view<'a>(&'a self, editing: &'a Editing) -> Element<'a, Message> {
+        iced::widget::responsive(move |size| self.view_at_width(size.width, None, Some(editing))).into()
+    }
+
+    fn view_at_width<'a>(
+        &'a self,
+        available: f32,
+        sort: Option<Sort>,
+        editing: Option<&'a Editing>,
+    ) -> Element<'a, Message> {
+        let natural = ROW_NUMBER_WIDTH + self.widths().iter().sum::<f32>();
+        let extra = if self.manual.is_some() {
+            0.0
+        } else {
+            (available - natural).max(0.0) / self.widths.len().max(1) as f32
+        };
+        let total_width = natural.max(available);
 
         let header = self
             .columns
             .iter()
-            .zip(&self.widths)
+            .zip(self.widths())
+            .enumerate()
             .fold(
                 Row::new().push(header_cell("#", "", ROW_NUMBER_WIDTH)),
-                |row, (column, width)| row.push(header_cell(&column.name, &column.type_name, *width)),
+                |row, (index, (column, width))| {
+                    let arrow = match sort.filter(|sort| sort.column == index) {
+                        Some(sort) if sort.descending => "↓ ",
+                        Some(_) => "↑ ",
+                        None => "",
+                    };
+                    let label = format!("{arrow}{}", column.name);
+                    let kind = if column.type_name.eq_ignore_ascii_case("null") {
+                        "dynamic"
+                    } else {
+                        &column.type_name
+                    };
+                    if editing.is_some() {
+                        return row.push(header_cell(label, kind, width + extra));
+                    }
+                    row.push(
+                        mouse_area(header_cell(label, kind, width + extra - grip::WIDTH))
+                            .interaction(iced::mouse::Interaction::Pointer)
+                            .on_press(Message::Filter(Action::Sort(index))),
+                    )
+                    .push(grip::grip(index, width + extra, extra))
+                },
             )
             .width(total_width)
             .height(HEADER_HEIGHT);
@@ -277,14 +426,18 @@ impl ResultGrid {
             .id(header_id())
             .direction(Direction::Horizontal(Scrollbar::new().width(0).scroller_width(0)));
 
+        if self.visible_count() == 0 {
+            let empty = container(text("No rows to display").size(14).color(ui::MUTED)).center(Fill);
+            return column![header, empty].into();
+        }
         let (start, end) = self.visible_range();
         let mut body = Column::new()
             .width(total_width)
             .push(space().height(start as f32 * ROW_HEIGHT));
         for index in start..end {
-            body = body.push(self.row_view(index));
+            body = body.push(self.row_view(index, extra, editing));
         }
-        body = body.push(space().height((self.rows.len() - end) as f32 * ROW_HEIGHT));
+        body = body.push(space().height((self.visible_count() - end) as f32 * ROW_HEIGHT));
 
         let body = Scrollable::new(body)
             .id(body_id())
@@ -299,14 +452,23 @@ impl ResultGrid {
         column![header, body].into()
     }
 
-    fn row_view(&self, index: usize) -> Element<'_, Message> {
+    fn row_view<'a>(
+        &'a self,
+        position: usize,
+        extra: f32,
+        editing: Option<&'a Editing>,
+    ) -> Element<'a, Message> {
+        let index = self
+            .local
+            .as_ref()
+            .map_or(position, |(_, indices)| indices[position]);
         let Some(values) = self.rows.get(index) else {
             return space().height(ROW_HEIGHT).into();
         };
-        let striped = index % 2 == 1;
+        let striped = position % 2 == 1;
         let row_selected = self.selected == Some(Selection::Row(index));
         let number = mouse_area(cell(
-            text((index + 1).to_string()).size(12),
+            text((position + 1).to_string()).size(12),
             ROW_NUMBER_WIDTH,
             if row_selected {
                 CellStyle::Selected
@@ -315,13 +477,25 @@ impl ResultGrid {
             },
         ))
         .on_press(Message::GridSelect(Selection::Row(index)));
+        // In table-edit mode a double-click edits; the inspector is for browsing.
+        let number = if editing.is_some() {
+            number
+        } else {
+            number.on_double_click(Message::OpenInspector)
+        };
         values
             .iter()
-            .zip(&self.widths)
+            .zip(self.widths())
             .enumerate()
             .fold(Row::new().push(number), |row, (column, (value, width))| {
                 let selection = Selection::Cell { row: index, column };
-                let style = if row_selected || self.selected == Some(selection) {
+                let change = editing.and_then(|e| e.changed(index, column));
+                let value = change.unwrap_or(value);
+                let style = if editing.is_some_and(|e| e.deleted(index)) {
+                    CellStyle::Deleted
+                } else if change.is_some() {
+                    CellStyle::Pending
+                } else if row_selected || self.selected == Some(selection) {
                     CellStyle::Selected
                 } else if value.is_null() {
                     CellStyle::Null
@@ -334,7 +508,16 @@ impl ResultGrid {
                 if value.is_null() {
                     content = content.font(ITALIC);
                 }
-                row.push(mouse_area(cell(content, *width, style)).on_press(Message::GridSelect(selection)))
+                let area =
+                    mouse_area(cell(content, width + extra, style)).on_press(Message::GridSelect(selection));
+                if editing.is_some() {
+                    row.push(area.on_double_click(Message::Edit(editing::Action::Select(
+                        Target::Existing(index),
+                        column,
+                    ))))
+                } else {
+                    row.push(area.on_double_click(Message::OpenInspector))
+                }
             })
             .height(ROW_HEIGHT)
             .into()
@@ -343,6 +526,8 @@ impl ResultGrid {
 
 #[derive(Debug, Clone, Copy)]
 enum CellStyle {
+    Pending,
+    Deleted,
     Normal { striped: bool },
     Null,
     Selected,
@@ -353,30 +538,27 @@ fn cell<'a>(content: impl Into<Element<'a, Message>>, width: f32, style: CellSty
     container(content)
         .width(width)
         .height(ROW_HEIGHT)
-        .padding([0, 6])
+        .padding([0, 12])
         .align_y(Vertical::Center)
         .clip(true)
-        .style(move |theme: &Theme| {
-            let palette = theme.extended_palette();
-            let stripe = palette.background.weak.color.scale_alpha(0.35);
+        .style(move |_| {
             let (background, text_color) = match style {
-                CellStyle::Normal { striped } => (striped.then_some(stripe), None),
-                // NULL: muted italic text on a faint tint, never mistaken for the string "NULL".
-                CellStyle::Null => (
-                    Some(palette.secondary.weak.color.scale_alpha(0.25)),
-                    Some(palette.background.strong.color),
-                ),
-                CellStyle::Selected => (Some(palette.primary.weak.color), Some(palette.primary.weak.text)),
-                CellStyle::RowNumber => (
-                    Some(palette.background.weak.color),
-                    Some(palette.background.strong.text),
-                ),
+                CellStyle::Normal { striped } => (if striped { ui::PANEL } else { ui::BASE }, ui::TEXT),
+                CellStyle::Null => (iced::color!(0x242332), iced::color!(0xc9aedc)),
+                CellStyle::Selected => (ui::TINT, ui::ACCENT),
+                CellStyle::Pending => (iced::color!(0x3e3027), ui::ORANGE),
+                CellStyle::Deleted => (iced::color!(0x41232f), ui::RED),
+                CellStyle::RowNumber => (ui::PANEL, ui::MUTED),
             };
             container::Style {
-                background: background.map(Into::into),
-                text_color,
+                background: Some(background.into()),
+                text_color: Some(text_color),
                 border: Border {
-                    color: palette.background.weak.color,
+                    color: if matches!(style, CellStyle::Selected) {
+                        ui::ACCENT
+                    } else {
+                        ui::LINE
+                    },
                     width: 0.5,
                     radius: 0.0.into(),
                 },
@@ -386,30 +568,30 @@ fn cell<'a>(content: impl Into<Element<'a, Message>>, width: f32, style: CellSty
         .into()
 }
 
-fn header_cell<'a>(name: &'a str, type_name: &'a str, width: f32) -> Element<'a, Message> {
+fn header_cell(name: impl Into<String>, type_name: &str, width: f32) -> Element<'static, Message> {
     container(
         column![
-            text(name).size(13).font(BOLD).wrapping(Wrapping::None),
-            text(type_name.to_lowercase()).size(10).wrapping(Wrapping::None),
+            text(name.into()).size(13).font(BOLD).wrapping(Wrapping::None),
+            text(type_name.to_lowercase())
+                .size(11)
+                .color(ui::MUTED)
+                .wrapping(Wrapping::None),
         ]
         .spacing(1),
     )
     .width(width)
     .height(HEADER_HEIGHT)
-    .padding([2, 6])
+    .padding([2, 12])
     .align_y(Vertical::Center)
     .clip(true)
-    .style(|theme: &Theme| {
-        let palette = theme.extended_palette();
-        container::Style {
-            background: Some(palette.background.weak.color.into()),
-            border: Border {
-                color: palette.background.strong.color,
-                width: 0.5,
-                radius: 0.0.into(),
-            },
-            ..container::Style::default()
-        }
+    .style(|_| container::Style {
+        background: Some(ui::RAISED.into()),
+        border: Border {
+            color: ui::LINE,
+            width: 0.5,
+            radius: 0.0.into(),
+        },
+        ..container::Style::default()
     })
     .into()
 }
@@ -420,14 +602,14 @@ fn column_widths(columns: &[ColumnMeta], rows: &[DataRow]) -> Vec<f32> {
         .iter()
         .enumerate()
         .map(|(index, column)| {
-            let header_chars = column.name.chars().count().max(column.type_name.chars().count());
+            let header_chars = (column.name.chars().count() + 2).max(column.type_name.chars().count());
             let widest = rows
                 .iter()
                 .take(WIDTH_SAMPLE_ROWS)
                 .filter_map(|row| row.get(index))
                 .map(|value| value.preview(PREVIEW_CHARS).chars().count())
                 .fold(header_chars, usize::max);
-            (widest as f32 * CHAR_WIDTH + 16.0).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
+            (widest as f32 * CHAR_WIDTH + 32.0).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
         })
         .collect()
 }
@@ -436,6 +618,100 @@ fn column_widths(columns: &[ColumnMeta], rows: &[DataRow]) -> Vec<f32> {
 mod tests {
     use super::*;
     use castordb_core::Value;
+
+    #[test]
+    fn inspector_follows_the_source_selection_and_never_changes_copy_text() {
+        let json = format!(r#"{{ "title":"{}","id":9 }}"#, "x".repeat(200));
+        let mut grid = grid_with(vec![
+            vec![Value::Int(12), Value::Null],
+            vec![Value::Int(9), Value::Text(json.clone())],
+        ]);
+        let mut view = Browse::default();
+        view.cycle_sort(0);
+        let _ = grid.apply_local(&view);
+        let first = grid.local.as_ref().unwrap().1[0];
+        grid.select(Selection::Cell {
+            row: first,
+            column: 1,
+        });
+        let _ = grid.inspect(true);
+        assert_eq!(grid.selected_text().unwrap().0, json);
+        let _ = grid.show_raw(true);
+        assert_eq!(grid.selected_text().unwrap().0, json);
+        grid.select(Selection::Row(first));
+        assert!(grid.inspecting());
+        assert!(grid.selected_text().unwrap().0.starts_with("9\t"));
+        let _ = grid.apply_local(&Browse::default());
+        assert!(!grid.inspecting());
+        assert!(grid.selected_text().is_none());
+    }
+
+    #[test]
+    fn manual_widths_freeze_neighbours_and_follow_only_matching_columns() {
+        let mut grid = grid_with(vec![vec![Value::Int(2), Value::Null]]);
+        let columns = grid.columns.clone();
+        let auto = grid.widths().to_owned();
+        grid.resize(1, 520.0, 60.0);
+        assert_eq!(grid.widths(), [auto[0] + 60.0, 520.0]);
+        grid.resize(0, -50.0, 0.0);
+        assert_eq!(grid.widths(), [MIN_COLUMN_WIDTH, 520.0]);
+        let _ = grid.reset();
+        grid.append(Page {
+            columns,
+            rows: vec![],
+            done: true,
+            rows_affected: None,
+        });
+        assert_eq!(grid.widths()[1], 520.0);
+        let _ = grid.auto_fit();
+        assert_eq!(grid.widths(), auto);
+        grid.resize(0, 600.0, 0.0);
+        let _ = grid.reset();
+        grid.append(Page {
+            columns: Arc::from([ColumnMeta {
+                name: "another".into(),
+                type_name: "TEXT".into(),
+            }]),
+            rows: vec![],
+            done: true,
+            rows_affected: None,
+        });
+        assert_eq!(grid.widths().len(), 1);
+        assert!(grid.manual.is_none());
+    }
+
+    #[test]
+    fn filtering_then_loading_more_keeps_selection_and_original_rows() {
+        use castordb_core::browse::Operator;
+        let mut grid = grid_with(vec![
+            vec![Value::Int(10), Value::Text("Blue".into())],
+            vec![Value::Int(2), Value::Text("blue".into())],
+            vec![Value::Int(20), Value::Null],
+        ]);
+        let mut view = Browse {
+            search: "BLUE".into(),
+            column: Some(0),
+            operator: Operator::Less,
+            value: "11".into(),
+            ..Browse::default()
+        };
+        view.cycle_sort(0);
+        let _ = grid.apply_local(&view);
+        assert_eq!(grid.local.as_ref().unwrap().1, [1, 0]);
+        grid.select(Selection::Cell { row: 1, column: 0 });
+        grid.append(Page {
+            columns: grid.columns.clone(),
+            rows: vec![vec![Value::Int(1), Value::Text("blue".into())]],
+            done: true,
+            rows_affected: None,
+        });
+        assert_eq!(grid.local.as_ref().unwrap().1, [3, 1, 0]);
+        assert_eq!(grid.selected_text().unwrap().0, "2");
+        assert_eq!(grid.rows()[0][0], Value::Int(10));
+        let _ = grid.apply_local(&Browse::default());
+        assert_eq!(grid.visible_count(), 4);
+        assert!(grid.selected_text().is_none());
+    }
 
     fn grid_with(rows: Vec<DataRow>) -> ResultGrid {
         let mut grid = ResultGrid::default();

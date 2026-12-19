@@ -20,6 +20,8 @@ use castordb_core::{
 
 const ROWS: i64 = 1234;
 
+mod common;
+
 fn pg_url() -> Option<String> {
     std::env::var("CASTORDB_PG_URL")
         .ok()
@@ -41,6 +43,13 @@ macro_rules! require_pg {
 
 fn config(url: &str) -> PostgresConfig {
     PostgresConfig::from_url(url).expect("CASTORDB_PG_URL must be a valid postgres:// URL")
+}
+
+#[tokio::test]
+async fn transactional_grid_edits() {
+    let url = require_pg!();
+    let driver = fixture(&url, "castor_edit").await;
+    common::exercise_edits(driver.as_ref(), Some("castor_edit".into())).await;
 }
 
 async fn driver(url: &str) -> Arc<dyn DatabaseDriver> {
@@ -93,6 +102,38 @@ async fn fixture(url: &str, schema: &str) -> Arc<dyn DatabaseDriver> {
     let last = pages.last().expect("last page");
     assert_eq!(last.rows_affected, Some(ROWS as u64));
     driver
+}
+
+#[tokio::test]
+async fn browse_uses_qualified_names_typed_predicates_and_literal_search() {
+    use castordb_core::browse::{Browse, Operator, Sort};
+    use castordb_core::DriverKind;
+    let driver = fixture(&require_pg!(), "castor_browse").await;
+    let table = TableRef {
+        name: "people".into(),
+        schema: Some("castor_browse".into()),
+    };
+    let page = run_all(&driver, "SELECT * FROM castor_browse.people LIMIT 1", 500)
+        .await
+        .unwrap();
+    let mut view = Browse {
+        search: "PERSON 12".into(),
+        column: Some(2),
+        operator: Operator::Greater,
+        value: "615".into(),
+        sort: Some(Sort {
+            column: 0,
+            descending: true,
+        }),
+    };
+    let sql = |v: &Browse| v.sql(&table, DriverKind::Postgres, &page[0].columns).unwrap();
+    let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
+    assert_eq!(pages[0].rows.len(), 4);
+    assert_eq!(pages[0].rows[0][0], Value::Int(1234));
+    view.search = r"\' OR TRUE --".into();
+    assert!(run_all(&driver, &sql(&view), 500).await.unwrap()[0]
+        .rows
+        .is_empty());
 }
 
 #[tokio::test]
@@ -327,4 +368,124 @@ async fn cancel_stops_the_query_on_the_server() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// CSV import goes through `COPY` in one transaction: a new table gets the
+/// detected types, and a row the server rejects rolls back every row.
+#[tokio::test]
+async fn csv_import_copies_rows_and_rolls_back_on_error() {
+    use castordb_core::import::{self, ImportColumn, ImportPlan};
+    use tokio_util::sync::CancellationToken;
+
+    let url = require_pg!();
+    let schema = "csv_import";
+    let driver = driver(&url).await;
+    run_all(
+        &driver,
+        &format!(
+            "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.scores (who text NOT NULL, points integer CHECK (points < 5000));"
+        ),
+        100,
+    )
+    .await
+    .expect("setup");
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let csv = dir.path().join("people.csv");
+    let mut text = String::from("id;name;score;active;born;note\n");
+    for n in 1..=ROWS {
+        text.push_str(&format!(
+            "{n};\"person \"\"{n}\"\"\";{n}.5;{};2000-01-{:02};\n",
+            n % 2 == 0,
+            n % 28 + 1
+        ));
+    }
+    std::fs::write(&csv, &text).expect("write csv");
+    let preview = import::preview(&csv, None).expect("preview");
+    assert_eq!(preview.delimiter, b';');
+    let plan = ImportPlan {
+        path: csv.clone(),
+        delimiter: preview.delimiter,
+        has_header: preview.has_header,
+        table: TableRef {
+            schema: Some(schema.into()),
+            name: "People".into(),
+        },
+        create: true,
+        columns: (0..preview.headers.len())
+            .map(|source| ImportColumn {
+                source,
+                name: preview.headers[source].clone(),
+                kind: preview.types[source],
+            })
+            .collect(),
+    };
+    let rows = import::import_csv(
+        Arc::clone(&driver),
+        plan.clone(),
+        CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .expect("import");
+    assert_eq!(rows, ROWS as u64);
+    let pages = run_all(
+        &driver,
+        &format!(
+            r#"SELECT count(*), sum(score)::float8, count(*) FILTER (WHERE active),
+                      pg_typeof(born)::text, min(name), count(note), count(*) FILTER (WHERE note = '')
+               FROM {schema}."People" GROUP BY pg_typeof(born)"#
+        ),
+        10,
+    )
+    .await
+    .expect("check");
+    assert_eq!(
+        pages[0].rows[0],
+        [
+            Value::Int(ROWS),
+            Value::Float((1..=ROWS).map(|n| n as f64 + 0.5).sum()),
+            Value::Int(ROWS / 2),
+            Value::Text("date".into()),
+            Value::Text("person \"1\"".into()),
+            Value::Int(ROWS),
+            Value::Int(ROWS),
+        ]
+    );
+
+    // Existing table, two mapped columns; the last row breaks the CHECK.
+    std::fs::write(&csv, format!("{text}5000;late;1.5;true;2000-01-01;\n")).expect("write csv");
+    let into_scores = ImportPlan {
+        table: TableRef {
+            schema: Some(schema.into()),
+            name: "scores".into(),
+        },
+        create: false,
+        columns: vec![
+            ImportColumn {
+                source: 1,
+                name: "who".into(),
+                kind: import::ColumnType::Text,
+            },
+            ImportColumn {
+                source: 0,
+                name: "points".into(),
+                kind: import::ColumnType::Integer,
+            },
+        ],
+        ..plan
+    };
+    let error = import::import_csv(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
+        .await
+        .expect_err("check violation");
+    assert!(error.to_string().contains("scores_points_check"), "{error}");
+    let left = run_all(&driver, &format!("SELECT count(*) FROM {schema}.scores"), 10)
+        .await
+        .expect("count");
+    assert_eq!(left[0].rows[0], [Value::Int(0)]);
+
+    run_all(&driver, &format!("DROP SCHEMA {schema} CASCADE"), 10)
+        .await
+        .expect("cleanup");
 }

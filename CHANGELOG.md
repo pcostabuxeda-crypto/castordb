@@ -7,6 +7,50 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
+### Added
+
+- Double-click a cell or row number to inspect its contents in a side panel. Switch
+  between highlighted JSON and the original text. Drag header dividers to resize
+  columns or double-click a divider to restore automatic widths.
+- SQL editor suggestions for tables, columns, aliases, keywords, types and functions.
+  Press Ctrl+Space to open suggestions, use the arrows to navigate, then Tab or Enter
+  to insert. Escape dismisses the menu.
+- Edit SQLite and PostgreSQL table previews with a primary key. Stage cell changes,
+  inserts and deletions, undo pending edits and review the SQL before one atomic commit.
+- Click a result header to cycle through ascending, descending and original order.
+  Use Ctrl/Cmd+F to search all columns and apply a column filter. Explorer previews
+  query the full table. Custom SQL results use loaded rows and keep the original export.
+- A Home tab with shortcuts to SQLite, PostgreSQL, the sample database and new SQL tabs.
+- Filter tables and views in the explorer. Toggle the sidebar with Ctrl/Cmd+B and the
+  results panel with Ctrl/Cmd+J.
+- Export results as JSON or JSON Lines as well as CSV. NULLs, numbers and booleans keep their
+  JSON type, rows are streamed to disk, and the toolbar shows how many rows are written.
+- Query history in the sidebar: each query run from the editor with its time, connection,
+  duration, rows and status. Search it, show only favorites or failed queries, star the
+  ones to keep, and open any of them in a new tab. History is saved in `history.toml` in
+  your data directory. You can turn saving off or clear the history (favorites are kept).
+  Passwords in `PASSWORD '...'`, `IDENTIFIED BY '...'`, `password=` connection strings and
+  `user:password@` URLs are replaced with `***` before anything is stored.
+- Open `.sql` files with Ctrl/Cmd+O or by dropping them on the window, and save them with
+  Ctrl/Cmd+S or Ctrl/Cmd+Shift+S. Tabs show the file name, a dot marks unsaved changes,
+  and closing a tab or window with unsaved changes asks whether to save them first.
+- Import CSV files with a wizard: choose a file or drop it on the window, check a preview of the
+  first 100 rows with the detected separator, header and column types, then create a new table
+  or map the columns onto an existing one. The import runs in one transaction with a progress
+  bar and a Cancel button; an error or a cancel rolls everything back. Works on SQLite and
+  PostgreSQL (through `COPY`). Files must be UTF-8 text; any other encoding gets a message
+  saying which line is affected and how to save the file.
+
+### Changed
+
+- Updated the dark workspace, connection form, tab strip and query toolbar. Results now
+  use the available width, and the status bar shows the connection and cursor position.
+- **Breaking (`castordb-core`):** `DatabaseDriver` implementors must add `apply_edits` and
+  `import`. Exhaustive matches on the engine must handle `Request::ApplyEdits`,
+  `Request::Import`, `Event::EditsApplied` and the `Event::Import*` events.
+
 ## [0.1.0] - 2026-12-18
 
 First public version. Requires Rust 1.94 or newer to build from source.
@@ -26,5 +70,6 @@ First public version. Requires Rust 1.94 or newer to build from source.
   row copy as tab-separated values, streaming CSV export.
 - Status bar with row counts, affected rows and execution time.
 
-[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.1.0
