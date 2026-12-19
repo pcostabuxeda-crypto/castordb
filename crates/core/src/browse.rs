@@ -1,0 +1,189 @@
+//! Build a preview from explorer metadata only. Never wrap or replay editor SQL.
+
+use crate::types::quote_identifier;
+use crate::{ColumnMeta, DriverKind, TableRef};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Operator {
+    #[default]
+    Contains,
+    Equal,
+    Different,
+    Less,
+    AtMost,
+    Greater,
+    AtLeast,
+    IsNull,
+    NotNull,
+}
+
+impl std::fmt::Display for Operator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+impl Operator {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Contains => "Contains",
+            Self::Equal => "=",
+            Self::Different => "<>",
+            Self::Less => "<",
+            Self::AtMost => "<=",
+            Self::Greater => ">",
+            Self::AtLeast => ">=",
+            Self::IsNull => "IS NULL",
+            Self::NotNull => "IS NOT NULL",
+        }
+    }
+
+    pub fn needs_value(self) -> bool {
+        !matches!(self, Self::IsNull | Self::NotNull)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sort {
+    pub column: usize,
+    pub descending: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Browse {
+    pub search: String,
+    pub column: Option<usize>,
+    pub operator: Operator,
+    pub value: String,
+    pub sort: Option<Sort>,
+}
+
+impl Browse {
+    pub fn cycle_sort(&mut self, column: usize) {
+        self.sort = match self.sort.filter(|s| s.column == column) {
+            None => Some(Sort {
+                column,
+                descending: false,
+            }),
+            Some(Sort {
+                descending: false, ..
+            }) => Some(Sort {
+                column,
+                descending: true,
+            }),
+            Some(_) => None,
+        };
+    }
+
+    pub fn filtered(&self) -> bool {
+        self.column.is_some() || !self.search.is_empty()
+    }
+
+    pub fn sql(
+        &self,
+        table: &TableRef,
+        kind: DriverKind,
+        columns: &[ColumnMeta],
+    ) -> Result<String, &'static str> {
+        let name = |i: usize| {
+            columns
+                .get(i)
+                .map(|c| quote_identifier(&c.name))
+                .ok_or("Column no longer available")
+        };
+        let contains = |field: &str, value: &str| {
+            let function = match kind {
+                DriverKind::Sqlite => "instr",
+                DriverKind::Postgres => "strpos",
+            };
+            format!("{function}(lower(CAST({field} AS TEXT)), lower({value})) > 0")
+        };
+        let mut sql = table.preview_sql();
+        let mut predicates = Vec::new();
+        if let Some(i) = self.column {
+            let field = name(i)?;
+            let op = self.operator;
+            predicates.push(if !op.needs_value() {
+                format!("{field} {}", op.label())
+            } else {
+                let value = literal(kind, &self.value)?;
+                if op == Operator::Contains {
+                    contains(&field, &value)
+                } else {
+                    format!("{field} {} {value}", op.label())
+                }
+            });
+        }
+        if !self.search.is_empty() {
+            let value = literal(kind, &self.search)?;
+            let terms = columns
+                .iter()
+                .map(|column| contains(&quote_identifier(&column.name), &value))
+                .collect::<Vec<_>>();
+            if terms.is_empty() {
+                return Err("No columns to search");
+            }
+            predicates.push(format!("({})", terms.join("\n    OR ")));
+        }
+        if !predicates.is_empty() {
+            sql.push_str("\nWHERE ");
+            sql.push_str(&predicates.join("\n  AND "));
+        }
+        if let Some(sort) = self.sort {
+            let direction = if sort.descending { "DESC" } else { "ASC" };
+            sql.push_str(&format!("\nORDER BY {} {direction}", name(sort.column)?));
+        }
+        Ok(sql)
+    }
+}
+
+// Preview SQL is also shown in the editor. Use explicit PostgreSQL escape
+// strings so interpretation does not depend on standard_conforming_strings.
+fn literal(kind: DriverKind, input: &str) -> Result<String, &'static str> {
+    if input.contains('\0') {
+        return Err("Filter values cannot contain NUL");
+    }
+    let quoted = input.replace('\'', "''");
+    Ok(match kind {
+        DriverKind::Sqlite => format!("'{quoted}'"),
+        DriverKind::Postgres => format!("E'{}'", quoted.replace('\\', "\\\\")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifiers_and_literals_stay_quoted() {
+        let table = TableRef {
+            schema: Some("order".into()),
+            name: "a\"b".into(),
+        };
+        let columns = [ColumnMeta {
+            name: "a\"bc".into(),
+            type_name: "TEXT".into(),
+        }];
+        let mut view = Browse {
+            search: "O'Neil\\%_".into(),
+            ..Browse::default()
+        };
+        view.cycle_sort(0);
+        let pg = view.sql(&table, DriverKind::Postgres, &columns).unwrap();
+        assert_eq!(
+            pg,
+            r#"SELECT * FROM "order"."a""b"
+WHERE (strpos(lower(CAST("a""bc" AS TEXT)), lower(E'O''Neil\\%_')) > 0)
+ORDER BY "a""bc" ASC"#
+        );
+        view.cycle_sort(0);
+        assert!(view
+            .sql(&table, DriverKind::Sqlite, &columns)
+            .unwrap()
+            .ends_with(" DESC"));
+        view.cycle_sort(0);
+        assert!(view.sort.is_none());
+        view.search.push('\0');
+        assert!(view.sql(&table, DriverKind::Postgres, &columns).is_err());
+    }
+}

@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Click a result header to cycle through ascending, descending and original order.
+  Use Ctrl/Cmd+F to search all columns and apply a column filter. Explorer previews
+  query the full table. Custom SQL results use loaded rows and keep the original export.
 - A Home tab with shortcuts to SQLite, PostgreSQL, the sample database and new SQL tabs.
 - Filter tables and views in the explorer. Toggle the sidebar with Ctrl/Cmd+B and the
   results panel with Ctrl/Cmd+J.

@@ -16,7 +16,7 @@ const SAVED_LIST_MAX_HEIGHT: f32 = 180.0;
 pub enum ConnectionState {
     Disconnected,
     Connecting,
-    Connected { label: String },
+    Connected { label: String, kind: DriverKind },
 }
 
 #[derive(Debug, Clone)]
@@ -86,7 +86,7 @@ impl<'a> SidebarView<'a> {
         if self.form_open {
             content = content.push(self.form.view(busy));
         }
-        if let ConnectionState::Connected { label } = self.state {
+        if let ConnectionState::Connected { label, .. } = self.state {
             let session = row![
                 Icon::Database.draw(17.0, ui::ACCENT),
                 text(label).size(13).width(Fill),
