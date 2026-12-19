@@ -1,0 +1,217 @@
+//! Opt-in README captures. Draw the real workspace without a window or pointer.
+use super::*;
+use crate::{chart, editing::Target};
+use castordb_core::{browse::Operator, Value};
+use iced::advanced::{
+    clipboard, layout, renderer, renderer::Headless, widget::Tree, Layout, Renderer as _, Shell,
+};
+use iced::{mouse, Font, Pixels, Rectangle, Renderer, Size};
+use resvg::tiny_skia::{IntSize, Pixmap};
+use std::time::Duration;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn capture(app: &App, renderer: &mut Renderer, name: &str) -> Result<()> {
+    let size = Size::new(1280.0, 820.0);
+    let bounds = Rectangle::with_size(size);
+    let mut view = app.view();
+    let mut tree = Tree::new(view.as_widget());
+    let root = view.as_widget_mut();
+    let node = root.layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, size));
+    // Iced resolves the enabled state of buttons on the redraw event.
+    root.update(
+        &mut tree,
+        &iced::Event::Window(window::Event::RedrawRequested(iced::time::Instant::now())),
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        renderer,
+        &mut clipboard::Null,
+        &mut Shell::new(&mut Vec::new()),
+        &bounds,
+    );
+    renderer.reset(bounds);
+    root.draw(
+        &tree,
+        renderer,
+        &app.theme(),
+        &renderer::Style { text_color: ui::TEXT },
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &bounds,
+    );
+
+    let pixels = Size::new(1920, 1230);
+    let rgba = renderer.screenshot(pixels, 1.5, ui::BASE);
+    let dimensions = IntSize::from_wh(pixels.width, pixels.height).ok_or("Invalid screenshot size")?;
+    let image = Pixmap::from_vec(rgba, dimensions).ok_or("Invalid screenshot buffer")?;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/readme");
+    std::fs::create_dir_all(&dir)?;
+    image.save_png(dir.join(format!("workspace-{name}.png")))?;
+    Ok(())
+}
+
+async fn receive(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Result<()> {
+    let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
+        .await?
+        .ok_or("Sample engine closed")?;
+    match &event {
+        Event::QueryFailed { error, .. }
+        | Event::ConnectFailed(error)
+        | Event::ColumnsFailed { error, .. }
+        | Event::SchemaLoaded {
+            result: Err(error), ..
+        } => return Err(error.clone().into()),
+        _ => {}
+    }
+    let _ = app.update(Message::Engine(event));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_readme() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    // Never run the startup tasks that load saved profiles or history.
+    let (mut app, _) = App::with_startup(None);
+    app.notice = None;
+    capture(&app, &mut renderer, "home")?;
+
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    let products = app
+        .tables
+        .iter()
+        .position(|node| node.info.table.name == "products")
+        .ok_or("Missing products table")?;
+    let _ = app.update(Message::ToggleTable(products));
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::OpenTable(products));
+    receive(&mut app, &mut events).await?;
+
+    let _ = app.update(Message::Palette(palette::Action::Open(palette::Scope::All)));
+    let _ = app.update(Message::Palette(palette::Action::Move(2)));
+    capture(&app, &mut renderer, "commands")?;
+    let _ = app.update(Message::Palette(palette::Action::Close));
+
+    let _ = app.update(Message::Diagram(diagram::Action::Open));
+    receive(&mut app, &mut events).await?;
+    let orders = app
+        .tables
+        .iter()
+        .filter(|node| node.info.kind == castordb_core::TableKind::Table)
+        .position(|node| node.info.table.name == "orders")
+        .ok_or("Missing orders table")?;
+    let _ = app.update(Message::Diagram(diagram::Action::Focus(orders)));
+    let _ = app.update(Message::Diagram(diagram::Action::Fit));
+    capture(&app, &mut renderer, "diagram")?;
+    let _ = app.update(Message::Diagram(diagram::Action::Close));
+
+    for action in [
+        Action::Open,
+        Action::Column(Some(5)),
+        Action::Compare(Operator::Less),
+        Action::Value("10".into()),
+        Action::Apply,
+    ] {
+        let _ = app.update(Message::Filter(action));
+    }
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::Filter(Action::Sort(4)));
+    receive(&mut app, &mut events).await?;
+    assert_eq!(app.tab().grid.row_count(), 10);
+    capture(&app, &mut renderer, "filter")?;
+
+    let _ = app.update(Message::NewTab);
+    let sql = "-- Products to restock
+SELECT sku, name, category, price, stock
+FROM products
+WHERE stock < 25
+  AND category IN ('Electronics', 'Home', 'Outdoor')
+ORDER BY stock, name
+LIMIT 10;";
+    query(&mut app, sql);
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "query")?;
+
+    query(
+        &mut app,
+        "SELECT id, name, json_object(
+    'sku', sku, 'category', category,
+    'inventory', json_object('stock', stock, 'price', price),
+    'available', json(iif(stock > 0, 'true', 'false'))
+) AS details
+FROM products
+ORDER BY stock LIMIT 20;",
+    );
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::GridSelect(Selection::Cell { row: 3, column: 2 }));
+    let _ = app.update(Message::OpenInspector);
+    capture(&app, &mut renderer, "inspector")?;
+
+    query(
+        &mut app,
+        "SELECT p.name, p.price, p.stock
+FROM products AS p
+WHERE p.stock < 10
+ORDER BY p.price",
+    );
+    receive(&mut app, &mut events).await?;
+    let editor = &mut app.tab_mut().editor;
+    editor.perform(text_editor::Action::Move(text_editor::Motion::DocumentStart));
+    for _ in "SELECT p.name, p.price, p.".chars() {
+        editor.perform(text_editor::Action::Move(text_editor::Motion::Right));
+    }
+    let _ = app.update(Message::Complete(Completion::Open));
+    assert!(app.tab().completion.as_ref().is_some_and(Menu::has_items));
+    for _ in 0..4 {
+        let _ = app.update(Message::Complete(Completion::Next));
+    }
+    capture(&app, &mut renderer, "autocomplete")?;
+
+    query(
+        &mut app,
+        "SELECT category, SUM(stock) AS units, ROUND(AVG(price), 2) AS avg_price
+FROM products
+WHERE price < 65
+GROUP BY category
+ORDER BY units DESC;",
+    );
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::Chart(chart::Action::Open));
+    let _ = app.update(Message::Chart(chart::Action::Kind(chart::Kind::Pie)));
+    capture(&app, &mut renderer, "charts")?;
+
+    // Stage edits in the sample preview and stop at the review screen.
+    let _ = app.update(Message::SelectTab(0));
+    let _ = app.update(Message::Edit(editing::Action::Start));
+    receive(&mut app, &mut events).await?;
+    assert!(app.editing.is_some());
+    for (row, column, value) in [(1, 5, "48"), (4, 4, "89.95")] {
+        let _ = app.update(Message::Edit(editing::Action::Select(
+            Target::Existing(row),
+            column,
+        )));
+        let _ = app.update(Message::Edit(editing::Action::Set(Value::Text(value.into()))));
+    }
+    capture(&app, &mut renderer, "edit")?;
+    let _ = app.update(Message::Edit(editing::Action::Review));
+    capture(&app, &mut renderer, "review")?;
+    Ok(())
+}
+
+fn query(app: &mut App, sql: &str) {
+    app.tab_mut().editor = text_editor::Content::with_text(sql);
+    app.tab_mut()
+        .editor
+        .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::Run(RunScope::All));
+}

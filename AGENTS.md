@@ -29,6 +29,9 @@ cargo test --workspace --locked
 
 For PostgreSQL changes run the tests with `CASTORDB_PG_URL` set. For UI changes run
 `cargo run -p castordb-ui`, try the changed flow and include a screenshot for visible changes.
+Use cursor-free captures for documentation and PRs. Follow the
+[screenshot workflow](CONTRIBUTING.md#screenshots) and check every image for a mouse pointer,
+pointer halo, hover tooltip or desktop overlay before sharing it.
 Report skipped checks.
 
 ## Publishing

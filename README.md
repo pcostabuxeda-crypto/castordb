@@ -104,15 +104,15 @@ Version 0.2.0 does not support SSH tunnels, advanced SSL certificate settings, t
 
 ### Workspace
 
-The [Home tab](docs/assets/workspace-home.jpg) opens SQLite, PostgreSQL, the sample database
+The [Home tab](docs/assets/workspace-home.png) opens SQLite, PostgreSQL, the sample database
 or a new SQL tab. Filter tables and views in the explorer, toggle the
 sidebar with **Ctrl/Cmd+B** and show or hide results with **Ctrl/Cmd+J**.
 
-![SQL editor and product query results in the sample database](docs/assets/workspace-query.jpg)
+![SQL editor and product query results in the sample database](docs/assets/workspace-query.png)
 
 **Search and filter results.** Open `products` in the explorer and press
 **Ctrl/Cmd+F**. Choose `stock`, select `<`, enter `10` and press **Apply**. Click
-[`price` to sort the matching products](docs/assets/workspace-filter.jpg). Click again for
+[`price` to sort the matching products](docs/assets/workspace-filter.png). Click again for
 descending order and once more to remove sorting. **Clear** resets the search, filter and sort.
 
 Explorer previews search the full table and show the generated SQL in the editor.
@@ -120,19 +120,19 @@ For custom SQL, filtering and sorting use only loaded rows so your script never 
 again automatically. **Load more** adds rows to that view. Export uses the original query.
 
 **Inspect results.** Double-click a cell to open the
-[data inspector](docs/assets/workspace-inspector.jpg). Double-click a row number to see
+[data inspector](docs/assets/workspace-inspector.png). Double-click a row number to see
 all fields vertically, then click a field to read its full value. **Raw** shows the
 original JSON and **Copy** always copies the original value. Large or deeply nested
 documents open as plain text. Drag a header divider to resize a column, or double-click
 the divider to restore automatic widths.
 
 **Edit a table preview.** Open a SQLite or PostgreSQL table with a primary key in the
-explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.jpg).
+explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.png).
 Use **Add row** or **Delete row** to stage inserts or deletions. **Revert** resets a field
 and **Undo** reverses a pending row change. On inserts, **Default** leaves the column out
 of the statement. **Empty** writes an empty string and **NULL** writes a database null.
 
-Choose [**Review SQL**](docs/assets/workspace-review.jpg) to inspect the statements, then
+Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the statements, then
 **Commit changes** to apply them in one transaction. If a row has changed since you loaded
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
@@ -145,12 +145,21 @@ rearrange them, drag the background to pan, and scroll to zoom. **Export SVG**
 saves the full layout, including tables outside the viewport. The diagram
 contains schema names and column metadata, so review it before sharing.
 
-![Sample database with the orders table and its relationships highlighted](docs/assets/workspace-diagram.jpg)
+![Sample database with the orders table and its relationships highlighted](docs/assets/workspace-diagram.png)
 
 ## Shortcuts
 
+Use **Commands** in the tab bar or press **Ctrl+Shift+P** to
+[search the workspace](docs/assets/workspace-commands.png). Filter by commands,
+tables and views, or open tabs. Type part of a name, use **↑** and **↓** to
+choose a match, then press **Enter** to open it or **Esc** to return.
+
+Try **Ctrl+P** in the sample database and type `ordit` to find `order_items`.
+Searching uses the loaded catalog. Opening a table or view runs its usual preview.
+Switching to an open tab preserves the current results.
+
 Type `SELECT * FROM products AS p WHERE p.` in the sample database
-to see [column suggestions and types](docs/assets/workspace-autocomplete.jpg).
+to see [column suggestions and types](docs/assets/workspace-autocomplete.png).
 Press **Ctrl+Space** to request suggestions, use **↑** and **↓** to navigate,
 **Tab** or **Enter** to insert, and **Esc** to dismiss. Suggestions use schema
 metadata without executing the SQL in the editor.
@@ -159,6 +168,8 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 
 | Action | Keys |
 | --- | --- |
+| Search commands, tabs and database objects | **Ctrl+Shift+P** |
+| Find a table or view | **Ctrl+P** |
 | Open or close a query tab | **Ctrl+T** / **Ctrl+W** |
 | Open a `.sql` file | **Ctrl+O** |
 | Save the tab / save it under a new name | **Ctrl+S** / **Ctrl+Shift+S** |
@@ -187,7 +198,7 @@ first 50 rows, lines and scatter plots the first 1,000. Non-numeric measures are
 Scatter needs numeric X values. Pie charts require a fully loaded result with up to 12
 visible rows, non-negative values and a positive sum. Group categories in SQL first.
 
-![Units in stock by category in the sample database](docs/assets/workspace-charts.jpg)
+![Units in stock by category in the sample database](docs/assets/workspace-charts.png)
 
 ## Build
 
