@@ -23,6 +23,8 @@
 <p align="center">
   <a href="https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml"><img src="https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml/badge.svg?branch=develop" alt="CI on develop"></a>
   &nbsp;
+  <a href="https://castordb.dev">castordb.dev</a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.2.0">v0.2.0 release notes</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">MIT license</a>
