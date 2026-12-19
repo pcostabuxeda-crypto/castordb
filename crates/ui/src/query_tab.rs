@@ -82,7 +82,7 @@ impl QueryTab {
 
     /// Switches the tab to query `id`, which has just been sent.
     pub fn start(&mut self, id: QueryId) -> Task<Message> {
-        self.exporting = false;
+        self.exporting = None;
         self.query = Some(id);
         self.status = QueryStatus::Running {
             started: Instant::now(),
