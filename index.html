@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CastorDB — A desktop SQL client built in Rust</title>
+  <meta name="description" content="Browse SQLite and PostgreSQL, run queries and export results on Windows, macOS and Linux — no JVM, Electron, or WebView.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-80 -80 160 160'%3E%3Cpath d='M-62 7Q-57 -56 0 -56T62 7C72 65 -72 65 -62 7Z' fill='%23e97939'/%3E%3C/svg%3E">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            page: '#eefaf4', card: '#ffffff', line: '#d1e8dd',
+            brand: { DEFAULT: '#086961', dark: '#065650' },
+            ink: '#1d2b2a', accent: '#e07a3d',
+          },
+        },
+      },
+    };
+  </script>
+  <style>html { scroll-behavior: smooth; } section { scroll-margin-top: 5rem; }</style>
+</head>
+<body class="bg-page text-ink antialiased">
+
+<!-- The beaver from the README banner, reused as the logo. -->
+<svg class="hidden" aria-hidden="true">
+  <symbol id="logo" viewBox="-80 -80 160 160">
+    <g fill="#e97939" stroke="#152f34" stroke-width="6">
+      <circle cx="-45" cy="-39" r="16"/><circle cx="45" cy="-39" r="16"/>
+      <path d="M-62 7Q-57 -56 0 -56T62 7C72 65 -72 65 -62 7Z"/>
+    </g>
+    <circle cx="-26" cy="-10" r="6" fill="#152f34"/><circle cx="26" cy="-10" r="6" fill="#152f34"/>
+    <rect x="-15" y="19" width="30" height="31" rx="5" fill="#fffdf3" stroke="#152f34" stroke-width="5"/>
+    <ellipse cx="-15" cy="12" rx="21" ry="16" fill="#ffca86"/><ellipse cx="15" cy="12" rx="21" ry="16" fill="#ffca86"/>
+    <path d="M-14 3C-14 -6 14 -6 14 3Q13 11 0 15Q-13 11 -14 3Z" fill="#152f34"/>
+  </symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<!-- 1. Navbar -->
+<header class="sticky top-0 z-20 border-b border-line bg-page/90 backdrop-blur">
+  <nav class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+    <a href="#top" class="flex items-center gap-2 text-lg font-bold tracking-tight">
+      <svg class="h-8 w-8" aria-hidden="true"><use href="#logo"/></svg>
+      <span>Castor<span class="text-brand">DB</span></span>
+    </a>
+    <div class="flex items-center gap-1 text-sm font-medium sm:gap-2">
+      <a href="#download" class="hidden rounded-lg px-3 py-2 hover:bg-white sm:inline">Download</a>
+      <a href="#features" class="hidden rounded-lg px-3 py-2 hover:bg-white sm:inline">Features</a>
+      <a href="#shortcuts" class="hidden rounded-lg px-3 py-2 hover:bg-white md:inline">Shortcuts</a>
+      <a href="#donate" class="hidden rounded-lg px-3 py-2 hover:bg-white md:inline">Donate</a>
+      <a href="https://github.com/pcostabuxeda-crypto/castordb" class="ml-1 inline-flex items-center gap-2 rounded-lg bg-ink px-3 py-2 text-white hover:bg-black">
+        <svg class="h-4 w-4" aria-hidden="true"><use href="#gh"/></svg> GitHub
+      </a>
+    </div>
+  </nav>
+</header>
+
+<main id="top">
+
+<!-- 2. Hero -->
+<section class="mx-auto max-w-6xl px-4 pb-16 pt-10 text-center sm:px-6 sm:pt-14">
+  <img src="assets/readme-banner.svg" width="1200" height="320" alt="CastorDB — A desktop SQL client built in Rust"
+       class="mx-auto w-full rounded-3xl shadow-xl shadow-brand/10">
+  <p class="mx-auto mt-8 max-w-2xl text-lg leading-relaxed sm:text-xl">
+    Browse SQLite and PostgreSQL, run queries and export results on Windows, macOS and Linux —
+    no JVM, Electron, or WebView.
+  </p>
+  <div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+    <a id="hero-download" href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.2.0"
+       class="inline-flex items-center gap-2 rounded-xl bg-brand px-6 py-3.5 text-lg font-semibold text-white shadow-lg shadow-brand/20 hover:bg-brand-dark">
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
+      <span id="hero-label">Download CastorDB v0.2.0</span>
+    </a>
+    <a href="https://github.com/pcostabuxeda-crypto/castordb"
+       class="inline-flex items-center gap-2 rounded-xl border border-line bg-white px-6 py-3.5 text-lg font-semibold hover:border-brand">
+      <svg class="h-5 w-5" aria-hidden="true"><use href="#gh"/></svg> View source code
+    </a>
+  </div>
+  <p class="mt-4 text-sm text-ink/70">
+    <span id="hero-note">Free and open source (MIT).</span>
+    <a href="#download" class="font-medium text-brand underline-offset-2 hover:underline">All platforms</a> ·
+    <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.2.0" class="font-medium text-brand underline-offset-2 hover:underline">Release notes</a>
+  </p>
+</section>
+
+<!-- 3. Download & Try it -->
+<section id="download" class="border-y border-line bg-white/60 py-16">
+  <div class="mx-auto max-w-6xl px-4 sm:px-6">
+    <h2 class="text-3xl font-bold tracking-tight text-brand">Download &amp; Try it in 30 seconds</h2>
+    <p class="mt-3 max-w-3xl text-ink/80">
+      <strong>CastorDB v0.2.0</strong> is an early desktop release. Try the sample database first.
+      SQL runs against the connected database and can change or delete data.
+    </p>
+
+    <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
+        <h3 class="font-semibold">Windows x64</h3>
+        <p class="mt-2 flex-1 text-sm text-ink/80">Extract the ZIP and open <code class="rounded bg-page px-1">castordb.exe</code>.</p>
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-windows-x86_64.zip"
+           class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">Download .zip</a>
+      </div>
+      <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
+        <h3 class="font-semibold">macOS Apple Silicon</h3>
+        <p class="mt-2 flex-1 text-sm text-ink/80">Extract the ZIP and move <code class="rounded bg-page px-1">CastorDB.app</code> to Applications.</p>
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-macos-arm64.zip"
+           class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">Download .zip</a>
+      </div>
+      <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
+        <h3 class="font-semibold">macOS Intel</h3>
+        <p class="mt-2 flex-1 text-sm text-ink/80">Extract the ZIP and move <code class="rounded bg-page px-1">CastorDB.app</code> to Applications.</p>
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-macos-x86_64.zip"
+           class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">Download .zip</a>
+      </div>
+      <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
+        <h3 class="font-semibold">Linux x64</h3>
+        <p class="mt-2 flex-1 text-sm text-ink/80">Extract the archive and run <code class="rounded bg-page px-1">./castordb</code> inside the folder. Built on Ubuntu 22.04.</p>
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-linux-x86_64.tar.gz"
+           class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">Download .tar.gz</a>
+      </div>
+    </div>
+
+    <div class="mt-6 rounded-2xl border border-line bg-page p-5 text-sm leading-relaxed text-ink/80">
+      <p><span class="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-white">Verify</span>
+        Compare the archive's SHA-256 with
+        <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/SHA256SUMS">SHA256SUMS</a>.
+        Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
+        If your system blocks the app, <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb#build">build from source</a>.
+        On X11, install <code class="rounded bg-white px-1">libxkbcommon-x11-0</code> on Ubuntu or Debian if your desktop lacks it.</p>
+    </div>
+
+    <div id="try-it" class="mt-10 grid items-start gap-8 rounded-3xl border border-line bg-white p-6 sm:p-8 lg:grid-cols-2">
+      <div>
+        <h3 class="text-2xl font-bold tracking-tight">Try it with the built-in sample database</h3>
+        <ol class="mt-4 list-decimal space-y-3 pl-5 text-ink/85">
+          <li>Click <strong>Open sample SQLite DB</strong>. CastorDB creates a local shop database with
+            <strong class="text-brand">810,500 rows</strong> across four tables on the first run and reuses it next time.</li>
+          <li>Click <strong>products</strong> in the sidebar to browse the inventory. Open a new tab with
+            <kbd class="rounded border border-line bg-page px-1.5 text-sm">Ctrl+T</kbd> (<kbd class="rounded border border-line bg-page px-1.5 text-sm">Cmd+T</kbd> on macOS).</li>
+          <li>Paste this query and press <kbd class="rounded border border-line bg-page px-1.5 text-sm">Ctrl+Enter</kbd>
+            (<kbd class="rounded border border-line bg-page px-1.5 text-sm">Cmd+Enter</kbd> on macOS) to find the five products with the least stock.</li>
+        </ol>
+        <p class="mt-4 text-sm text-ink/70">Remove <code class="rounded bg-page px-1">LIMIT 5</code> and run it again, then pick CSV, JSON or JSON Lines and choose <strong>Export</strong> to save the full inventory.</p>
+      </div>
+      <div class="overflow-hidden rounded-2xl bg-[#152f34] shadow-lg">
+        <div class="flex items-center justify-between border-b border-white/10 px-4 py-2">
+          <span class="text-xs font-medium uppercase tracking-wider text-white/60">SQL</span>
+          <button id="copy-btn" type="button"
+                  class="rounded-md bg-white/10 px-3 py-1 text-xs font-semibold text-white hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">Copy</button>
+        </div>
+        <pre class="whitespace-pre-wrap break-words p-5 text-sm leading-relaxed text-[#d8f3e6]"><code id="sample-sql">SELECT name, category, stock FROM products ORDER BY stock, id LIMIT 5;</code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. Workspace showcase -->
+<section id="workspace" class="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+  <h2 class="text-3xl font-bold tracking-tight text-brand">The workspace</h2>
+  <p class="mt-3 max-w-3xl text-ink/80">A native window with tabs, an explorer and a results grid that stays fast on large tables.</p>
+
+  <div class="mt-10 space-y-14">
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-query.png" width="1920" height="1230" loading="lazy"
+           alt="SQL editor and product query results in the sample database"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">SQL editor and results grid</h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Each tab has its own editor with syntax highlighting and schema-aware autocomplete
+          (<kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl+Space</kbd>). The virtualized grid fetches 500-row pages as you scroll and renders only visible cells.
+          Edit a table preview, choose <strong>Review SQL</strong> to inspect the statements, then commit them in one transaction.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-diagram.png" width="1920" height="1230" loading="lazy"
+           alt="Sample database with the orders table and its relationships highlighted"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <span class="rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent">Next release</span>
+        <h3 class="mt-2 text-xl font-bold">Interactive schema diagrams</h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Explore SQLite and PostgreSQL foreign keys in a searchable diagram. Click a table to highlight its links,
+          drag cards, pan and zoom, and <strong>Export SVG</strong> to save the full layout.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-charts.png" width="1920" height="1230" loading="lazy"
+           alt="Units in stock by category in the sample database"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <span class="rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-semibold text-accent">Next release</span>
+        <h3 class="mt-2 text-xl font-bold">Instant charts on results</h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Choose <strong>Chart</strong> in the results toolbar and plot loaded rows as bars, lines, pie or scatter, without rerunning SQL.
+          Hover to see values and <strong>Export PNG</strong> to save a 1440 × 810 image.</p>
+      </figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- 5. Features & Shortcuts -->
+<section id="features" class="border-y border-line bg-white/60 py-16">
+  <div class="mx-auto max-w-6xl px-4 sm:px-6">
+    <h2 class="text-3xl font-bold tracking-tight text-brand">Features</h2>
+    <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div class="rounded-2xl border border-line bg-white p-6">
+        <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+        <h3 class="mt-4 font-semibold">Native SQLite &amp; PostgreSQL</h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Drop a SQLite file onto the window, or paste a PostgreSQL URL or enter host, port, database, user, password and SSL mode.</p>
+      </div>
+      <div class="rounded-2xl border border-line bg-white p-6">
+        <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
+        <h3 class="mt-4 font-semibold">Credentials in the OS keychain</h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux — never to the connections file.</p>
+      </div>
+      <div class="rounded-2xl border border-line bg-white p-6">
+        <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <h3 class="mt-4 font-semibold">Query history with password masking</h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">See what you ran, where, how long it took and how many rows it returned. Search, star favorites and reopen queries. Common password patterns are masked.</p>
+      </div>
+      <div class="rounded-2xl border border-line bg-white p-6">
+        <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m0 12l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+        <h3 class="mt-4 font-semibold">Transactional CSV import</h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Detects the separator, header and column types, previews 100 rows and imports the whole file in one transaction: if a value does not fit, nothing is imported.</p>
+      </div>
+      <div class="rounded-2xl border border-line bg-white p-6">
+        <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6M9 15h6"/></svg>
+        <h3 class="mt-4 font-semibold">Streaming export</h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80"><strong>Export</strong> streams the remaining pages to disk as CSV, JSON or JSON Lines. Copied rows paste into spreadsheets as tab-separated values.</p>
+      </div>
+      <div class="rounded-2xl border border-line bg-white p-6">
+        <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
+        <h3 class="mt-4 font-semibold">Cancellable queries</h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Cancelling stops the row stream and requests server-side cancellation on PostgreSQL. The status bar shows elapsed time and row counts.</p>
+      </div>
+    </div>
+
+    <h2 id="shortcuts" class="mt-16 text-3xl font-bold tracking-tight text-brand">Keyboard shortcuts</h2>
+    <p class="mt-3 text-ink/80">Use <strong>Cmd</strong> in place of <strong>Ctrl</strong> on macOS.</p>
+    <div class="mt-6 overflow-x-auto rounded-2xl border border-line bg-white">
+      <table class="w-full text-left text-sm">
+        <thead class="bg-page text-xs uppercase tracking-wider text-ink/60">
+          <tr><th class="px-5 py-3 font-semibold">Action</th><th class="px-5 py-3 font-semibold">Keys</th></tr>
+        </thead>
+        <tbody class="divide-y divide-line [&_kbd]:rounded [&_kbd]:border [&_kbd]:border-line [&_kbd]:bg-page [&_kbd]:px-1.5 [&_kbd]:py-0.5 [&_kbd]:font-mono [&_kbd]:text-xs">
+          <tr><td class="px-5 py-3">Search commands, tabs and database objects <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></td><td class="px-5 py-3"><kbd>Ctrl+Shift+P</kbd></td></tr>
+          <tr><td class="px-5 py-3">Find a table or view <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></td><td class="px-5 py-3"><kbd>Ctrl+P</kbd></td></tr>
+          <tr><td class="px-5 py-3">Run the selection or the statement at the cursor</td><td class="px-5 py-3"><kbd>Ctrl+Enter</kbd></td></tr>
+          <tr><td class="px-5 py-3">Run the entire script</td><td class="px-5 py-3"><kbd>F5</kbd> or <kbd>Ctrl+Shift+Enter</kbd></td></tr>
+          <tr><td class="px-5 py-3">Cancel a running query</td><td class="px-5 py-3"><kbd>Esc</kbd></td></tr>
+          <tr><td class="px-5 py-3">Request autocomplete suggestions</td><td class="px-5 py-3"><kbd>Ctrl+Space</kbd></td></tr>
+          <tr><td class="px-5 py-3">Search and filter results</td><td class="px-5 py-3"><kbd>Ctrl+F</kbd></td></tr>
+          <tr><td class="px-5 py-3">Open or close a query tab</td><td class="px-5 py-3"><kbd>Ctrl+T</kbd> / <kbd>Ctrl+W</kbd></td></tr>
+          <tr><td class="px-5 py-3">Open a <code>.sql</code> file</td><td class="px-5 py-3"><kbd>Ctrl+O</kbd></td></tr>
+          <tr><td class="px-5 py-3">Save the tab / save it under a new name</td><td class="px-5 py-3"><kbd>Ctrl+S</kbd> / <kbd>Ctrl+Shift+S</kbd></td></tr>
+          <tr><td class="px-5 py-3">Toggle the sidebar / show or hide results</td><td class="px-5 py-3"><kbd>Ctrl+B</kbd> / <kbd>Ctrl+J</kbd></td></tr>
+          <tr><td class="px-5 py-3">Copy a selected cell or row</td><td class="px-5 py-3"><kbd>Ctrl+C</kbd></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- 6. Support & Donate -->
+<section id="donate" class="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+  <div class="rounded-3xl border border-accent/30 bg-gradient-to-br from-[#fff4ea] via-white to-[#eaf7ed] p-8 text-center shadow-lg shadow-accent/10 sm:p-12">
+    <svg class="mx-auto h-14 w-14" aria-hidden="true"><use href="#logo"/></svg>
+    <h2 class="mt-4 text-3xl font-bold tracking-tight">Support CastorDB</h2>
+    <p class="mx-auto mt-4 max-w-2xl leading-relaxed text-ink/80">
+      CastorDB is free software under the MIT license, built to remove the heaviness of traditional SQL clients.
+      If it saves you time, a donation or a star helps keep it going.
+    </p>
+    <div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+      <!-- PLACEHOLDER: replace YOUR_KOFI_USERNAME with the real Ko-fi page before publishing. -->
+      <a href="https://ko-fi.com/YOUR_KOFI_USERNAME" class="rounded-xl bg-accent px-6 py-3 font-semibold text-white shadow hover:brightness-95">Support on Ko-fi</a>
+      <!-- PLACEHOLDER: replace YOUR_GITHUB_USERNAME with the real GitHub Sponsors account before publishing. -->
+      <a href="https://github.com/sponsors/YOUR_GITHUB_USERNAME" class="rounded-xl bg-brand px-6 py-3 font-semibold text-white shadow hover:bg-brand-dark">GitHub Sponsors</a>
+      <a href="https://github.com/pcostabuxeda-crypto/castordb" class="inline-flex items-center gap-2 rounded-xl border border-line bg-white px-6 py-3 font-semibold hover:border-brand">
+        <svg class="h-4 w-4 text-accent" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l3 6.9 7.5.6-5.7 4.9 1.8 7.3L12 17.8 5.4 21.7l1.8-7.3L1.5 9.5 9 8.9z"/></svg>
+        Star on GitHub
+      </a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<!-- 7. Footer -->
+<footer class="border-t border-line bg-white/60">
+  <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 py-8 text-sm text-ink/70 sm:flex-row sm:px-6">
+    <p class="flex items-center gap-2">
+      <svg class="h-5 w-5" aria-hidden="true"><use href="#logo"/></svg>
+      CastorDB is released under the <a class="font-medium text-brand hover:underline" href="https://github.com/pcostabuxeda-crypto/castordb/blob/develop/LICENSE">MIT license</a>.
+    </p>
+    <nav class="flex gap-5 font-medium">
+      <a class="hover:text-brand" href="https://github.com/pcostabuxeda-crypto/castordb">GitHub</a>
+      <a class="hover:text-brand" href="https://github.com/pcostabuxeda-crypto/castordb/releases">Releases</a>
+      <a class="hover:text-brand" href="https://github.com/pcostabuxeda-crypto/castordb/blob/develop/CONTRIBUTING.md">Contributing</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+  const RELEASE = 'https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/';
+  const BUILDS = {
+    windows: ['Windows x64', 'castordb-v0.2.0-windows-x86_64.zip'],
+    macArm: ['macOS (Apple Silicon)', 'castordb-v0.2.0-macos-arm64.zip'],
+    macIntel: ['macOS (Intel)', 'castordb-v0.2.0-macos-x86_64.zip'],
+    linux: ['Linux x64', 'castordb-v0.2.0-linux-x86_64.tar.gz'],
+  };
+
+  // Pure so it can be checked from the console: pickBuild('Win32', navigator.userAgent, '').
+  function pickBuild(platform, ua, arch) {
+    const p = (platform + ' ' + ua).toLowerCase();
+    if (/android|iphone|ipad|ipod|cros/.test(p)) return null;
+    if (/win/.test(p)) return 'windows';
+    if (/mac/.test(p)) return arch === 'x86' ? 'macIntel' : 'macArm';
+    if (/linux/.test(p)) return /aarch64|arm/.test(p) ? null : 'linux';
+    return null;
+  }
+
+  async function setupHero() {
+    const uaData = navigator.userAgentData;
+    let arch = '';
+    // shortcut: only Chromium exposes the CPU; Safari/Firefox on a Mac default to Apple Silicon, the Intel link is offered below.
+    if (uaData && uaData.getHighEntropyValues) {
+      try { arch = (await uaData.getHighEntropyValues(['architecture'])).architecture || ''; } catch (_) {}
+    }
+    const key = pickBuild((uaData && uaData.platform) || navigator.platform || '', navigator.userAgent, arch);
+    if (!key) return; // keep the fallback link to the release page
+    const [name, file] = BUILDS[key];
+    document.getElementById('hero-download').href = RELEASE + file;
+    document.getElementById('hero-label').textContent = 'Download for ' + name;
+    if (key === 'macArm' || key === 'macIntel') {
+      const other = key === 'macArm' ? 'macIntel' : 'macArm';
+      document.getElementById('hero-note').innerHTML =
+        'v0.2.0 · Different chip? <a class="font-medium text-brand hover:underline" href="' + RELEASE + BUILDS[other][1] + '">' + BUILDS[other][0] + '</a> ·';
+    } else {
+      document.getElementById('hero-note').textContent = 'v0.2.0 · Free and open source (MIT).';
+    }
+  }
+  setupHero();
+
+  document.getElementById('copy-btn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const text = document.getElementById('sample-sql').textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      // Fallback for browsers that block the async clipboard API.
+      const ta = Object.assign(document.createElement('textarea'), { value: text });
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    btn.textContent = 'Copied!';
+    setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+  });
+</script>
+</body>
+</html>
