@@ -12,6 +12,7 @@ pub mod export;
 pub mod import;
 pub mod query;
 pub mod sample;
+pub mod schema;
 pub mod sql;
 pub mod types;
 

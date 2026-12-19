@@ -36,6 +36,13 @@ pub trait DatabaseDriver: Send + Sync + 'static {
     /// Columns of one table or view, in declaration order.
     async fn list_columns(&self, table: &TableRef) -> Result<Vec<ColumnInfo>, DbError>;
 
+    /// Loads the accessible tables, columns and foreign key pairs in bulk.
+    async fn schema(&self) -> Result<crate::schema::Schema, DbError> {
+        Err(DbError::InvalidConfig(
+            "Schema diagrams are unavailable for this driver.".into(),
+        ))
+    }
+
     /// Commits the entire reviewed batch or rolls it back on the first failure.
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError>;
 

@@ -23,6 +23,7 @@ use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 use crate::completion::{Action as Completion, Menu};
 use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::design::{self as ui, Icon};
+use crate::diagram::{self, Diagram};
 use crate::editing::{self, Editing, Effect};
 use crate::editor::{self, RunScope};
 use crate::filters::{Action, Filters};
@@ -39,6 +40,7 @@ const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Diagram(diagram::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
     EngineReady(EngineHandle),
@@ -134,6 +136,7 @@ pub enum Message {
 }
 
 pub struct App {
+    diagram: Option<Diagram>,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
     engine: Option<EngineHandle>,
@@ -223,6 +226,7 @@ impl App {
         };
         let load = Task::batch([load, load_history]);
         let app = Self {
+            diagram: None,
             editing: None,
             pending_edit: None,
             engine: None,
@@ -286,6 +290,25 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        if self.diagram.is_some() {
+            match message {
+                Message::Cancel | Message::Diagram(diagram::Action::Close) => {
+                    self.diagram = None;
+                    return self.tab().grid.restore_scroll();
+                }
+                Message::CloseWindow(id) => {
+                    self.diagram = None;
+                    return self.request_window_close(id);
+                }
+                Message::Diagram(_)
+                | Message::Engine(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesLoaded(_) => {}
+                _ => return Task::none(),
+            }
+        }
         // Editing owns the active preview. Global shortcuts cannot run a
         // hidden editor, change tabs or replace the connection underneath it.
         if let Some(editing) = &self.editing {
@@ -315,6 +338,21 @@ impl App {
             self.tab_mut().completion = None;
         }
         match message {
+            Message::Diagram(diagram::Action::Open) => {
+                if matches!(self.connection, ConnectionState::Connected { .. }) && self.import.is_none() {
+                    let id = self.next_query_id;
+                    self.next_query_id += 1;
+                    if self.send(Request::LoadSchema { id }) {
+                        self.pending_edit = None;
+                        self.diagram = Some(Diagram::loading(id));
+                    }
+                }
+                Task::none()
+            }
+            Message::Diagram(action) => self
+                .diagram
+                .as_mut()
+                .map_or_else(Task::none, |d| d.update(action)),
             Message::CloseWindow(id) => self.request_window_close(id),
             Message::Edit(editing::Action::Start) => {
                 if let (Some(id), Some(table)) = (self.tab().query, self.tab().preview_of.clone()) {
@@ -881,7 +919,18 @@ impl App {
     }
 
     fn on_engine_event(&mut self, event: Event) -> Task<Message> {
+        if matches!(
+            event,
+            Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected
+        ) {
+            self.diagram = None;
+        }
         match event {
+            Event::SchemaLoaded { id, result } => {
+                if let Some(diagram) = self.diagram.as_mut().filter(|d| d.id == id) {
+                    diagram.loaded(result);
+                }
+            }
             Event::EditsApplied { id, result } => {
                 if self.tab().query == Some(id) {
                     if let Some(editing) = self.editing.as_mut().filter(|e| e.saving()) {
@@ -1600,6 +1649,9 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if let Some(diagram) = &self.diagram {
+            return diagram.view();
+        }
         if let Some(editing) = &self.editing {
             return editing.view(&self.tab().grid);
         }

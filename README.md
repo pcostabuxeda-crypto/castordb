@@ -137,6 +137,16 @@ Choose [**Review SQL**](docs/assets/workspace-review.jpg) to inspect the stateme
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
+### Schema diagram (unreleased)
+
+Open **Schema diagram** in Explorer with a SQLite or PostgreSQL connection.
+Find a table by name or click its card to highlight foreign keys. Drag cards to
+rearrange them, drag the background to pan, and scroll to zoom. **Export SVG**
+saves the full layout, including tables outside the viewport. The diagram
+contains schema names and column metadata, so review it before sharing.
+
+![Sample database with the orders table and its relationships highlighted](docs/assets/workspace-diagram.jpg)
+
 ## Shortcuts
 
 Type `SELECT * FROM products AS p WHERE p.` in the sample database

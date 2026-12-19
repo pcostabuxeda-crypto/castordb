@@ -5,6 +5,7 @@ mod app;
 mod completion;
 mod connection_form;
 mod design;
+mod diagram;
 mod editing;
 mod editor;
 mod filters;
