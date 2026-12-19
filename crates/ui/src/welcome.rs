@@ -1,0 +1,105 @@
+//! The home tab stays available alongside open SQL tabs.
+use iced::widget::{button, column, container, row, scrollable, space, svg, text};
+use iced::{Center, Color, Element, Fill};
+
+use crate::app::Message;
+use crate::design::{self as ui, Icon};
+
+fn shortcut<'a>(
+    icon: Icon,
+    color: Color,
+    label: &'a str,
+    hint: &'a str,
+    action: Option<Message>,
+) -> Element<'a, Message> {
+    button(
+        row![
+            icon.draw(19.0, color),
+            text(label).size(15).width(Fill),
+            text(hint).size(12).color(ui::MUTED),
+            Icon::Right.draw(14.0, ui::MUTED),
+        ]
+        .spacing(14)
+        .align_y(Center),
+    )
+    .width(Fill)
+    .padding([11, 12])
+    .style(ui::quiet)
+    .on_press_maybe(action)
+    .into()
+}
+
+pub fn view(busy: bool) -> Element<'static, Message> {
+    let banner = svg(svg::Handle::from_memory(
+        include_bytes!("../assets/river.svg").as_slice(),
+    ))
+    .width(Fill)
+    .height(164);
+    let shortcuts = column![
+        shortcut(
+            Icon::Folder,
+            ui::BLUE,
+            "Open SQLite file",
+            "or drop a file here",
+            (!busy).then_some(Message::OpenFile)
+        ),
+        shortcut(
+            Icon::Database,
+            ui::ACCENT,
+            "Connect to PostgreSQL",
+            "Connection settings",
+            (!busy).then_some(Message::NewPostgres)
+        ),
+        shortcut(
+            Icon::Code,
+            ui::SOFT,
+            "New SQL query",
+            if cfg!(target_os = "macos") {
+                "Cmd + T"
+            } else {
+                "Ctrl + T"
+            },
+            Some(Message::NewTab)
+        ),
+    ]
+    .spacing(2);
+    let sample = button(
+        row![
+            ui::logo(36.0),
+            column![
+                text("Open sample SQLite DB")
+                    .size(14)
+                    .font(ui::BOLD)
+                    .color(ui::TEXT),
+                text("Explore a shop with 810,500 rows").size(12).color(ui::SOFT)
+            ]
+            .spacing(3)
+            .width(Fill),
+            Icon::Right.draw(18.0, ui::ACCENT),
+        ]
+        .align_y(Center)
+        .spacing(13),
+    )
+    .style(ui::selected)
+    .padding([13, 16])
+    .width(Fill)
+    .on_press_maybe((!busy).then_some(Message::OpenSample));
+    let content = column![
+        banner,
+        row![
+            text("Welcome to CastorDB").size(28).font(ui::BOLD),
+            space().width(Fill),
+            text(concat!("v", env!("CARGO_PKG_VERSION")))
+                .size(12)
+                .color(ui::MUTED)
+        ]
+        .align_y(Center),
+        shortcuts,
+        sample,
+    ]
+    .spacing(19);
+    let center = container(container(content).width(Fill).max_width(620))
+        .padding(28)
+        .center_x(Fill);
+    container(scrollable(center).width(Fill)).center_y(Fill).into()
+}

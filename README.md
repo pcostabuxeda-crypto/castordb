@@ -68,7 +68,7 @@ LIMIT 5;
 | Smart keyboard | Electronics | 3 |
 | Classic notebook | Kitchen | 4 |
 
-Remove `LIMIT 5` and run the query again. Choose **Export CSV** to save the full inventory.
+Remove `LIMIT 5` and run the query again. Pick CSV, JSON or JSON Lines and choose **Export** to save the full inventory.
 
 Unexpected result? [Report what you saw](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=bug.yml)
 with your OS and the step that failed. Please use sample data only.
@@ -79,7 +79,7 @@ with your OS and the step that failed. Please use sample data only.
   paste a URL or enter the host, port, database, user, password and SSL mode.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
-- **Explore the schema.** Click a table or view to preview rows. Expand it with **+** to see
+- **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
@@ -87,10 +87,38 @@ with your OS and the step that failed. Please use sample data only.
 - **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
   cells. A tinted background and italics distinguish `NULL` from text.
 - **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
-  spreadsheets as tab-separated values. **Export CSV** streams the remaining pages to disk.
+  spreadsheets as tab-separated values. **Export** streams the remaining pages to disk as CSV, JSON or JSON Lines.
 
 Version 0.1.0 does not support SSH tunnels, advanced SSL certificate settings, inline row
 editing, autocomplete, themes or plugins.
+
+### Workspace preview on `develop`
+
+The [Home tab](docs/assets/workspace-home.jpg) and redesigned editor are available on
+`develop` ahead of the next release. Filter tables and views in the explorer, toggle the
+sidebar with **Ctrl/Cmd+B** and show or hide results with **Ctrl/Cmd+J**.
+
+![SQL editor and product query results in the sample database](docs/assets/workspace-query.jpg)
+
+**Search and filter results on `develop`.** Open `products` in the explorer and press
+**Ctrl/Cmd+F**. Choose `stock`, select `<`, enter `10` and press **Apply**. Click
+[`price` to sort the matching products](docs/assets/workspace-filter.jpg). Click again for
+descending order and once more to remove sorting. **Clear** resets the search, filter and sort.
+
+Explorer previews search the full table and show the generated SQL in the editor.
+For custom SQL, filtering and sorting use only loaded rows so your script never runs
+again automatically. **Load more** adds rows to that view. Export uses the original query.
+
+**Edit a table preview.** Open a SQLite or PostgreSQL table with a primary key in the
+explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.jpg).
+Use **Add row** or **Delete row** to stage inserts or deletions. **Revert** resets a field
+and **Undo** reverses a pending row change. On inserts, **Default** leaves the column out
+of the statement. **Empty** writes an empty string and **NULL** writes a database null.
+
+Choose [**Review SQL**](docs/assets/workspace-review.jpg) to inspect the statements, then
+**Commit changes** to apply them in one transaction. If a row has changed since you loaded
+it, the batch rolls back. Exit and reload the table to see the latest data. Views and
+custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
 ## Shortcuts
 
@@ -136,7 +164,7 @@ Start from `develop` for contributions. [CONTRIBUTING.md](CONTRIBUTING.md) cover
 Conventional Commits, pull requests and the [quality gates](CONTRIBUTING.md#quality-gates).
 See the [changelog](CHANGELOG.md) for release history.
 
-- [castordb-core](crates/core) contains the SQL drivers, query engine and CSV export.
+- [castordb-core](crates/core) contains the SQL drivers, query engine and CSV/JSON export.
 - [castordb-ui](crates/ui) provides the Iced desktop app and talks to the engine over channels.
 
 <details>
@@ -155,7 +183,7 @@ crates/
       driver/sqlite.rs     SQLite driver
       driver/postgres.rs   PostgreSQL driver
       query.rs             QueryCursor (paged, cancellable) + generic row pump
-      export.rs            streaming CSV export
+      export.rs            streaming CSV, JSON and JSON Lines export
       sample.rs            generated sample SQLite database
       sql.rs               dependency-free SQL lexer and statement splitter
       engine.rs            Request/Event channels used by front-ends

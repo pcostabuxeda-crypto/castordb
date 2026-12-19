@@ -20,6 +20,8 @@ use castordb_core::{
 
 const ROWS: i64 = 1234;
 
+mod common;
+
 fn pg_url() -> Option<String> {
     std::env::var("CASTORDB_PG_URL")
         .ok()
@@ -41,6 +43,13 @@ macro_rules! require_pg {
 
 fn config(url: &str) -> PostgresConfig {
     PostgresConfig::from_url(url).expect("CASTORDB_PG_URL must be a valid postgres:// URL")
+}
+
+#[tokio::test]
+async fn transactional_grid_edits() {
+    let url = require_pg!();
+    let driver = fixture(&url, "castor_edit").await;
+    common::exercise_edits(driver.as_ref(), Some("castor_edit".into())).await;
 }
 
 async fn driver(url: &str) -> Arc<dyn DatabaseDriver> {
@@ -93,6 +102,38 @@ async fn fixture(url: &str, schema: &str) -> Arc<dyn DatabaseDriver> {
     let last = pages.last().expect("last page");
     assert_eq!(last.rows_affected, Some(ROWS as u64));
     driver
+}
+
+#[tokio::test]
+async fn browse_uses_qualified_names_typed_predicates_and_literal_search() {
+    use castordb_core::browse::{Browse, Operator, Sort};
+    use castordb_core::DriverKind;
+    let driver = fixture(&require_pg!(), "castor_browse").await;
+    let table = TableRef {
+        name: "people".into(),
+        schema: Some("castor_browse".into()),
+    };
+    let page = run_all(&driver, "SELECT * FROM castor_browse.people LIMIT 1", 500)
+        .await
+        .unwrap();
+    let mut view = Browse {
+        search: "PERSON 12".into(),
+        column: Some(2),
+        operator: Operator::Greater,
+        value: "615".into(),
+        sort: Some(Sort {
+            column: 0,
+            descending: true,
+        }),
+    };
+    let sql = |v: &Browse| v.sql(&table, DriverKind::Postgres, &page[0].columns).unwrap();
+    let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
+    assert_eq!(pages[0].rows.len(), 4);
+    assert_eq!(pages[0].rows[0][0], Value::Int(1234));
+    view.search = r"\' OR TRUE --".into();
+    assert!(run_all(&driver, &sql(&view), 500).await.unwrap()[0]
+        .rows
+        .is_empty());
 }
 
 #[tokio::test]

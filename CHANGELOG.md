@@ -7,6 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Edit SQLite and PostgreSQL table previews with a primary key. Stage cell changes,
+  inserts and deletions, undo pending edits and review the SQL before one atomic commit.
+- Click a result header to cycle through ascending, descending and original order.
+  Use Ctrl/Cmd+F to search all columns and apply a column filter. Explorer previews
+  query the full table. Custom SQL results use loaded rows and keep the original export.
+- A Home tab with shortcuts to SQLite, PostgreSQL, the sample database and new SQL tabs.
+- Filter tables and views in the explorer. Toggle the sidebar with Ctrl/Cmd+B and the
+  results panel with Ctrl/Cmd+J.
+- Export results as JSON or JSON Lines as well as CSV. NULLs, numbers and booleans keep their
+  JSON type, rows are streamed to disk, and the toolbar shows how many rows are written.
+
+### Changed
+
+- Updated the dark workspace, connection form, tab strip and query toolbar. Results now
+  use the available width, and the status bar shows the connection and cursor position.
+
 ## [0.1.0] - 2026-12-18
 
 First public version. Requires Rust 1.94 or newer to build from source.

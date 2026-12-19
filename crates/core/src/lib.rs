@@ -2,8 +2,10 @@
 //! query execution. This crate has no GUI dependencies; front-ends talk to it
 //! through the asynchronous [`engine`] (request/event channels).
 
+pub mod browse;
 pub mod config;
 pub mod driver;
+pub mod edits;
 pub mod engine;
 pub mod error;
 pub mod export;
@@ -15,6 +17,7 @@ pub mod types;
 pub use config::{ConnectionConfig, DriverKind, PostgresConfig, SslMode};
 pub use driver::{connect, DatabaseDriver};
 pub use error::DbError;
+pub use export::ExportFormat;
 pub use query::{QueryCursor, QueryOptions};
 pub use types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
 

@@ -11,17 +11,20 @@ use std::sync::Arc;
 
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
 use castordb_core::sample::SAMPLE_FILE_NAME;
-use castordb_core::PostgresConfig;
+use castordb_core::{ExportFormat, PostgresConfig};
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::scrollable::{Direction, Scrollbar, Viewport};
 use iced::widget::text_editor;
-use iced::widget::{button, column, container, row, rule, scrollable, text, Row};
+use iced::widget::{button, column, container, row, scrollable, space, text, Row};
 use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 
 use crate::connection_form::{ConnectionForm, FormMessage};
+use crate::design::{self as ui, Icon};
+use crate::editing::{self, Editing, Effect};
 use crate::editor::{self, RunScope};
+use crate::filters::{Action, Filters};
 use crate::grid::Selection;
 use crate::profiles::{self, Profile, ProfileStore};
 use crate::query_tab::QueryTab;
@@ -29,15 +32,24 @@ use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
-const SIDEBAR_WIDTH: f32 = 300.0;
+const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Edit(editing::Action),
+    CloseWindow(window::Id),
     EngineReady(EngineHandle),
     Engine(Event),
 
     Form(FormMessage),
     BrowseSqlite,
+    OpenFile,
+    FilePicked(Option<PathBuf>),
+    NewPostgres,
+    Home,
+    ToggleSidebar,
+    ToggleEditor,
+    FilterTables(String),
     SqliteFilePicked(Option<PathBuf>),
     Connect,
     OpenSample,
@@ -70,22 +82,30 @@ pub enum Message {
     Run(RunScope),
     Cancel,
 
+    Filter(Action),
     GridScrolled(Viewport),
     LoadMore,
     GridSelect(Selection),
     CopyCell,
-    ExportCsv,
-    /// The chosen file, for the query that was shown when export started.
-    ExportPathPicked(QueryId, Option<PathBuf>),
+    ExportFormatPicked(ExportFormat),
+    Export,
+    /// The chosen file and format, for the query that was shown when export started.
+    ExportPathPicked(QueryId, ExportFormat, Option<PathBuf>),
 }
 
 pub struct App {
+    editing: Option<Editing>,
+    pending_edit: Option<QueryId>,
     engine: Option<EngineHandle>,
     store: Option<ProfileStore>,
     profiles: Vec<Profile>,
     pending_delete: Option<String>,
     form: ConnectionForm,
     form_open: bool,
+    home: bool,
+    sidebar_open: bool,
+    editor_expanded: bool,
+    filter: String,
     connection: ConnectionState,
     tables: Vec<TableNode>,
     /// Never empty: closing the last tab opens a fresh one.
@@ -147,12 +167,18 @@ impl App {
             None => Task::none(),
         };
         let app = Self {
+            editing: None,
+            pending_edit: None,
             engine: None,
             store,
             profiles: Vec::new(),
             pending_delete: None,
             form: ConnectionForm::default(),
             form_open: true,
+            home: startup.is_none(),
+            sidebar_open: true,
+            editor_expanded: false,
+            filter: String::new(),
             connection: ConnectionState::Disconnected,
             tables: Vec::new(),
             tabs: vec![QueryTab::new(1)],
@@ -167,18 +193,19 @@ impl App {
 
     pub fn title(&self) -> String {
         match &self.connection {
-            ConnectionState::Connected { label } => format!("CastorDB — {label}"),
+            ConnectionState::Connected { label, .. } => format!("CastorDB — {label}"),
             _ => String::from("CastorDB"),
         }
     }
 
     pub fn theme(&self) -> Theme {
-        Theme::Dark
+        ui::theme()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             Subscription::run(engine_events),
+            window::close_requests().map(Message::CloseWindow),
             keyboard::listen().filter_map(global_shortcut),
             event::listen_with(dropped_file),
         ])
@@ -198,7 +225,31 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Editing owns the active preview. Global shortcuts cannot run a
+        // hidden editor, change tabs or replace the connection underneath it.
+        if let Some(editing) = &self.editing {
+            match message {
+                Message::Edit(action) => return self.edit(action),
+                Message::Cancel => return self.edit(editing::Action::Back),
+                Message::CloseWindow(id) if !editing.dirty() => return window::close(id),
+                Message::CloseWindow(_) => return self.edit(editing::Action::Exit),
+                Message::Engine(_) | Message::GridSelect(_) => {}
+                Message::GridScrolled(_) | Message::LoadMore if !editing.saving() => {}
+                _ => return Task::none(),
+            }
+        }
         match message {
+            Message::CloseWindow(id) => window::close(id),
+            Message::Edit(editing::Action::Start) => {
+                if let (Some(id), Some(table)) = (self.tab().query, self.tab().preview_of.clone()) {
+                    if self.send(Request::LoadColumns(table)) {
+                        self.pending_edit = Some(id);
+                        self.notice = Some("Checking table keys…".into());
+                    }
+                }
+                Task::none()
+            }
+            Message::Edit(_) => Task::none(),
             Message::EngineReady(handle) => {
                 self.engine = Some(handle);
                 match self.startup.take() {
@@ -211,6 +262,37 @@ impl App {
                 }
             }
             Message::FileDropped(path) => self.open_sqlite_file(path),
+            Message::Home => {
+                self.home = true;
+                Task::none()
+            }
+            Message::ToggleSidebar => {
+                self.sidebar_open = !self.sidebar_open;
+                Task::none()
+            }
+            Message::ToggleEditor if self.home => Task::none(),
+            Message::ToggleEditor => {
+                self.editor_expanded = !self.editor_expanded;
+                if self.editor_expanded {
+                    Task::none()
+                } else {
+                    self.tab().grid.restore_scroll()
+                }
+            }
+            Message::FilterTables(filter) => {
+                self.filter = filter;
+                Task::none()
+            }
+            Message::NewPostgres => {
+                self.sidebar_open = true;
+                self.form_open = true;
+                self.form = ConnectionForm::from_postgres(PostgresConfig::default());
+                self.pending_delete = None;
+                Task::none()
+            }
+            Message::OpenFile => Task::perform(pick_sqlite_file(), Message::FilePicked),
+            Message::FilePicked(Some(path)) => self.open_sqlite_file(path),
+            Message::FilePicked(None) => Task::none(),
             Message::OpenSample => self.open_sample(),
             Message::OpenTable(index) => self.open_table(index),
             Message::Engine(event) => self.on_engine_event(event),
@@ -310,17 +392,33 @@ impl App {
             Message::NewTab => {
                 self.tabs.push(QueryTab::new(self.next_tab_number));
                 self.next_tab_number += 1;
-                self.select_tab(self.tabs.len() - 1)
+                Task::batch([
+                    self.select_tab(self.tabs.len() - 1),
+                    iced::widget::operation::focus("sql-editor"),
+                ])
             }
             Message::SelectTab(index) => self.select_tab(index),
             Message::CloseTab(index) => self.close_tab(index),
+            Message::CloseActiveTab if self.home => self.select_tab(self.active_tab),
             Message::CloseActiveTab => self.close_tab(self.active_tab),
 
             Message::EditorAction(action) => {
+                if matches!(action, text_editor::Action::Edit(_)) {
+                    self.tab_mut().detach_preview();
+                }
                 self.tab_mut().editor.perform(action);
                 Task::none()
             }
-            Message::Run(scope) => self.execute(scope),
+            // Keyboard shortcuts must never run SQL or copy data from a hidden tab.
+            Message::Run(_) | Message::CopyCell | Message::Cancel if self.home => Task::none(),
+            Message::Run(_) if !matches!(self.connection, ConnectionState::Connected { .. }) => {
+                self.notice = Some("Connect a database to run SQL".into());
+                Task::none()
+            }
+            Message::Run(scope) => {
+                self.editor_expanded = false;
+                self.execute(scope)
+            }
             Message::Cancel => {
                 let tab = self.tab();
                 if let Some(id) = tab.query.filter(|_| tab.is_busy()) {
@@ -329,6 +427,7 @@ impl App {
                 Task::none()
             }
 
+            Message::Filter(action) => self.filter_results(action),
             Message::GridScrolled(viewport) => {
                 let task = self.tab_mut().grid.on_scroll(viewport);
                 if self.tab_mut().grid.begin_fetch_if_needed() {
@@ -358,23 +457,135 @@ impl App {
                     Task::none()
                 }
             },
-            Message::ExportCsv => match self.tab().query {
-                Some(id) => Task::perform(pick_csv_path(), move |path| Message::ExportPathPicked(id, path)),
-                None => Task::none(),
-            },
-            Message::ExportPathPicked(id, Some(path)) => {
-                self.export_csv(id, path);
+            Message::ExportFormatPicked(format) => {
+                self.tab_mut().export_format = format;
                 Task::none()
             }
-            Message::ExportPathPicked(_, None) => Task::none(),
+            Message::Export => match self.tab().query {
+                Some(id) => {
+                    let format = self.tab().export_format;
+                    Task::perform(pick_export_path(format), move |path| {
+                        Message::ExportPathPicked(id, format, path)
+                    })
+                }
+                None => Task::none(),
+            },
+            Message::ExportPathPicked(id, format, Some(path)) => {
+                self.export(id, format, path);
+                Task::none()
+            }
+            Message::ExportPathPicked(_, _, None) => Task::none(),
         }
+    }
+
+    fn edit(&mut self, action: editing::Action) -> Task<Message> {
+        let Some(editing) = &mut self.editing else {
+            return Task::none();
+        };
+        let tab = &self.tabs[self.active_tab];
+        let back = matches!(action, editing::Action::Back);
+        match editing.update(action, tab.grid.rows()) {
+            Effect::Stay if back => tab.grid.restore_scroll(),
+            Effect::Stay => Task::none(),
+            Effect::Focus => iced::widget::operation::focus("edit-value"),
+            Effect::Leave => {
+                let refresh = editing.refresh;
+                self.editing = None;
+                if refresh {
+                    self.refresh_preview()
+                } else {
+                    tab.grid.restore_scroll()
+                }
+            }
+            Effect::Apply(plan) => {
+                if let Some(id) = tab.query {
+                    self.tab_mut().grid.mark_complete();
+                    if !self.send(Request::ApplyEdits { id, plan }) {
+                        if let Some(editing) = &mut self.editing {
+                            editing.failed("The database engine is unavailable.".into());
+                        }
+                    }
+                }
+                Task::none()
+            }
+        }
+    }
+
+    fn refresh_preview(&mut self) -> Task<Message> {
+        let tab = self.tab();
+        if let (Some(table), ConnectionState::Connected { kind, .. }) = (&tab.preview_of, &self.connection) {
+            if let Ok(sql) = tab.filters.active.sql(table, *kind, &tab.filters.columns) {
+                return self.dispatch(sql);
+            }
+        }
+        self.notice = Some("Reopen the table to refresh this preview.".into());
+        Task::none()
+    }
+
+    fn start_editing(
+        &mut self,
+        table: &castordb_core::TableRef,
+        columns: &[castordb_core::ColumnInfo],
+    ) -> Task<Message> {
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            return Task::none();
+        };
+        let tab = self.tab();
+        if self.home
+            || tab.preview_of.as_ref() != Some(table)
+            || tab.exporting.is_some()
+            || !matches!(tab.status, crate::query_tab::QueryStatus::Ready { .. })
+        {
+            return Task::none();
+        }
+        if !self
+            .tables
+            .iter()
+            .any(|n| n.info.table == *table && n.info.kind == castordb_core::TableKind::Table)
+            || !columns.iter().any(|c| c.primary_key)
+        {
+            self.notice = Some("Read-only preview. Editing requires a table with a primary key.".into());
+        } else if !columns
+            .iter()
+            .map(|c| &c.name)
+            .eq(tab.grid.columns().iter().map(|c| &c.name))
+        {
+            self.notice = Some("Read-only preview. Columns do not match the table definition.".into());
+        } else {
+            self.editing = Some(Editing::new(kind, table.clone(), columns.to_vec()));
+            self.notice = None;
+            return self.tab().grid.restore_scroll();
+        }
+        Task::none()
     }
 
     fn on_engine_event(&mut self, event: Event) -> Task<Message> {
         match event {
+            Event::EditsApplied { id, result } => {
+                if self.tab().query == Some(id) {
+                    if let Some(editing) = self.editing.as_mut().filter(|e| e.saving()) {
+                        match result {
+                            Ok(()) => {
+                                self.editing = None;
+                                let task = self.refresh_preview();
+                                self.notice = Some("Changes committed.".into());
+                                return task;
+                            }
+                            Err(error) => editing.failed(format!("Could not save changes. {error}")),
+                        }
+                    }
+                }
+            }
             Event::Connected { kind, label, tables } => {
                 self.notice = Some(format!("Connected to {kind}: {} objects", tables.len()));
-                self.connection = ConnectionState::Connected { label };
+                self.connection = ConnectionState::Connected { label, kind };
+                for tab in &mut self.tabs {
+                    tab.detach_preview();
+                }
+                self.home = false;
+                self.editor_expanded = false;
+                self.sidebar_open = true;
+                self.filter.clear();
                 // Give the schema tree the room once connected.
                 self.form_open = false;
                 self.tables = tables.into_iter().map(TableNode::new).collect();
@@ -412,11 +623,25 @@ impl App {
                 self.notice = Some(format!("Could not list tables: {error}"));
             }
             Event::Columns { table, columns } => {
+                let task = if self.pending_edit.is_some()
+                    && self.pending_edit == self.tab().query
+                    && self.tab().preview_of.as_ref() == Some(&table)
+                {
+                    self.pending_edit = None;
+                    self.start_editing(&table, &columns)
+                } else {
+                    Task::none()
+                };
                 if let Some(node) = self.tables.iter_mut().find(|node| node.info.table == table) {
                     node.columns = ColumnsState::Loaded(columns);
                 }
+                return task;
             }
             Event::ColumnsFailed { table, error } => {
+                if self.pending_edit.is_some() && self.tab().preview_of.as_ref() == Some(&table) {
+                    self.pending_edit = None;
+                    self.notice = Some(format!("Could not check the primary key. {error}"));
+                }
                 if let Some(node) = self.tables.iter_mut().find(|node| node.info.table == table) {
                     node.columns = ColumnsState::Failed(error);
                 }
@@ -438,6 +663,11 @@ impl App {
                     tab.on_cancelled();
                 }
             }
+            Event::ExportProgress { id, rows_written } => {
+                if let Some(tab) = self.tab_of_query(id) {
+                    tab.exporting = Some(rows_written);
+                }
+            }
             Event::ExportFinished {
                 id,
                 path,
@@ -445,7 +675,7 @@ impl App {
                 cursor_drained,
             } => {
                 if let Some(tab) = self.tab_of_query(id) {
-                    tab.exporting = false;
+                    tab.exporting = None;
                     if cursor_drained {
                         tab.grid.mark_complete();
                     }
@@ -454,7 +684,7 @@ impl App {
             }
             Event::ExportFailed { id, error } => {
                 if let Some(tab) = self.tab_of_query(id) {
-                    tab.exporting = false;
+                    tab.exporting = None;
                 }
                 self.notice = Some(format!("Export failed: {error}"));
             }
@@ -508,9 +738,11 @@ impl App {
         let select = self.select_tab(target);
         let tab = self.tab_mut();
         tab.title = table.display_name();
-        tab.editor = text_editor::Content::with_text(&table.preview_sql());
+        let table_sql = table.preview_sql();
+        tab.editor = text_editor::Content::with_text(&table_sql);
         tab.preview_of = Some(table);
-        let run = self.execute(RunScope::All);
+        tab.filters = Filters::default();
+        let run = self.dispatch(table_sql);
         Task::batch([select, run])
     }
 
@@ -519,6 +751,8 @@ impl App {
             return Task::none();
         }
         self.active_tab = index;
+        self.home = false;
+        self.editor_expanded = false;
         // Every tab shares the same grid widgets: put back this tab's scroll position.
         self.tab().grid.restore_scroll()
     }
@@ -539,7 +773,11 @@ impl App {
         if self.active_tab > index || self.active_tab >= self.tabs.len() {
             self.active_tab = self.active_tab.saturating_sub(1);
         }
-        self.select_tab(self.active_tab)
+        if self.home {
+            Task::none()
+        } else {
+            self.select_tab(self.active_tab)
+        }
     }
 
     fn connect(&mut self) -> Task<Message> {
@@ -665,7 +903,68 @@ impl App {
             self.notice = Some(String::from("Nothing to run"));
             return Task::none();
         };
-        let previous = tab.query;
+        if tab.preview_of.is_none() || sql.trim() != text.trim() {
+            let tab = self.tab_mut();
+            tab.preview_of = None;
+            tab.filters = Filters::default();
+        }
+        self.dispatch(sql)
+    }
+
+    fn filter_results(&mut self, action: Action) -> Task<Message> {
+        if self.home || self.tab().filters.columns.is_empty() {
+            return Task::none();
+        }
+        let tab = self.tab_mut();
+        let filters = &mut tab.filters;
+        let mut next = filters.active.clone();
+        let submit = matches!(action, Action::Apply | Action::Clear | Action::Sort(_));
+        match action {
+            Action::Open => {
+                filters.open = true;
+                self.editor_expanded = false;
+                return iced::widget::operation::focus("result-search");
+            }
+            Action::Close => filters.open = false,
+            Action::Search(s) => filters.draft.search = s,
+            Action::Column(c) => filters.draft.column = c,
+            Action::Compare(op) => filters.draft.operator = op,
+            Action::Value(s) => filters.draft.value = s,
+            Action::Sort(i) => next.cycle_sort(i),
+            Action::Apply => next = filters.draft.clone(),
+            Action::Clear => {
+                next = Default::default();
+                filters.draft = next.clone();
+            }
+        }
+        if !submit {
+            return Task::none();
+        }
+        let Some(table) = tab.preview_of.clone() else {
+            filters.draft.sort = next.sort;
+            filters.active = next;
+            return tab.grid.apply_local(&filters.active);
+        };
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            self.notice = Some("Connect a database to refresh the preview".into());
+            return Task::none();
+        };
+        let sql = match next.sql(&table, kind, &self.tab().filters.columns) {
+            Ok(sql) => sql,
+            Err(error) => {
+                self.notice = Some(error.into());
+                return Task::none();
+            }
+        };
+        let tab = self.tab_mut();
+        tab.filters.draft.sort = next.sort;
+        tab.filters.active = next;
+        tab.editor = text_editor::Content::with_text(&sql);
+        self.dispatch(sql)
+    }
+
+    fn dispatch(&mut self, sql: String) -> Task<Message> {
+        let previous = self.tab().query;
         let id = self.next_query_id;
         self.next_query_id += 1;
         if !self.send(Request::Execute { id, sql }) {
@@ -687,20 +986,21 @@ impl App {
         }
     }
 
-    fn export_csv(&mut self, id: QueryId, path: PathBuf) {
+    fn export(&mut self, id: QueryId, format: ExportFormat, path: PathBuf) {
         let Some(tab) = self.tab_of_query(id) else {
             self.notice = Some(String::from("Those results are no longer open"));
             return;
         };
-        let request = Request::ExportCsv {
+        let request = Request::Export {
             id,
             path,
+            format,
             columns: Arc::clone(tab.grid.columns()),
             loaded: Arc::clone(tab.grid.rows()),
         };
         if self.send(request) {
             if let Some(tab) = self.tab_of_query(id) {
-                tab.exporting = true;
+                tab.exporting = Some(0);
             }
             self.notice = Some(String::from("Exporting…"));
         }
@@ -723,69 +1023,142 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let sidebar = SidebarView {
-            profiles: &self.profiles,
-            pending_delete: self.pending_delete.as_deref(),
-            form: &self.form,
-            form_open: self.form_open,
-            state: &self.connection,
-            tables: &self.tables,
+        if let Some(editing) = &self.editing {
+            return editing.view(&self.tab().grid);
+        }
+        let busy = matches!(self.connection, ConnectionState::Connecting);
+        let connected = matches!(self.connection, ConnectionState::Connected { .. });
+        let content = if self.home {
+            crate::welcome::view(busy)
+        } else {
+            self.tab().view(connected, self.editor_expanded)
         };
-        let sidebar = container(sidebar.view()).width(SIDEBAR_WIDTH).height(Fill);
+        let workspace = column![self.tab_bar(), ui::divider(), content]
+            .width(Fill)
+            .height(Fill);
+        let body = if self.sidebar_open {
+            let sidebar = SidebarView {
+                profiles: &self.profiles,
+                pending_delete: self.pending_delete.as_deref(),
+                form: &self.form,
+                form_open: self.form_open,
+                state: &self.connection,
+                tables: &self.tables,
+                filter: &self.filter,
+                preview: self.tab().preview_of.as_ref().filter(|_| !self.home),
+            };
+            row![
+                container(sidebar.view())
+                    .width(SIDEBAR_WIDTH)
+                    .height(Fill)
+                    .style(ui::surface(ui::PANEL)),
+                container(space())
+                    .width(1)
+                    .height(Fill)
+                    .style(ui::surface(ui::LINE)),
+                workspace
+            ]
+        } else {
+            row![workspace]
+        };
 
+        let (label, color) = match &self.connection {
+            ConnectionState::Disconnected => ("Disconnected", ui::MUTED),
+            ConnectionState::Connecting => ("Connecting…", ui::ORANGE),
+            ConnectionState::Connected { label, .. } => (label.as_str(), ui::ACCENT),
+        };
+        let cursor = self.tab().editor.cursor().position;
+        let position = if self.home {
+            String::new()
+        } else {
+            format!("Ln {}, Col {}     SQL", cursor.line + 1, cursor.column + 1)
+        };
+        let summary = if self.home {
+            String::new()
+        } else {
+            self.tab().status_text()
+        };
         let notice = self.notice.as_deref().unwrap_or("");
-        let status_bar = row![
-            text(self.tab().status_text()).size(12).width(Fill),
-            text(notice).size(12)
+        let status = row![
+            Icon::Database.draw(14.0, color),
+            text(label).size(12).color(color),
+            text(notice).size(12).color(ui::SOFT).width(Fill),
+            text(summary).size(12).color(ui::SOFT),
+            text(position).size(12).color(ui::MUTED),
         ]
-        .spacing(12);
-
-        let main = column![
-            self.tab_bar(),
-            self.tab().view(self.engine.is_some()),
-            rule::horizontal(1),
-            status_bar,
+        .spacing(12)
+        .align_y(iced::Center);
+        column![
+            body,
+            ui::divider(),
+            container(status)
+                .padding([6, 14])
+                .width(Fill)
+                .style(ui::surface(ui::PANEL))
         ]
-        .spacing(6)
-        .padding(8);
-
-        row![sidebar, rule::vertical(1), main].into()
+        .into()
     }
 
     fn tab_bar(&self) -> Element<'_, Message> {
-        let tabs = self
-            .tabs
-            .iter()
-            .enumerate()
-            .fold(Row::new().spacing(4), |bar, (index, tab)| {
-                // A dot marks tabs whose query is still running.
-                let label = if tab.is_busy() {
-                    format!("{} •", tab.title)
-                } else {
-                    tab.title.clone()
-                };
-                let select = button(text(label).size(12))
-                    .style(if index == self.active_tab {
-                        button::primary
-                    } else {
-                        button::secondary
-                    })
-                    .padding([3, 10])
-                    .on_press(Message::SelectTab(index));
-                let close = button(text("x").size(11))
-                    .style(button::text)
-                    .padding([3, 5])
-                    .on_press(Message::CloseTab(index));
-                bar.push(row![select, close].align_y(iced::Center))
-            });
-        let tabs = tabs.push(
-            button(text("+").size(13))
-                .style(button::text)
-                .padding([2, 8])
-                .on_press(Message::NewTab),
-        );
-        scrollable(tabs)
-            .direction(Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3)))
+        let mut tabs = Row::new().align_y(iced::Center);
+        for (index, tab) in self.tabs.iter().enumerate() {
+            let active = !self.home && index == self.active_tab;
+            let (icon, color) = if tab.preview_of.is_some() {
+                (Icon::Table, ui::BLUE)
+            } else {
+                (Icon::Code, ui::ACCENT)
+            };
+            let label = if tab.is_busy() {
+                format!("{}  •", tab.title)
+            } else {
+                tab.title.clone()
+            };
+            let select = button(
+                row![
+                    icon.draw(16.0, color),
+                    text(label)
+                        .size(13)
+                        .color(if active { ui::TEXT } else { ui::SOFT })
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .style(ui::quiet)
+            .padding([6, 9])
+            .on_press(Message::SelectTab(index));
+            let close = ui::tool(Icon::Close, "Close tab", Message::CloseTab(index));
+            let tab = column![
+                container(space())
+                    .height(2)
+                    .width(Fill)
+                    .style(ui::surface(if active { ui::ACCENT } else { ui::PANEL })),
+                container(row![select, close].spacing(4).align_y(iced::Center))
+                    .padding([0, 5])
+                    .height(42)
+                    .align_y(iced::Center)
+            ];
+            tabs = tabs.push(container(tab).style(ui::surface(if active { ui::BASE } else { ui::PANEL })));
+        }
+        let strip = scrollable(tabs)
+            .width(Fill)
+            .direction(Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3)));
+        let home = button(Icon::Home.draw(17.0, if self.home { ui::ACCENT } else { ui::SOFT }))
+            .padding(6)
+            .style(if self.home { ui::selected } else { ui::quiet })
+            .on_press(Message::Home);
+        let bar = row![
+            ui::tool(Icon::Panel, "Toggle sidebar", Message::ToggleSidebar),
+            home,
+            strip,
+            ui::tool(Icon::Plus, "New query tab", Message::NewTab),
+        ]
+        .align_y(iced::Center)
+        .spacing(6);
+        container(bar)
+            .padding([0, 10])
+            .height(44)
+            .width(Fill)
+            .style(ui::surface(ui::PANEL))
             .into()
     }
 }
@@ -840,8 +1213,11 @@ fn global_shortcut(event: keyboard::Event) -> Option<Message> {
     }
     match key.as_ref() {
         Key::Named(Named::Escape) => Some(Message::Cancel),
+        Key::Character("f") if modifiers.command() => Some(Message::Filter(Action::Open)),
         Key::Character("c") if modifiers.command() => Some(Message::CopyCell),
         Key::Character("t") if modifiers.command() => Some(Message::NewTab),
+        Key::Character("b") if modifiers.command() => Some(Message::ToggleSidebar),
+        Key::Character("j") if modifiers.command() => Some(Message::ToggleEditor),
         Key::Character("w") if modifiers.command() => Some(Message::CloseActiveTab),
         _ => None,
     }
@@ -857,11 +1233,12 @@ async fn pick_sqlite_file() -> Option<PathBuf> {
         .map(|file| file.path().to_path_buf())
 }
 
-async fn pick_csv_path() -> Option<PathBuf> {
+async fn pick_export_path(format: ExportFormat) -> Option<PathBuf> {
+    let extension = format.extension();
     rfd::AsyncFileDialog::new()
-        .set_title("Export results as CSV")
-        .set_file_name("results.csv")
-        .add_filter("CSV", &["csv"])
+        .set_title(format!("Export results as {format}"))
+        .set_file_name(format!("results.{extension}"))
+        .add_filter(format.to_string(), &[extension])
         .save_file()
         .await
         .map(|file| file.path().to_path_buf())
@@ -874,6 +1251,105 @@ mod tests {
 
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn home_keeps_sql_and_ignores_shortcuts_for_hidden_tabs() {
+        let (mut app, _) = App::with_startup(None);
+        assert!(app.home);
+        let _ = app.update(Message::SelectTab(0));
+        app.tab_mut().editor = text_editor::Content::with_text("SELECT 1");
+        let _ = app.update(Message::Home);
+        app.notice = None;
+        let _ = app.update(Message::Run(RunScope::All));
+        let _ = app.update(Message::CopyCell);
+        let _ = app.update(Message::ToggleEditor);
+        assert!(app.notice.is_none());
+        assert!(!app.editor_expanded);
+        let _ = app.update(Message::CloseActiveTab);
+        assert!(!app.home);
+        assert_eq!(app.tab().editor.text(), "SELECT 1");
+    }
+
+    #[test]
+    fn only_a_matching_keyed_preview_can_edit_and_shortcuts_cannot_replace_it() {
+        use castordb_core::{ColumnInfo, ColumnMeta, DriverKind, Page, TableInfo, TableKind, TableRef};
+        let (mut app, _) = App::with_startup(None);
+        let table = TableRef {
+            schema: None,
+            name: "items".into(),
+        };
+        let _ = app.update(Message::Engine(Event::Connected {
+            kind: DriverKind::Sqlite,
+            label: "test.db".into(),
+            tables: vec![TableInfo {
+                table: table.clone(),
+                kind: TableKind::Table,
+            }],
+        }));
+        let _ = app.tab_mut().start(7);
+        app.tab_mut().on_page(Arc::new(Page {
+            columns: Arc::from([ColumnMeta {
+                name: "id".into(),
+                type_name: "INTEGER".into(),
+            }]),
+            rows: vec![],
+            done: true,
+            rows_affected: None,
+        }));
+        let mut columns = [ColumnInfo {
+            name: "id".into(),
+            data_type: "INTEGER".into(),
+            nullable: false,
+            primary_key: true,
+        }];
+        let _ = app.start_editing(&table, &columns);
+        assert!(app.editing.is_none());
+        app.tab_mut().preview_of = Some(table.clone());
+        columns[0].primary_key = false;
+        let _ = app.start_editing(&table, &columns);
+        assert!(app.editing.is_none());
+        columns[0].primary_key = true;
+        app.tables[0].info.kind = TableKind::View;
+        let _ = app.start_editing(&table, &columns);
+        assert!(app.editing.is_none());
+        app.tables[0].info.kind = TableKind::Table;
+        let _ = app.start_editing(&table, &columns);
+        let _ = app.update(Message::Edit(editing::Action::Add));
+        for message in [
+            Message::NewTab,
+            Message::Run(RunScope::All),
+            Message::CloseActiveTab,
+            Message::Home,
+            Message::Disconnect,
+        ] {
+            let _ = app.update(message);
+        }
+        assert!(app.editing.as_ref().is_some_and(Editing::dirty));
+        assert_eq!(app.tab().query, Some(7));
+        assert!(!app.home);
+    }
+
+    #[test]
+    fn reconnecting_restores_explorer_and_clears_the_previous_filter() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::ToggleSidebar);
+        assert!(!app.sidebar_open);
+        let _ = app.update(Message::NewPostgres);
+        assert!(app.sidebar_open && app.form_open);
+        assert_eq!(app.form.kind, castordb_core::DriverKind::Postgres);
+        let _ = app.update(Message::FilterTables("customers".into()));
+        let _ = app.update(Message::Engine(Event::Connected {
+            kind: castordb_core::DriverKind::Sqlite,
+            label: "example.db".into(),
+            tables: vec![],
+        }));
+        assert!(!app.home && !app.form_open);
+        assert!(app.filter.is_empty());
+        let _ = app.update(Message::ToggleEditor);
+        assert!(app.editor_expanded);
+        let _ = app.update(Message::NewTab);
+        assert!(!app.editor_expanded);
     }
 
     #[test]
@@ -903,6 +1379,44 @@ mod tests {
         let _ = app.update(Message::CloseTab(7));
         let _ = app.update(Message::SelectTab(7));
         assert_eq!(app.active_tab, 0);
+    }
+
+    #[test]
+    fn filtering_an_edited_preview_never_replaces_sql_or_reruns_the_query() {
+        use castordb_core::{ColumnMeta, Page, TableRef, Value};
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        let tab = app.tab_mut();
+        tab.preview_of = Some(TableRef {
+            schema: None,
+            name: "items".into(),
+        });
+        let _ = tab.start(19);
+        tab.on_page(Arc::new(Page {
+            columns: Arc::from([ColumnMeta {
+                name: "id".into(),
+                type_name: "INTEGER".into(),
+            }]),
+            rows: vec![vec![Value::Int(1)], vec![Value::Int(2)]],
+            done: true,
+            rows_affected: None,
+        }));
+        let edit = text_editor::Edit::Paste(Arc::new("DELETE FROM items RETURNING id".into()));
+        let _ = app.update(Message::EditorAction(text_editor::Action::Edit(edit)));
+        assert!(app.tab().preview_of.is_none());
+        for action in [
+            Action::Open,
+            Action::Search("2".into()),
+            Action::Apply,
+            Action::Sort(0),
+        ] {
+            let _ = app.update(Message::Filter(action));
+        }
+        assert_eq!(app.tab().grid.visible_count(), 1);
+        assert_eq!(app.tab().query, Some(19));
+        assert_eq!(app.tab().editor.text(), "DELETE FROM items RETURNING id");
+        let _ = app.update(Message::Filter(Action::Clear));
+        assert_eq!(app.tab().grid.visible_count(), 2);
     }
 
     #[test]

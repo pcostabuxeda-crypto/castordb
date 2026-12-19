@@ -3,18 +3,18 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::design::{self as ui, Icon};
 use castordb_core::engine::QueryId;
-use castordb_core::{Page, TableRef};
+use castordb_core::{ExportFormat, Page, TableRef};
 use iced::widget::text_editor::{self, Binding, KeyPress};
-use iced::widget::{button, column, row, rule, space, text, text_editor as editor_widget};
-use iced::{Element, Font, Task};
+use iced::widget::{button, column, container, pick_list, row, space, text, text_editor as editor_widget};
+use iced::{Center, Element, Fill, Font, Task};
 
 use crate::app::{run_shortcut, Message};
 use crate::editor::RunScope;
+use crate::filters::{Action, Filters};
 use crate::grid::ResultGrid;
 use crate::highlighter::{self, SqlHighlighter};
-
-const EDITOR_HEIGHT: f32 = 190.0;
 
 #[derive(Debug, Clone)]
 pub enum QueryStatus {
@@ -34,10 +34,13 @@ pub struct QueryTab {
     pub title: String,
     pub editor: text_editor::Content,
     pub grid: ResultGrid,
+    pub filters: Filters,
     /// The query whose results the grid shows, if any.
     pub query: Option<QueryId>,
     pub status: QueryStatus,
-    pub exporting: bool,
+    /// Rows written so far while an export runs.
+    pub exporting: Option<u64>,
+    pub export_format: ExportFormat,
     /// Set when the tab was opened by clicking a table, so clicking the same
     /// table again reuses it.
     pub preview_of: Option<TableRef>,
@@ -49,9 +52,11 @@ impl QueryTab {
             title: format!("Query {number}"),
             editor: text_editor::Content::new(),
             grid: ResultGrid::default(),
+            filters: Filters::default(),
             query: None,
             status: QueryStatus::Idle,
-            exporting: false,
+            exporting: None,
+            export_format: ExportFormat::default(),
             preview_of: None,
         }
     }
@@ -61,12 +66,23 @@ impl QueryTab {
         self.query.is_none() && self.editor.text().trim().is_empty()
     }
 
+    /// Once the editor or connection changes the old results are a snapshot.
+    pub fn detach_preview(&mut self) {
+        if self.preview_of.take().is_some() {
+            self.filters = Filters {
+                columns: Arc::clone(self.grid.columns()),
+                ..Filters::default()
+            };
+        }
+    }
+
     pub fn is_busy(&self) -> bool {
         matches!(self.status, QueryStatus::Running { .. }) || self.grid.is_loading()
     }
 
     /// Switches the tab to query `id`, which has just been sent.
     pub fn start(&mut self, id: QueryId) -> Task<Message> {
+        self.exporting = None;
         self.query = Some(id);
         self.status = QueryStatus::Running {
             started: Instant::now(),
@@ -87,6 +103,9 @@ impl QueryTab {
             (page.done, page.rows_affected, &mut self.status)
         {
             *rows_affected = Some(affected);
+        }
+        if !page.columns.is_empty() {
+            self.filters.columns = Arc::clone(&page.columns);
         }
         self.grid.append(page);
     }
@@ -111,6 +130,19 @@ impl QueryTab {
             } => {
                 let rows = self.grid.row_count();
                 let time = format_duration(*elapsed);
+                if self.preview_of.is_none()
+                    && (self.filters.active.filtered() || self.filters.active.sort.is_some())
+                {
+                    let more = if self.grid.has_more() {
+                        " · more available"
+                    } else {
+                        ""
+                    };
+                    return format!(
+                        "{} of {rows} loaded rows{more} · Export uses original query",
+                        self.grid.visible_count()
+                    );
+                }
                 let has_result_set = !self.grid.columns().is_empty();
                 if self.grid.is_loading() {
                     format!("{rows} rows loaded, loading more… · first page in {time}")
@@ -130,46 +162,195 @@ impl QueryTab {
     }
 
     /// Editor, toolbar and result grid of this tab.
-    pub fn view(&self, engine_ready: bool) -> Element<'_, Message> {
+    pub fn view(&self, connected: bool, expanded: bool) -> Element<'_, Message> {
         let sql_editor = editor_widget(&self.editor)
-            .placeholder(
-                "SELECT * FROM …   Ctrl+Enter: run statement or selection · F5: run all · Esc: cancel",
-            )
+            .id("sql-editor")
+            .placeholder("Write a SQL query…")
             .on_action(Message::EditorAction)
             .font(Font::MONOSPACE)
-            .size(14)
-            .height(EDITOR_HEIGHT)
+            .padding([14, 18])
+            .size(15)
+            .line_height(iced::widget::text::LineHeight::Relative(1.55))
+            .style(|_, _| text_editor::Style {
+                background: ui::BASE.into(),
+                border: Default::default(),
+                placeholder: ui::MUTED,
+                value: ui::TEXT,
+                selection: iced::color!(0x295970),
+            })
+            .height(if expanded {
+                Fill
+            } else {
+                iced::Length::FillPortion(2)
+            })
             .key_binding(editor_key_binding)
             .highlight_with::<SqlHighlighter>((), highlighter::format);
 
-        let has_results = !self.grid.columns().is_empty();
-        let toolbar = row![
-            button(text("Run").size(13))
-                .on_press_maybe(engine_ready.then_some(Message::Run(RunScope::Current))),
-            button(text("Run all").size(13))
-                .style(button::secondary)
-                .on_press_maybe(engine_ready.then_some(Message::Run(RunScope::All))),
-            button(text("Cancel").size(13))
-                .style(button::danger)
-                .on_press_maybe(self.is_busy().then_some(Message::Cancel)),
-            space().width(16),
-            button(text("Copy").size(13))
-                .style(button::secondary)
-                .on_press(Message::CopyCell),
-            button(text("Export CSV").size(13))
-                .style(button::secondary)
-                .on_press_maybe((has_results && !self.exporting).then_some(Message::ExportCsv)),
-            button(text("Load more").size(13))
-                .style(button::secondary)
-                .on_press_maybe(
-                    (self.grid.has_more() && !self.grid.is_loading()).then_some(Message::LoadMore),
-                ),
-        ]
-        .spacing(6);
-
-        column![sql_editor, toolbar, rule::horizontal(1), self.grid.view()]
+        let run = button(
+            row![
+                Icon::Play.draw(14.0, ui::BASE),
+                text("Run").font(ui::BOLD).size(13)
+            ]
             .spacing(6)
+            .align_y(Center),
+        )
+        .padding([6, 12])
+        .style(ui::primary)
+        .on_press_maybe(connected.then_some(Message::Run(RunScope::Current)));
+        let script = button(text("Run all").size(13))
+            .style(ui::quiet)
+            .padding([6, 10])
+            .on_press_maybe(connected.then_some(Message::Run(RunScope::All)));
+        let hint = if !connected {
+            "Connect a database to run SQL"
+        } else if cfg!(target_os = "macos") {
+            "Cmd + Enter    /    F5"
+        } else {
+            "Ctrl + Enter    /    F5"
+        };
+        let mut toolbar = row![run, script].align_y(Center).spacing(6);
+        if connected
+            && self.preview_of.is_some()
+            && self.exporting.is_none()
+            && matches!(self.status, QueryStatus::Ready { .. })
+            && !expanded
+        {
+            toolbar = toolbar.push(
+                ui::action(
+                    Icon::Edit,
+                    "Edit data",
+                    Message::Edit(crate::editing::Action::Start),
+                )
+                .style(ui::secondary),
+            );
+        }
+        if self.is_busy() {
+            toolbar = toolbar.push(ui::action(Icon::Stop, "Cancel", Message::Cancel).style(ui::danger));
+        }
+        let toggle = if expanded {
+            (Icon::Shrink, "Show results")
+        } else {
+            (Icon::Expand, "Expand editor")
+        };
+        let toolbar = toolbar
+            .push(space().width(Fill))
+            .push(text(hint).size(12).color(ui::MUTED))
+            .push(ui::tool(toggle.0, toggle.1, Message::ToggleEditor));
+        let mut layout = column![container(toolbar).padding([9, 14]).width(Fill), sql_editor].height(Fill);
+        if expanded {
+            return layout.into();
+        }
+
+        let has_results = !self.grid.columns().is_empty();
+        let mut results = row![Icon::Table.draw(16.0, ui::ACCENT), ui::heading("RESULTS")]
+            .spacing(8)
+            .align_y(Center);
+        if let QueryStatus::Ready { elapsed, .. } = self.status {
+            results = results
+                .push(Icon::Clock.draw(14.0, ui::MUTED))
+                .push(text(format_duration(elapsed)).size(12).color(ui::MUTED));
+        }
+        if !self.filters.columns.is_empty() {
+            let active = self.filters.active.filtered() || self.filters.active.sort.is_some();
+            let toggle = if self.filters.open {
+                Action::Close
+            } else {
+                Action::Open
+            };
+            results = results.push(
+                iced::widget::tooltip(
+                    button(Icon::Filter.draw(16.0, if active { ui::ACCENT } else { ui::SOFT }))
+                        .padding(6)
+                        .style(if active || self.filters.open {
+                            ui::selected
+                        } else {
+                            ui::quiet
+                        })
+                        .on_press(Message::Filter(toggle)),
+                    text("Search & filter").size(12),
+                    iced::widget::tooltip::Position::Bottom,
+                )
+                .style(ui::frame(ui::RAISED, ui::LINE))
+                .padding(6),
+            );
+        }
+        results = results.push(space().width(Fill));
+        if has_results {
+            if self.grid.has_more() && !self.grid.is_loading() {
+                results = results.push(ui::action(Icon::More, "Load more", Message::LoadMore));
+            }
+            results = results.push(ui::action(Icon::Copy, "Copy", Message::CopyCell));
+            if let Some(rows) = self.exporting {
+                results = results.push(text(format!("Exporting… {rows} rows")).size(13).color(ui::MUTED));
+            } else {
+                results = results
+                    .push(
+                        pick_list(
+                            &ExportFormat::ALL[..],
+                            Some(self.export_format),
+                            Message::ExportFormatPicked,
+                        )
+                        .text_size(12),
+                    )
+                    .push(ui::action(Icon::Download, "Export", Message::Export).style(ui::secondary));
+            }
+        }
+        let display = if has_results {
+            self.grid.view(self.filters.active.sort)
+        } else {
+            let (title, hint) = match &self.status {
+                QueryStatus::Idle if connected => (
+                    "Ready for a query",
+                    "Select a table in the explorer or run a SQL statement.",
+                ),
+                QueryStatus::Idle => (
+                    "No active connection",
+                    "Open a database from the sidebar or the Home tab.",
+                ),
+                QueryStatus::Running { .. } => ("Running query…", "Press Esc to cancel."),
+                QueryStatus::Ready { .. } => ("Statement completed", "See the status bar for affected rows."),
+                QueryStatus::Failed(error) => ("Query failed", error.as_str()),
+                QueryStatus::Cancelled => ("Query cancelled", ""),
+            };
+            let failed = matches!(self.status, QueryStatus::Failed(_));
+            let message = column![
+                Icon::Table.draw(30.0, ui::MUTED),
+                text(title)
+                    .size(16)
+                    .font(ui::BOLD)
+                    .color(if failed { ui::RED } else { ui::TEXT }),
+                text(hint).size(13).color(ui::MUTED).center()
+            ]
+            .align_x(Center)
+            .spacing(9);
+            container(iced::widget::scrollable(
+                container(message).padding(15).center_x(Fill),
+            ))
+            .center(Fill)
             .into()
+        };
+        layout = layout
+            .push(ui::divider())
+            .push(
+                container(results)
+                    .width(Fill)
+                    .height(44)
+                    .align_y(Center)
+                    .padding([0, 14])
+                    .style(ui::surface(ui::PANEL)),
+            )
+            .push(ui::divider());
+        if self.filters.open {
+            layout = layout
+                .push(self.filters.view(self.preview_of.is_some()))
+                .push(ui::divider());
+        }
+        layout = layout.push(
+            container(display)
+                .height(iced::Length::FillPortion(3))
+                .width(Fill),
+        );
+        layout.into()
     }
 }
 
