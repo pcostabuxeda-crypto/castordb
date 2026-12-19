@@ -77,6 +77,9 @@ with your OS and the step that failed. Please use sample data only.
 
 - **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
   paste a URL or enter the host, port, database, user, password and SSL mode.
+- **Query history on `develop`.** Open **History** in the sidebar to see what you ran, where, how long it
+  took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
+  query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
 - **Work with SQL files on `develop`.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
   Save with **Ctrl/Cmd+S**. A dot on the tab marks unsaved changes, and closing the tab or window asks
   before discarding them. Line endings are kept.
