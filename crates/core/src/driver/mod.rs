@@ -33,6 +33,9 @@ pub trait DatabaseDriver: Send + Sync + 'static {
     /// Columns of one table or view, in declaration order.
     async fn list_columns(&self, table: &TableRef) -> Result<Vec<ColumnInfo>, DbError>;
 
+    /// Commits the entire reviewed batch or rolls it back on the first failure.
+    async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError>;
+
     /// Starts executing `sql` in the background and returns a cursor that
     /// yields its rows page by page. Errors surface through the cursor.
     ///

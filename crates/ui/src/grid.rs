@@ -21,6 +21,7 @@ use iced::{Border, Element, Fill, Font, Task};
 
 use crate::app::Message;
 use crate::design as ui;
+use crate::editing::{self, Editing, Target};
 use crate::filters::{self, Action};
 use crate::inspector::Inspector;
 
@@ -347,7 +348,7 @@ impl ResultGrid {
             } else {
                 0.0
             };
-            let grid = self.view_at_width((size.width - detail).max(0.0), sort);
+            let grid = self.view_at_width((size.width - detail).max(0.0), sort, None);
             let mut layout = iced::widget::row![container(grid).width(Fill).height(Fill).clip(true)];
             if let Some(inspector) = &self.inspector {
                 layout = layout
@@ -368,7 +369,17 @@ impl ResultGrid {
         .into()
     }
 
-    fn view_at_width(&self, available: f32, sort: Option<Sort>) -> Element<'_, Message> {
+    /// The grid in table-edit mode: no inspector, double-click edits.
+    pub fn edit_view<'a>(&'a self, editing: &'a Editing) -> Element<'a, Message> {
+        iced::widget::responsive(move |size| self.view_at_width(size.width, None, Some(editing))).into()
+    }
+
+    fn view_at_width<'a>(
+        &'a self,
+        available: f32,
+        sort: Option<Sort>,
+        editing: Option<&'a Editing>,
+    ) -> Element<'a, Message> {
         let natural = ROW_NUMBER_WIDTH + self.widths().iter().sum::<f32>();
         let extra = if self.manual.is_some() {
             0.0
@@ -396,6 +407,9 @@ impl ResultGrid {
                     } else {
                         &column.type_name
                     };
+                    if editing.is_some() {
+                        return row.push(header_cell(label, kind, width + extra));
+                    }
                     row.push(
                         mouse_area(header_cell(label, kind, width + extra - grip::WIDTH))
                             .interaction(iced::mouse::Interaction::Pointer)
@@ -421,7 +435,7 @@ impl ResultGrid {
             .width(total_width)
             .push(space().height(start as f32 * ROW_HEIGHT));
         for index in start..end {
-            body = body.push(self.row_view(index, extra));
+            body = body.push(self.row_view(index, extra, editing));
         }
         body = body.push(space().height((self.visible_count() - end) as f32 * ROW_HEIGHT));
 
@@ -438,7 +452,12 @@ impl ResultGrid {
         column![header, body].into()
     }
 
-    fn row_view(&self, position: usize, extra: f32) -> Element<'_, Message> {
+    fn row_view<'a>(
+        &'a self,
+        position: usize,
+        extra: f32,
+        editing: Option<&'a Editing>,
+    ) -> Element<'a, Message> {
         let index = self
             .local
             .as_ref()
@@ -457,15 +476,26 @@ impl ResultGrid {
                 CellStyle::RowNumber
             },
         ))
-        .on_press(Message::GridSelect(Selection::Row(index)))
-        .on_double_click(Message::OpenInspector);
+        .on_press(Message::GridSelect(Selection::Row(index)));
+        // In table-edit mode a double-click edits; the inspector is for browsing.
+        let number = if editing.is_some() {
+            number
+        } else {
+            number.on_double_click(Message::OpenInspector)
+        };
         values
             .iter()
             .zip(self.widths())
             .enumerate()
             .fold(Row::new().push(number), |row, (column, (value, width))| {
                 let selection = Selection::Cell { row: index, column };
-                let style = if row_selected || self.selected == Some(selection) {
+                let change = editing.and_then(|e| e.changed(index, column));
+                let value = change.unwrap_or(value);
+                let style = if editing.is_some_and(|e| e.deleted(index)) {
+                    CellStyle::Deleted
+                } else if change.is_some() {
+                    CellStyle::Pending
+                } else if row_selected || self.selected == Some(selection) {
                     CellStyle::Selected
                 } else if value.is_null() {
                     CellStyle::Null
@@ -478,11 +508,16 @@ impl ResultGrid {
                 if value.is_null() {
                     content = content.font(ITALIC);
                 }
-                row.push(
-                    mouse_area(cell(content, width + extra, style))
-                        .on_press(Message::GridSelect(selection))
-                        .on_double_click(Message::OpenInspector),
-                )
+                let area =
+                    mouse_area(cell(content, width + extra, style)).on_press(Message::GridSelect(selection));
+                if editing.is_some() {
+                    row.push(area.on_double_click(Message::Edit(editing::Action::Select(
+                        Target::Existing(index),
+                        column,
+                    ))))
+                } else {
+                    row.push(area.on_double_click(Message::OpenInspector))
+                }
             })
             .height(ROW_HEIGHT)
             .into()
@@ -491,6 +526,8 @@ impl ResultGrid {
 
 #[derive(Debug, Clone, Copy)]
 enum CellStyle {
+    Pending,
+    Deleted,
     Normal { striped: bool },
     Null,
     Selected,
@@ -509,6 +546,8 @@ fn cell<'a>(content: impl Into<Element<'a, Message>>, width: f32, style: CellSty
                 CellStyle::Normal { striped } => (if striped { ui::PANEL } else { ui::BASE }, ui::TEXT),
                 CellStyle::Null => (iced::color!(0x242332), iced::color!(0xc9aedc)),
                 CellStyle::Selected => (ui::TINT, ui::ACCENT),
+                CellStyle::Pending => (iced::color!(0x3e3027), ui::ORANGE),
+                CellStyle::Deleted => (iced::color!(0x41232f), ui::RED),
                 CellStyle::RowNumber => (ui::PANEL, ui::MUTED),
             };
             container::Style {
