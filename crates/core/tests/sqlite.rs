@@ -18,6 +18,28 @@ const ROWS: i64 = 1234;
 mod common;
 
 #[tokio::test]
+async fn diagram_pairs_implicit_composite_keys_and_skips_views() {
+    let fx = fixture().await;
+    let sql = "CREATE TABLE Parent (a TEXT, b INT, PRIMARY KEY (b,a));
+               CREATE TABLE child (x INT, y TEXT, FOREIGN KEY (x,y) REFERENCES parent);";
+    let mut cursor = fx.driver.execute(sql.into(), QueryOptions::new(100));
+    cursor.next_page().await.unwrap();
+    let schema = fx.driver.schema().await.unwrap();
+    assert_eq!(schema.tables.len(), 3);
+    assert_eq!(schema.links.len(), 2);
+    for link in &schema.links {
+        let source = &schema.tables[link.from.table];
+        let target = &schema.tables[link.to.table];
+        assert_eq!(target.table.name, "Parent");
+        let name = &source.columns[link.from.column].name;
+        assert_eq!(
+            target.columns[link.to.column].name,
+            if name == "x" { "b" } else { "a" }
+        );
+    }
+}
+
+#[tokio::test]
 async fn transactional_grid_edits() {
     let fx = fixture().await;
     common::exercise_edits(fx.driver.as_ref(), None).await;

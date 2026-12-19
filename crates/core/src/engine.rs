@@ -39,6 +39,9 @@ pub enum Request {
     /// Lists tables again (e.g. after running DDL).
     RefreshTables,
     LoadColumns(TableRef),
+    LoadSchema {
+        id: QueryId,
+    },
     ApplyEdits {
         id: QueryId,
         plan: Arc<crate::edits::EditPlan>,
@@ -81,6 +84,10 @@ pub enum Request {
 
 #[derive(Debug, Clone)]
 pub enum Event {
+    SchemaLoaded {
+        id: QueryId,
+        result: Result<Arc<crate::schema::Schema>, String>,
+    },
     EditsApplied {
         id: QueryId,
         result: Result<(), String>,
@@ -254,6 +261,20 @@ impl Engine {
             }
             Request::RefreshTables => self.refresh_tables(),
             Request::LoadColumns(table) => self.load_columns(table),
+            Request::LoadSchema { id } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => driver.schema().await.map(Arc::new),
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::SchemaLoaded {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
             Request::ApplyEdits { id, plan } => {
                 // Release the preview's read lock before writing to SQLite.
                 if let Some(active) = self.active.remove(&id) {

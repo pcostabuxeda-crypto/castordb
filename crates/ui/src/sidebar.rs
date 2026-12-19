@@ -101,6 +101,15 @@ impl<'a> SidebarView<'a> {
             .align_y(iced::Center);
             content = content
                 .push(session)
+                .push(
+                    ui::action(
+                        Icon::Diagram,
+                        "Schema diagram",
+                        Message::Diagram(crate::diagram::Action::Open),
+                    )
+                    .width(Fill)
+                    .style(ui::secondary),
+                )
                 .push(ui::divider())
                 .push(
                     row![

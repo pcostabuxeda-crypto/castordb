@@ -2,9 +2,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod chart;
 mod completion;
 mod connection_form;
 mod design;
+mod diagram;
 mod editing;
 mod editor;
 mod filters;

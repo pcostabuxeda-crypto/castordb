@@ -109,6 +109,56 @@ impl DatabaseDriver for SqliteDriver {
             .collect()
     }
 
+    async fn schema(&self) -> Result<crate::schema::Schema, DbError> {
+        let mut builder = crate::schema::Builder::new(self.kind());
+        let table = |name| TableRef { schema: None, name };
+        let mut tx = self.pool.begin().await?;
+        let columns = sqlx::query(
+            r#"
+            SELECT t.name, c.name, c.type, c."notnull", c.pk
+            FROM main.sqlite_master t CROSS JOIN pragma_table_xinfo(t.name, 'main') c
+            WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_*' AND c.hidden != 1
+            ORDER BY t.name COLLATE NOCASE, c.cid"#,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for row in columns {
+            builder.column(
+                table(row.try_get_unchecked(0)?),
+                ColumnInfo {
+                    name: row.try_get_unchecked(1)?,
+                    data_type: row.try_get_unchecked(2)?,
+                    nullable: row.try_get_unchecked::<i64, _>(3)? == 0,
+                    primary_key: row.try_get_unchecked::<i64, _>(4)? > 0,
+                },
+            );
+        }
+        // REFERENCES parent without a column list uses the parent's PK order.
+        let links = sqlx::query(
+            r#"
+            SELECT t.name, f."from", f."table", COALESCE(f."to", (
+                SELECT p.name FROM pragma_table_info(f."table", 'main') p
+                WHERE p.pk = f.seq + 1))
+            FROM main.sqlite_master t CROSS JOIN pragma_foreign_key_list(t.name, 'main') f
+            WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_*'
+            ORDER BY t.name, f.id, f.seq"#,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        for row in links {
+            if let Some(target) = row.try_get_unchecked::<Option<String>, _>(3)? {
+                builder.link(
+                    table(row.try_get_unchecked(0)?),
+                    row.try_get_unchecked(1)?,
+                    table(row.try_get_unchecked(2)?),
+                    target,
+                );
+            }
+        }
+        Ok(builder.finish())
+    }
+
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
         plan.validate(self).await?;
         let mut tx = self.pool.begin().await?;

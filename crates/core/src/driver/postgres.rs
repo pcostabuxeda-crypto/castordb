@@ -153,6 +153,73 @@ impl DatabaseDriver for PostgresDriver {
             .collect()
     }
 
+    async fn schema(&self) -> Result<crate::schema::Schema, DbError> {
+        let mut builder = crate::schema::Builder::new(self.kind());
+        let table = |schema, name| TableRef {
+            schema: Some(schema),
+            name,
+        };
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        let columns = sqlx::query(
+            "
+            SELECT n.nspname::text, t.relname::text, a.attname::text,
+                   pg_catalog.format_type(a.atttypid, a.atttypmod), NOT a.attnotnull,
+                   EXISTS (SELECT 1 FROM pg_catalog.pg_constraint pk
+                           WHERE pk.conrelid = t.oid AND pk.contype = 'p' AND a.attnum = ANY(pk.conkey))
+            FROM pg_catalog.pg_class t
+            JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid
+            WHERE t.relkind IN ('r','p') AND a.attnum > 0 AND NOT a.attisdropped
+              AND n.nspname NOT IN ('pg_catalog','information_schema')
+              AND n.nspname !~ '^pg_(toast|temp)'
+              AND has_schema_privilege(n.oid, 'USAGE')
+              AND has_column_privilege(t.oid, a.attnum, 'SELECT,INSERT,UPDATE,REFERENCES')
+            ORDER BY n.nspname, t.relname, a.attnum",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for row in columns {
+            builder.column(
+                table(row.try_get(0)?, row.try_get(1)?),
+                ColumnInfo {
+                    name: row.try_get(2)?,
+                    data_type: row.try_get(3)?,
+                    nullable: row.try_get(4)?,
+                    primary_key: row.try_get(5)?,
+                },
+            );
+        }
+        let links = sqlx::query(
+            "
+            SELECT sn.nspname::text, s.relname::text, a.attname::text,
+                   dn.nspname::text, d.relname::text, b.attname::text
+            FROM pg_catalog.pg_constraint fk
+            JOIN pg_catalog.pg_class s ON s.oid = fk.conrelid
+            JOIN pg_catalog.pg_namespace sn ON sn.oid = s.relnamespace
+            JOIN pg_catalog.pg_class d ON d.oid = fk.confrelid
+            JOIN pg_catalog.pg_namespace dn ON dn.oid = d.relnamespace
+            CROSS JOIN LATERAL unnest(fk.conkey, fk.confkey) AS pair(src, dst)
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = s.oid AND a.attnum = pair.src
+            JOIN pg_catalog.pg_attribute b ON b.attrelid = d.oid AND b.attnum = pair.dst
+            WHERE fk.contype = 'f' ORDER BY fk.oid",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        for row in links {
+            builder.link(
+                table(row.try_get(0)?, row.try_get(1)?),
+                row.try_get(2)?,
+                table(row.try_get(3)?, row.try_get(4)?),
+                row.try_get(5)?,
+            );
+        }
+        Ok(builder.finish())
+    }
+
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
         plan.validate(self).await?;
         let mut tx = self.pool.begin().await?;

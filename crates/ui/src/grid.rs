@@ -76,6 +76,9 @@ pub struct ResultGrid {
     rows: Arc<Vec<DataRow>>,
     local: Option<(Browse, Vec<usize>)>,
     has_more: bool,
+    /// False until the grid itself receives the last page. An export can
+    /// drain the cursor without loading the remaining rows into the grid.
+    complete: bool,
     loading: bool,
     scroll_x: f32,
     scroll_y: f32,
@@ -104,6 +107,7 @@ impl Default for ResultGrid {
             rows: Arc::new(Vec::new()),
             local: None,
             has_more: false,
+            complete: false,
             loading: false,
             scroll_x: 0.0,
             scroll_y: 0.0,
@@ -148,6 +152,7 @@ impl ResultGrid {
             }
         }
         self.has_more = !page.done;
+        self.complete = page.done;
         self.loading = false;
     }
 
@@ -164,6 +169,17 @@ impl ResultGrid {
         self.local
             .as_ref()
             .map_or(self.rows.len(), |(_, indices)| indices.len())
+    }
+
+    /// Rows in display order, including local filters, independent of scrolling.
+    pub fn visible_rows(&self) -> impl Iterator<Item = &DataRow> {
+        (0..self.visible_count()).map(|position| &self.rows[self.source_index(position)])
+    }
+
+    fn source_index(&self, position: usize) -> usize {
+        self.local
+            .as_ref()
+            .map_or(position, |(_, indices)| indices[position])
     }
 
     pub fn stop_loading(&mut self) {
@@ -327,6 +343,10 @@ impl ResultGrid {
         self.has_more
     }
 
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+
     pub fn is_loading(&self) -> bool {
         self.loading
     }
@@ -458,10 +478,7 @@ impl ResultGrid {
         extra: f32,
         editing: Option<&'a Editing>,
     ) -> Element<'a, Message> {
-        let index = self
-            .local
-            .as_ref()
-            .map_or(position, |(_, indices)| indices[position]);
+        let index = self.source_index(position);
         let Some(values) = self.rows.get(index) else {
             return space().height(ROW_HEIGHT).into();
         };

@@ -137,6 +137,16 @@ Choose [**Review SQL**](docs/assets/workspace-review.jpg) to inspect the stateme
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
+### Schema diagram (unreleased)
+
+Open **Schema diagram** in Explorer with a SQLite or PostgreSQL connection.
+Find a table by name or click its card to highlight foreign keys. Drag cards to
+rearrange them, drag the background to pan, and scroll to zoom. **Export SVG**
+saves the full layout, including tables outside the viewport. The diagram
+contains schema names and column metadata, so review it before sharing.
+
+![Sample database with the orders table and its relationships highlighted](docs/assets/workspace-diagram.jpg)
+
 ## Shortcuts
 
 Type `SELECT * FROM products AS p WHERE p.` in the sample database
@@ -156,6 +166,28 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 | Run the entire script | **F5** or **Ctrl+Shift+Enter** |
 | Cancel a running query | **Esc** |
 | Copy a selected cell or row | **Ctrl+C** |
+
+## Result charts (unreleased)
+
+Try this query in the sample database, then choose **Chart** in the results toolbar.
+
+```sql
+SELECT category, SUM(stock) AS units, ROUND(AVG(price), 2) AS avg_price
+FROM products
+WHERE price < 65
+GROUP BY category
+ORDER BY units DESC;
+```
+
+Choose **Bars**, **Line**, **Pie** or **Scatter**, pick X and Y, and hover to see values.
+**Export PNG** saves a 1440 × 810 image. **Table** or Esc returns to the original results.
+
+Charts use loaded rows in grid order after filtering, without rerunning SQL. Bars use the
+first 50 rows, lines and scatter plots the first 1,000. Non-numeric measures are skipped.
+Scatter needs numeric X values. Pie charts require a fully loaded result with up to 12
+visible rows, non-negative values and a positive sum. Group categories in SQL first.
+
+![Units in stock by category in the sample database](docs/assets/workspace-charts.jpg)
 
 ## Build
 

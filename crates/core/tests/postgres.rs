@@ -46,6 +46,41 @@ fn config(url: &str) -> PostgresConfig {
 }
 
 #[tokio::test]
+async fn diagram_distinguishes_cross_schema_and_self_references() {
+    let url = require_pg!();
+    let driver = fixture(&url, "castor_diagram").await;
+    run_all(
+        &driver,
+        "DROP SCHEMA IF EXISTS castor_details CASCADE;
+        CREATE SCHEMA castor_details;
+        CREATE TABLE castor_details.people (
+          id INT PRIMARY KEY, parent INT REFERENCES castor_details.people(id),
+          owner_id INT REFERENCES castor_diagram.people(id));",
+        10,
+    )
+    .await
+    .unwrap();
+    let schema = driver.schema().await.unwrap();
+    let mut count = 0;
+    for link in &schema.links {
+        let src = &schema.tables[link.from.table];
+        if src.table.schema.as_deref() != Some("castor_details") {
+            continue;
+        }
+        let dst = &schema.tables[link.to.table];
+        let expected = if src.columns[link.from.column].name == "parent" {
+            "castor_details"
+        } else {
+            "castor_diagram"
+        };
+        assert_eq!(dst.table.schema.as_deref(), Some(expected));
+        assert!(dst.columns[link.to.column].primary_key);
+        count += 1;
+    }
+    assert_eq!(count, 2);
+}
+
+#[tokio::test]
 async fn transactional_grid_edits() {
     let url = require_pg!();
     let driver = fixture(&url, "castor_edit").await;
