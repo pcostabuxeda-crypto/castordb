@@ -154,6 +154,7 @@ pub enum Icon {
     Clock,
     Expand,
     Shrink,
+    Star,
 }
 
 impl Icon {
@@ -188,6 +189,7 @@ impl Icon {
             Self::Clock => "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M12 6V12L16 14",
             Self::Expand => "M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15",
             Self::Shrink => "M9 3V9H3M21 9H15V3M15 21V15H21M3 15H9V21",
+            Self::Star => "M12 3L14.8 8.7L21 9.6L16.5 14L17.6 20.2L12 17.3L6.4 20.2L7.5 14L3 9.6L9.2 8.7Z",
         }
     }
 
