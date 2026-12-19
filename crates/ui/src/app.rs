@@ -23,6 +23,7 @@ use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::design::{self as ui, Icon};
 use crate::editor::{self, RunScope};
+use crate::filters::{Action, Filters};
 use crate::grid::Selection;
 use crate::profiles::{self, Profile, ProfileStore};
 use crate::query_tab::QueryTab;
@@ -78,6 +79,7 @@ pub enum Message {
     Run(RunScope),
     Cancel,
 
+    Filter(Action),
     GridScrolled(Viewport),
     LoadMore,
     GridSelect(Selection),
@@ -183,7 +185,7 @@ impl App {
 
     pub fn title(&self) -> String {
         match &self.connection {
-            ConnectionState::Connected { label } => format!("CastorDB — {label}"),
+            ConnectionState::Connected { label, .. } => format!("CastorDB — {label}"),
             _ => String::from("CastorDB"),
         }
     }
@@ -368,6 +370,9 @@ impl App {
             Message::CloseActiveTab => self.close_tab(self.active_tab),
 
             Message::EditorAction(action) => {
+                if matches!(action, text_editor::Action::Edit(_)) {
+                    self.tab_mut().detach_preview();
+                }
                 self.tab_mut().editor.perform(action);
                 Task::none()
             }
@@ -389,6 +394,7 @@ impl App {
                 Task::none()
             }
 
+            Message::Filter(action) => self.filter_results(action),
             Message::GridScrolled(viewport) => {
                 let task = self.tab_mut().grid.on_scroll(viewport);
                 if self.tab_mut().grid.begin_fetch_if_needed() {
@@ -434,7 +440,10 @@ impl App {
         match event {
             Event::Connected { kind, label, tables } => {
                 self.notice = Some(format!("Connected to {kind}: {} objects", tables.len()));
-                self.connection = ConnectionState::Connected { label };
+                self.connection = ConnectionState::Connected { label, kind };
+                for tab in &mut self.tabs {
+                    tab.detach_preview();
+                }
                 self.home = false;
                 self.editor_expanded = false;
                 self.sidebar_open = true;
@@ -572,9 +581,11 @@ impl App {
         let select = self.select_tab(target);
         let tab = self.tab_mut();
         tab.title = table.display_name();
-        tab.editor = text_editor::Content::with_text(&table.preview_sql());
+        let table_sql = table.preview_sql();
+        tab.editor = text_editor::Content::with_text(&table_sql);
         tab.preview_of = Some(table);
-        let run = self.execute(RunScope::All);
+        tab.filters = Filters::default();
+        let run = self.dispatch(table_sql);
         Task::batch([select, run])
     }
 
@@ -735,7 +746,68 @@ impl App {
             self.notice = Some(String::from("Nothing to run"));
             return Task::none();
         };
-        let previous = tab.query;
+        if tab.preview_of.is_none() || sql.trim() != text.trim() {
+            let tab = self.tab_mut();
+            tab.preview_of = None;
+            tab.filters = Filters::default();
+        }
+        self.dispatch(sql)
+    }
+
+    fn filter_results(&mut self, action: Action) -> Task<Message> {
+        if self.home || self.tab().filters.columns.is_empty() {
+            return Task::none();
+        }
+        let tab = self.tab_mut();
+        let filters = &mut tab.filters;
+        let mut next = filters.active.clone();
+        let submit = matches!(action, Action::Apply | Action::Clear | Action::Sort(_));
+        match action {
+            Action::Open => {
+                filters.open = true;
+                self.editor_expanded = false;
+                return iced::widget::operation::focus("result-search");
+            }
+            Action::Close => filters.open = false,
+            Action::Search(s) => filters.draft.search = s,
+            Action::Column(c) => filters.draft.column = c,
+            Action::Compare(op) => filters.draft.operator = op,
+            Action::Value(s) => filters.draft.value = s,
+            Action::Sort(i) => next.cycle_sort(i),
+            Action::Apply => next = filters.draft.clone(),
+            Action::Clear => {
+                next = Default::default();
+                filters.draft = next.clone();
+            }
+        }
+        if !submit {
+            return Task::none();
+        }
+        let Some(table) = tab.preview_of.clone() else {
+            filters.draft.sort = next.sort;
+            filters.active = next;
+            return tab.grid.apply_local(&filters.active);
+        };
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            self.notice = Some("Connect a database to refresh the preview".into());
+            return Task::none();
+        };
+        let sql = match next.sql(&table, kind, &self.tab().filters.columns) {
+            Ok(sql) => sql,
+            Err(error) => {
+                self.notice = Some(error.into());
+                return Task::none();
+            }
+        };
+        let tab = self.tab_mut();
+        tab.filters.draft.sort = next.sort;
+        tab.filters.active = next;
+        tab.editor = text_editor::Content::with_text(&sql);
+        self.dispatch(sql)
+    }
+
+    fn dispatch(&mut self, sql: String) -> Task<Message> {
+        let previous = self.tab().query;
         let id = self.next_query_id;
         self.next_query_id += 1;
         if !self.send(Request::Execute { id, sql }) {
@@ -832,7 +904,7 @@ impl App {
         let (label, color) = match &self.connection {
             ConnectionState::Disconnected => ("Disconnected", ui::MUTED),
             ConnectionState::Connecting => ("Connecting…", ui::ORANGE),
-            ConnectionState::Connected { label } => (label.as_str(), ui::ACCENT),
+            ConnectionState::Connected { label, .. } => (label.as_str(), ui::ACCENT),
         };
         let cursor = self.tab().editor.cursor().position;
         let position = if self.home {
@@ -980,6 +1052,7 @@ fn global_shortcut(event: keyboard::Event) -> Option<Message> {
     }
     match key.as_ref() {
         Key::Named(Named::Escape) => Some(Message::Cancel),
+        Key::Character("f") if modifiers.command() => Some(Message::Filter(Action::Open)),
         Key::Character("c") if modifiers.command() => Some(Message::CopyCell),
         Key::Character("t") if modifiers.command() => Some(Message::NewTab),
         Key::Character("b") if modifiers.command() => Some(Message::ToggleSidebar),
@@ -1085,6 +1158,44 @@ mod tests {
         let _ = app.update(Message::CloseTab(7));
         let _ = app.update(Message::SelectTab(7));
         assert_eq!(app.active_tab, 0);
+    }
+
+    #[test]
+    fn filtering_an_edited_preview_never_replaces_sql_or_reruns_the_query() {
+        use castordb_core::{ColumnMeta, Page, TableRef, Value};
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        let tab = app.tab_mut();
+        tab.preview_of = Some(TableRef {
+            schema: None,
+            name: "items".into(),
+        });
+        let _ = tab.start(19);
+        tab.on_page(Arc::new(Page {
+            columns: Arc::from([ColumnMeta {
+                name: "id".into(),
+                type_name: "INTEGER".into(),
+            }]),
+            rows: vec![vec![Value::Int(1)], vec![Value::Int(2)]],
+            done: true,
+            rows_affected: None,
+        }));
+        let edit = text_editor::Edit::Paste(Arc::new("DELETE FROM items RETURNING id".into()));
+        let _ = app.update(Message::EditorAction(text_editor::Action::Edit(edit)));
+        assert!(app.tab().preview_of.is_none());
+        for action in [
+            Action::Open,
+            Action::Search("2".into()),
+            Action::Apply,
+            Action::Sort(0),
+        ] {
+            let _ = app.update(Message::Filter(action));
+        }
+        assert_eq!(app.tab().grid.visible_count(), 1);
+        assert_eq!(app.tab().query, Some(19));
+        assert_eq!(app.tab().editor.text(), "DELETE FROM items RETURNING id");
+        let _ = app.update(Message::Filter(Action::Clear));
+        assert_eq!(app.tab().grid.visible_count(), 2);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! query execution. This crate has no GUI dependencies; front-ends talk to it
 //! through the asynchronous [`engine`] (request/event channels).
 
+pub mod browse;
 pub mod config;
 pub mod driver;
 pub mod engine;

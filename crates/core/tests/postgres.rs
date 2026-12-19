@@ -96,6 +96,38 @@ async fn fixture(url: &str, schema: &str) -> Arc<dyn DatabaseDriver> {
 }
 
 #[tokio::test]
+async fn browse_uses_qualified_names_typed_predicates_and_literal_search() {
+    use castordb_core::browse::{Browse, Operator, Sort};
+    use castordb_core::DriverKind;
+    let driver = fixture(&require_pg!(), "castor_browse").await;
+    let table = TableRef {
+        name: "people".into(),
+        schema: Some("castor_browse".into()),
+    };
+    let page = run_all(&driver, "SELECT * FROM castor_browse.people LIMIT 1", 500)
+        .await
+        .unwrap();
+    let mut view = Browse {
+        search: "PERSON 12".into(),
+        column: Some(2),
+        operator: Operator::Greater,
+        value: "615".into(),
+        sort: Some(Sort {
+            column: 0,
+            descending: true,
+        }),
+    };
+    let sql = |v: &Browse| v.sql(&table, DriverKind::Postgres, &page[0].columns).unwrap();
+    let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
+    assert_eq!(pages[0].rows.len(), 4);
+    assert_eq!(pages[0].rows[0][0], Value::Int(1234));
+    view.search = r"\' OR TRUE --".into();
+    assert!(run_all(&driver, &sql(&view), 500).await.unwrap()[0]
+        .rows
+        .is_empty());
+}
+
+#[tokio::test]
 async fn wrong_password_is_reported() {
     let url = require_pg!();
     let bad = PostgresConfig {

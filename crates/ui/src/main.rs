@@ -5,6 +5,7 @@ mod app;
 mod connection_form;
 mod design;
 mod editor;
+mod filters;
 mod grid;
 mod highlighter;
 mod profiles;
