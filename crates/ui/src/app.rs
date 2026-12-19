@@ -22,6 +22,7 @@ use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 
 use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::design::{self as ui, Icon};
+use crate::editing::{self, Editing, Effect};
 use crate::editor::{self, RunScope};
 use crate::filters::{Action, Filters};
 use crate::grid::Selection;
@@ -35,6 +36,8 @@ const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Edit(editing::Action),
+    CloseWindow(window::Id),
     EngineReady(EngineHandle),
     Engine(Event),
 
@@ -91,6 +94,8 @@ pub enum Message {
 }
 
 pub struct App {
+    editing: Option<Editing>,
+    pending_edit: Option<QueryId>,
     engine: Option<EngineHandle>,
     store: Option<ProfileStore>,
     profiles: Vec<Profile>,
@@ -162,6 +167,8 @@ impl App {
             None => Task::none(),
         };
         let app = Self {
+            editing: None,
+            pending_edit: None,
             engine: None,
             store,
             profiles: Vec::new(),
@@ -198,6 +205,7 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             Subscription::run(engine_events),
+            window::close_requests().map(Message::CloseWindow),
             keyboard::listen().filter_map(global_shortcut),
             event::listen_with(dropped_file),
         ])
@@ -217,7 +225,31 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Editing owns the active preview. Global shortcuts cannot run a
+        // hidden editor, change tabs or replace the connection underneath it.
+        if let Some(editing) = &self.editing {
+            match message {
+                Message::Edit(action) => return self.edit(action),
+                Message::Cancel => return self.edit(editing::Action::Back),
+                Message::CloseWindow(id) if !editing.dirty() => return window::close(id),
+                Message::CloseWindow(_) => return self.edit(editing::Action::Exit),
+                Message::Engine(_) | Message::GridSelect(_) => {}
+                Message::GridScrolled(_) | Message::LoadMore if !editing.saving() => {}
+                _ => return Task::none(),
+            }
+        }
         match message {
+            Message::CloseWindow(id) => window::close(id),
+            Message::Edit(editing::Action::Start) => {
+                if let (Some(id), Some(table)) = (self.tab().query, self.tab().preview_of.clone()) {
+                    if self.send(Request::LoadColumns(table)) {
+                        self.pending_edit = Some(id);
+                        self.notice = Some("Checking table keys…".into());
+                    }
+                }
+                Task::none()
+            }
+            Message::Edit(_) => Task::none(),
             Message::EngineReady(handle) => {
                 self.engine = Some(handle);
                 match self.startup.take() {
@@ -446,8 +478,104 @@ impl App {
         }
     }
 
+    fn edit(&mut self, action: editing::Action) -> Task<Message> {
+        let Some(editing) = &mut self.editing else {
+            return Task::none();
+        };
+        let tab = &self.tabs[self.active_tab];
+        let back = matches!(action, editing::Action::Back);
+        match editing.update(action, tab.grid.rows()) {
+            Effect::Stay if back => tab.grid.restore_scroll(),
+            Effect::Stay => Task::none(),
+            Effect::Focus => iced::widget::operation::focus("edit-value"),
+            Effect::Leave => {
+                let refresh = editing.refresh;
+                self.editing = None;
+                if refresh {
+                    self.refresh_preview()
+                } else {
+                    tab.grid.restore_scroll()
+                }
+            }
+            Effect::Apply(plan) => {
+                if let Some(id) = tab.query {
+                    self.tab_mut().grid.mark_complete();
+                    if !self.send(Request::ApplyEdits { id, plan }) {
+                        if let Some(editing) = &mut self.editing {
+                            editing.failed("The database engine is unavailable.".into());
+                        }
+                    }
+                }
+                Task::none()
+            }
+        }
+    }
+
+    fn refresh_preview(&mut self) -> Task<Message> {
+        let tab = self.tab();
+        if let (Some(table), ConnectionState::Connected { kind, .. }) = (&tab.preview_of, &self.connection) {
+            if let Ok(sql) = tab.filters.active.sql(table, *kind, &tab.filters.columns) {
+                return self.dispatch(sql);
+            }
+        }
+        self.notice = Some("Reopen the table to refresh this preview.".into());
+        Task::none()
+    }
+
+    fn start_editing(
+        &mut self,
+        table: &castordb_core::TableRef,
+        columns: &[castordb_core::ColumnInfo],
+    ) -> Task<Message> {
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            return Task::none();
+        };
+        let tab = self.tab();
+        if self.home
+            || tab.preview_of.as_ref() != Some(table)
+            || tab.exporting.is_some()
+            || !matches!(tab.status, crate::query_tab::QueryStatus::Ready { .. })
+        {
+            return Task::none();
+        }
+        if !self
+            .tables
+            .iter()
+            .any(|n| n.info.table == *table && n.info.kind == castordb_core::TableKind::Table)
+            || !columns.iter().any(|c| c.primary_key)
+        {
+            self.notice = Some("Read-only preview. Editing requires a table with a primary key.".into());
+        } else if !columns
+            .iter()
+            .map(|c| &c.name)
+            .eq(tab.grid.columns().iter().map(|c| &c.name))
+        {
+            self.notice = Some("Read-only preview. Columns do not match the table definition.".into());
+        } else {
+            self.editing = Some(Editing::new(kind, table.clone(), columns.to_vec()));
+            self.notice = None;
+            return self.tab().grid.restore_scroll();
+        }
+        Task::none()
+    }
+
     fn on_engine_event(&mut self, event: Event) -> Task<Message> {
         match event {
+            Event::EditsApplied { id, result } => {
+                if self.tab().query == Some(id) {
+                    if let Some(editing) = self.editing.as_mut().filter(|e| e.saving()) {
+                        match result {
+                            Ok(()) => {
+                                self.editing = None;
+                                let task = self.refresh_preview();
+                                self.notice = Some("Changes committed.".into());
+                                return task;
+                            }
+                            Err(error) => editing.failed(format!("Could not save changes. {error}")),
+                        }
+                    }
+                }
+            }
             Event::Connected { kind, label, tables } => {
                 self.notice = Some(format!("Connected to {kind}: {} objects", tables.len()));
                 self.connection = ConnectionState::Connected { label, kind };
@@ -495,11 +623,25 @@ impl App {
                 self.notice = Some(format!("Could not list tables: {error}"));
             }
             Event::Columns { table, columns } => {
+                let task = if self.pending_edit.is_some()
+                    && self.pending_edit == self.tab().query
+                    && self.tab().preview_of.as_ref() == Some(&table)
+                {
+                    self.pending_edit = None;
+                    self.start_editing(&table, &columns)
+                } else {
+                    Task::none()
+                };
                 if let Some(node) = self.tables.iter_mut().find(|node| node.info.table == table) {
                     node.columns = ColumnsState::Loaded(columns);
                 }
+                return task;
             }
             Event::ColumnsFailed { table, error } => {
+                if self.pending_edit.is_some() && self.tab().preview_of.as_ref() == Some(&table) {
+                    self.pending_edit = None;
+                    self.notice = Some(format!("Could not check the primary key. {error}"));
+                }
                 if let Some(node) = self.tables.iter_mut().find(|node| node.info.table == table) {
                     node.columns = ColumnsState::Failed(error);
                 }
@@ -881,6 +1023,9 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if let Some(editing) = &self.editing {
+            return editing.view(&self.tab().grid);
+        }
         let busy = matches!(self.connection, ConnectionState::Connecting);
         let connected = matches!(self.connection, ConnectionState::Connected { .. });
         let content = if self.home {
@@ -1124,6 +1269,65 @@ mod tests {
         let _ = app.update(Message::CloseActiveTab);
         assert!(!app.home);
         assert_eq!(app.tab().editor.text(), "SELECT 1");
+    }
+
+    #[test]
+    fn only_a_matching_keyed_preview_can_edit_and_shortcuts_cannot_replace_it() {
+        use castordb_core::{ColumnInfo, ColumnMeta, DriverKind, Page, TableInfo, TableKind, TableRef};
+        let (mut app, _) = App::with_startup(None);
+        let table = TableRef {
+            schema: None,
+            name: "items".into(),
+        };
+        let _ = app.update(Message::Engine(Event::Connected {
+            kind: DriverKind::Sqlite,
+            label: "test.db".into(),
+            tables: vec![TableInfo {
+                table: table.clone(),
+                kind: TableKind::Table,
+            }],
+        }));
+        let _ = app.tab_mut().start(7);
+        app.tab_mut().on_page(Arc::new(Page {
+            columns: Arc::from([ColumnMeta {
+                name: "id".into(),
+                type_name: "INTEGER".into(),
+            }]),
+            rows: vec![],
+            done: true,
+            rows_affected: None,
+        }));
+        let mut columns = [ColumnInfo {
+            name: "id".into(),
+            data_type: "INTEGER".into(),
+            nullable: false,
+            primary_key: true,
+        }];
+        let _ = app.start_editing(&table, &columns);
+        assert!(app.editing.is_none());
+        app.tab_mut().preview_of = Some(table.clone());
+        columns[0].primary_key = false;
+        let _ = app.start_editing(&table, &columns);
+        assert!(app.editing.is_none());
+        columns[0].primary_key = true;
+        app.tables[0].info.kind = TableKind::View;
+        let _ = app.start_editing(&table, &columns);
+        assert!(app.editing.is_none());
+        app.tables[0].info.kind = TableKind::Table;
+        let _ = app.start_editing(&table, &columns);
+        let _ = app.update(Message::Edit(editing::Action::Add));
+        for message in [
+            Message::NewTab,
+            Message::Run(RunScope::All),
+            Message::CloseActiveTab,
+            Message::Home,
+            Message::Disconnect,
+        ] {
+            let _ = app.update(message);
+        }
+        assert!(app.editing.as_ref().is_some_and(Editing::dirty));
+        assert_eq!(app.tab().query, Some(7));
+        assert!(!app.home);
     }
 
     #[test]
