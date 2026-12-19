@@ -51,6 +51,17 @@ pub fn view(busy: bool) -> Element<'static, Message> {
             (!busy).then_some(Message::NewPostgres)
         ),
         shortcut(
+            Icon::Edit,
+            ui::ORANGE,
+            "Open SQL file",
+            if cfg!(target_os = "macos") {
+                "Cmd + O"
+            } else {
+                "Ctrl + O"
+            },
+            Some(Message::OpenSqlFile)
+        ),
+        shortcut(
             Icon::Code,
             ui::SOFT,
             "New SQL query",

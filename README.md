@@ -77,6 +77,9 @@ with your OS and the step that failed. Please use sample data only.
 
 - **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
   paste a URL or enter the host, port, database, user, password and SSL mode.
+- **Work with SQL files on `develop`.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
+  Save with **Ctrl/Cmd+S**. A dot on the tab marks unsaved changes, and closing the tab or window asks
+  before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
@@ -127,6 +130,8 @@ Use **Cmd** in place of **Ctrl** on macOS.
 | Action | Keys |
 | --- | --- |
 | Open or close a query tab | **Ctrl+T** / **Ctrl+W** |
+| Open a `.sql` file | **Ctrl+O** |
+| Save the tab / save it under a new name | **Ctrl+S** / **Ctrl+Shift+S** |
 | Run the selection or the statement at the cursor | **Ctrl+Enter** |
 | Run the entire script | **F5** or **Ctrl+Shift+Enter** |
 | Cancel a running query | **Esc** |
