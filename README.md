@@ -139,6 +139,19 @@ Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the stateme
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
+### Multiple connections (unreleased)
+
+With a database connected, click **+** beside **Connections** in the explorer.
+Open another database or choose a saved profile in the new workspace. Use the
+**Workspaces** bar to switch between databases or choose **New connection** to
+add another one. Each workspace keeps its own tabs, results and table filter.
+Queries keep running when you switch. Saved connections and query history are shared.
+
+The **×** beside the active workspace closes just that connection. A dot marks
+unsaved SQL. CastorDB asks about those tabs before closing a workspace or the window.
+
+![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
+
 ### Schema diagram (unreleased)
 
 Open **Schema diagram** in Explorer with a SQLite or PostgreSQL connection.
