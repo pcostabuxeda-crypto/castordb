@@ -148,6 +148,18 @@ impl Desktop {
             Action::Compare(command) => self.compare(command),
             Action::Current(Message::CloseWindow(_)) if current.app.import.is_some() => Task::none(),
             Action::Current(message) => self.deliver(current.id, message),
+            Action::Scoped(id, Message::DuckDbMemory)
+                if id == current.id
+                    && (current.dirty()
+                        || !matches!(current.app.connection, ConnectionState::Disconnected)) =>
+            {
+                if !current.can_switch() {
+                    return Task::none();
+                }
+                let activate = self.add();
+                self.active_app().startup = Some(Startup::Local(":memory:".into()));
+                activate
+            }
             Action::Scoped(id, Message::NewProfile) if id == current.id => {
                 if !current.can_switch() {
                     Task::none()

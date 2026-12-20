@@ -31,6 +31,13 @@ pub(crate) fn single_statement(kind: DriverKind, sql: &str) -> Result<&str, DbEr
         return Err(DbError::InvalidConfig("Select exactly one SQL statement.".into()));
     };
     let statement = &sql[range.clone()];
+    // DuckDB prepares a script by executing all but the last statement.
+    // Reject ambiguous boundaries in protected queries and EXPLAIN.
+    if kind == DriverKind::DuckDb && statement.contains(';') {
+        return Err(DbError::InvalidConfig(
+            "Remove embedded semicolons from protected DuckDB queries.".into(),
+        ));
+    }
     if kind == DriverKind::Sqlite {
         // SQLite can run a batch even through a prepared query. The shared
         // lexer also accepts PostgreSQL dollar quotes.

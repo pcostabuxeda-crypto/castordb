@@ -19,6 +19,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 async-trait = "0.1"
 
 # Database access: no default features, so no `any`, `macros` or `migrate`.
+duckdb = { version = "1.20001.0", features = ["bundled", "parquet", "json"] }
 # `sqlite` builds SQLite from source (bundled); TLS uses rustls + ring (no OpenSSL, no CMake).
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
@@ -61,3 +62,8 @@ strip = true
 # Keep dev builds snappy while making heavy dependencies (wgpu, sqlite) reasonably fast.
 [profile.dev.package."*"]
 opt-level = 2
+
+# Keep the bundled C++ build within developer and CI memory budgets.
+[profile.dev.package.libduckdb-sys]
+opt-level = 0
+debug = false

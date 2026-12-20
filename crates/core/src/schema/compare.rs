@@ -106,7 +106,8 @@ fn index(schema: &Schema, kind: DriverKind, sqlite: bool, mixed: bool) -> BTreeM
     let key = |table: &TableRef| {
         let name = qualified(table);
         let dbo = kind == DriverKind::SqlServer && table.schema.as_deref() == Some("dbo");
-        if kind == DriverKind::MySql || (mixed && (kind == DriverKind::Sqlite || dbo)) {
+        let duck_main = kind == DriverKind::DuckDb && table.schema.as_deref() == Some("main");
+        if kind == DriverKind::MySql || (mixed && (kind == DriverKind::Sqlite || duck_main || dbo)) {
             format!("public.{}", identifier(&table.name))
         } else {
             normalize(&name)

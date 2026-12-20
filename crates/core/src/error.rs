@@ -6,6 +6,9 @@ pub enum DbError {
     #[error("{0}")]
     Sqlx(#[from] sqlx::Error),
 
+    #[error("{0}")]
+    DuckDb(#[from] duckdb::Error),
+
     /// A SQL Server error, with the server's own message when it sent one.
     #[error("{0}")]
     SqlServer(String),

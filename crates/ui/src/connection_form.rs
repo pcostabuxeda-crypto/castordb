@@ -19,7 +19,7 @@ pub enum FormMessage {
     Color(String),
     ReadOnly(bool),
     Kind(DriverKind),
-    SqlitePath(String),
+    LocalPath(String),
     Host(String),
     Port(String),
     Database(String),
@@ -40,7 +40,7 @@ pub struct ConnectionForm {
     pub name: String,
     pub safety: Safety,
     pub kind: DriverKind,
-    pub sqlite_path: String,
+    pub local_path: String,
     pub host: String,
     pub port: String,
     pub database: String,
@@ -60,7 +60,7 @@ impl Default for ConnectionForm {
             name: String::new(),
             safety: Safety::default(),
             kind: DriverKind::Sqlite,
-            sqlite_path: String::new(),
+            local_path: String::new(),
             host: pg.host,
             port: pg.port.to_string(),
             database: pg.database,
@@ -76,9 +76,13 @@ impl Default for ConnectionForm {
 impl ConnectionForm {
     /// A form for a SQLite file (dropped on the window or given on the command line).
     pub fn from_sqlite_path(path: PathBuf) -> Self {
+        Self::from_local_path(path, DriverKind::Sqlite)
+    }
+
+    pub fn from_local_path(path: PathBuf, kind: DriverKind) -> Self {
         Self {
-            kind: DriverKind::Sqlite,
-            sqlite_path: path.display().to_string(),
+            kind,
+            local_path: path.display().to_string(),
             ..Self::default()
         }
     }
@@ -135,7 +139,7 @@ impl ConnectionForm {
             ..Self::default()
         };
         match &profile.target {
-            Target::Sqlite { path } => form.sqlite_path = path.display().to_string(),
+            Target::Sqlite { path } | Target::DuckDb { path } => form.local_path = path.display().to_string(),
             Target::Postgres {
                 host,
                 port,
@@ -186,7 +190,7 @@ impl ConnectionForm {
                     DriverKind::MySql => Some((MySqlConfig::DEFAULT_PORT, "root", "")),
                     DriverKind::SqlServer => Some((SqlServerConfig::DEFAULT_PORT, "sa", "")),
                     DriverKind::Postgres => Some((PostgresConfig::default().port, "postgres", "postgres")),
-                    DriverKind::Sqlite => None,
+                    DriverKind::Sqlite | DriverKind::DuckDb => None,
                 };
                 if let (Some(old), Some(new)) = (defaults(self.kind), defaults(kind)) {
                     if self.port == old.0.to_string() {
@@ -199,9 +203,12 @@ impl ConnectionForm {
                         self.database = new.2.into();
                     }
                 }
+                if self.kind != kind && matches!(kind, DriverKind::Sqlite | DriverKind::DuckDb) {
+                    self.local_path.clear();
+                }
                 self.kind = kind;
             }
-            FormMessage::SqlitePath(path) => self.sqlite_path = path,
+            FormMessage::LocalPath(path) => self.local_path = path,
             FormMessage::Host(host) => self.host = host,
             FormMessage::Port(port) => {
                 // Digits only, so the field can never hold an unusable value.
@@ -294,8 +301,18 @@ impl ConnectionForm {
 
     fn target(&self) -> Result<Target, String> {
         match self.kind {
+            DriverKind::DuckDb => {
+                let path = self.local_path.trim();
+                if path.is_empty() {
+                    return Err("Choose a DuckDB file or use :memory:".into());
+                }
+                if self.safety.read_only && path == ":memory:" {
+                    return Err("Read-only DuckDB needs an existing database file.".into());
+                }
+                Ok(Target::DuckDb { path: path.into() })
+            }
             DriverKind::Sqlite => {
-                let path = self.sqlite_path.trim();
+                let path = self.local_path.trim();
                 if path.is_empty() {
                     return Err(String::from("Choose a SQLite file first"));
                 }
@@ -360,7 +377,8 @@ impl ConnectionForm {
             id,
             name: self.name.trim().to_owned(),
             target,
-            save_password: self.save_password && self.kind != DriverKind::Sqlite,
+            save_password: self.save_password
+                && !matches!(self.kind, DriverKind::Sqlite | DriverKind::DuckDb),
         };
         if profile.name.is_empty() {
             profile.name = profile.detail();
@@ -370,7 +388,7 @@ impl ConnectionForm {
 
     /// `true` when connecting must first read the password from the OS store.
     pub fn needs_stored_password(&self) -> bool {
-        self.kind != DriverKind::Sqlite
+        !matches!(self.kind, DriverKind::Sqlite | DriverKind::DuckDb)
             && self.save_password
             && self.password.is_empty()
             && self.profile_id.is_some()
@@ -402,22 +420,55 @@ impl ConnectionForm {
             .padding([8, 0])
             .width(Fill)
         };
-        let kind_picker = row![
-            option(DriverKind::Sqlite, "SQLite"),
-            option(DriverKind::Postgres, "PostgreSQL"),
-            option(DriverKind::MySql, "MySQL"),
-            option(DriverKind::SqlServer, "SQL Server")
+        let kind_picker = column![
+            row![
+                option(DriverKind::Sqlite, "SQLite"),
+                option(DriverKind::DuckDb, "DuckDB")
+            ]
+            .spacing(4),
+            row![
+                option(DriverKind::Postgres, "PostgreSQL"),
+                option(DriverKind::MySql, "MySQL"),
+                option(DriverKind::SqlServer, "SQL Server")
+            ]
+            .spacing(4)
         ]
         .spacing(4);
         let target: Element<'_, Message> = match self.kind {
+            DriverKind::DuckDb => column![
+                field(
+                    "Database file",
+                    row![
+                        input("path/to/data.duckdb", &self.local_path, FormMessage::LocalPath),
+                        button(text("Browse").size(13))
+                            .style(ui::secondary)
+                            .padding(8)
+                            .on_press_maybe((!busy).then_some(Message::BrowseLocal))
+                    ]
+                    .spacing(4)
+                ),
+                button(text("Use in-memory database").size(12))
+                    .style(ui::secondary)
+                    .padding(7)
+                    .width(Fill)
+                    .on_press_maybe(
+                        (!busy && !self.safety.read_only)
+                            .then(|| Message::Form(FormMessage::LocalPath(":memory:".into())))
+                    ),
+                text("In-memory data is lost on disconnect.")
+                    .size(11)
+                    .color(ui::MUTED),
+            ]
+            .spacing(6)
+            .into(),
             DriverKind::Sqlite => field(
                 "Database file",
                 row![
-                    input("path/to/database.db", &self.sqlite_path, FormMessage::SqlitePath),
+                    input("path/to/database.db", &self.local_path, FormMessage::LocalPath),
                     button(text("Browse").size(13))
                         .style(ui::secondary)
                         .padding(8)
-                        .on_press_maybe((!busy).then_some(Message::BrowseSqlite)),
+                        .on_press_maybe((!busy).then_some(Message::BrowseLocal)),
                 ]
                 .spacing(4),
             ),

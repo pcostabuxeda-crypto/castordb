@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Open existing DuckDB files and start private in-memory sessions. Query local
+  Parquet, JSON and CSV files, inspect schemas and plans, edit keyed tables
+  and export paged results. Drop Parquet or JSON to prepare a preview query.
+- The core API adds `DuckDb` variants to `DriverKind`, `ConnectionConfig` and
+  `DbError`. Update exhaustive matches when upgrading.
+
 ### Fixed
 
 - Compare schemas now matches SQL Server's `dbo` schema to SQLite `main`, the
