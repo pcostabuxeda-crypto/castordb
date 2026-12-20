@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  Browse SQLite, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux.
+  Browse SQLite, DuckDB, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux.
 </p>
 
 <p align="center">
@@ -77,10 +77,19 @@ with your OS and the step that failed. Please use sample data only.
 
 ## Features
 
-- **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
+- **Connect.** Drop a SQLite or DuckDB file onto the window or use the file picker. For PostgreSQL,
   MySQL, MariaDB or SQL Server, paste a URL or enter the host, port, database, user, password and SSL mode.
   SQL Server connections use a SQL Server login; Windows authentication and named
   instances (`host\instance`) are not supported, so give the instance's port.
+- **[Query files with DuckDB](docs/assets/workspace-duckdb.png)** (unreleased). Choose **Start DuckDB in memory** on Home.
+  Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
+  You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
+  `SELECT * FROM 'sales.parquet' LIMIT 100;`. Dropping a CSV still opens the import wizard.
+  Use absolute paths for files outside the working directory. Only run trusted SQL and open
+  trusted files. [DuckDB can access local files](https://duckdb.org/docs/current/operations_manual/securing_duckdb/overview).
+  The engine includes Parquet and JSON support and disables automatic extension downloads.
+  In-memory tables disappear on disconnect. Run statements that share temporary tables
+  or a transaction in one script, as each submission gets its own connection.
 - **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
@@ -108,7 +117,7 @@ Version 0.4.0 does not support SSH tunnels, advanced SSL certificate settings, t
 
 ### Workspace
 
-The [Home tab](docs/assets/workspace-home.png) opens SQLite, PostgreSQL, MySQL, SQL Server, the sample database
+The [Home tab](docs/assets/workspace-home.png) opens SQLite, DuckDB, PostgreSQL, MySQL, SQL Server, the sample database
 or a new SQL tab. Filter tables and views in the explorer, toggle the
 sidebar with **Ctrl/Cmd+B** and show or hide results with **Ctrl/Cmd+J**.
 
@@ -130,7 +139,7 @@ original JSON and **Copy** always copies the original value. Large or deeply nes
 documents open as plain text. Drag a header divider to resize a column, or double-click
 the divider to restore automatic widths.
 
-**Edit a table preview.** Open a SQLite, PostgreSQL, MySQL or SQL Server table with a primary key in the
+**Edit a table preview.** Open a SQLite, DuckDB, PostgreSQL, MySQL or SQL Server table with a primary key in the
 explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.png).
 Use **Add row** or **Delete row** to stage inserts or deletions. **Revert** resets a field
 and **Undo** reverses a pending row change. On inserts, **Default** leaves the column out
@@ -210,7 +219,7 @@ PostgreSQL, MySQL and SQL Server also show estimated row counts and costs in pla
 Press **Esc** or **Close plan** to return to the previous results.
 
 CastorDB requests an estimated plan without running the statement. It uses
-`EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN (FORMAT JSON)` on PostgreSQL,
+`EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN (FORMAT JSON)` on DuckDB and PostgreSQL,
 `EXPLAIN FORMAT=JSON` on MySQL and `SET SHOWPLAN_ALL ON` on SQL Server.
 Select a single `SELECT`, `WITH`, `VALUES`, `INSERT`, `UPDATE` or `DELETE` statement
 without adding your own `EXPLAIN` options.
@@ -254,7 +263,8 @@ settings. Click **Connect** to apply them. The sidebar and status bar show the
 live environment and access mode even while you edit the form.
 
 In read-only mode, run one `SELECT`, `WITH` or `VALUES` statement at a time.
-PostgreSQL and MySQL also accept `SHOW` and `TABLE`. Browsing and exports stay available.
+DuckDB, PostgreSQL and MySQL also accept `SHOW` and `TABLE`. Browsing and exports stay available.
+DuckDB requires an existing file in read-only mode and disables external file access.
 CastorDB disables grid edits and CSV imports, opens SQLite files read-only with
 [`query_only`](https://www.sqlite.org/pragma.html#pragma_query_only) enabled and
 runs PostgreSQL and MySQL queries in [read-only transactions](https://www.postgresql.org/docs/17/sql-set-transaction.html).
@@ -285,7 +295,7 @@ The comparison only reads metadata visible to each connection. Permissions
 can affect the results. It checks tables, columns, declared types, nullability,
 primary key membership and visible foreign key column pairs. It skips data,
 views, indexes, defaults, constraint names and key order. A whole table added
-or removed counts once. When comparing engines, SQLite `main`, the MySQL database and SQL Server
+or removed counts once. When comparing engines, SQLite and DuckDB `main`, the MySQL database and SQL Server
 `dbo` map to PostgreSQL `public` and types keep their native names.
 
 ![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
@@ -360,7 +370,10 @@ visible rows, non-negative values and a positive sum. Group categories in SQL fi
 
 ## Build
 
-Install stable Rust 1.94 or newer and a C compiler for the bundled SQLite library.
+Install stable Rust 1.94 or newer and C/C++ build tools for bundled SQLite and DuckDB.
+The first build compiles DuckDB, including Parquet and JSON. On machines with limited
+memory, use `cargo build -j 2`. To try unreleased features, build the feature branch
+instead of the release tag below.
 
 | Platform | Build tools |
 | --- | --- |
@@ -374,7 +387,7 @@ cd castordb
 cargo run --release --locked -p castordb-ui
 ```
 
-The executable is in `target/release/`. You can also launch it with a SQLite file or a
+The executable is in `target/release/`. You can also launch it with a SQLite file, a DuckDB file (`.duckdb` or `.ddb`), `:memory:` or a
 PostgreSQL, MySQL or SQL Server URL, for example `castordb shop.db` or
 `castordb sqlserver://sa@localhost/shop`.
 
@@ -411,6 +424,7 @@ crates/
       error.rs             DbError
       driver/mod.rs        DatabaseDriver trait + connect()
       driver/sqlite.rs     SQLite driver
+      driver/duckdb.rs     DuckDB driver and local file support
       driver/postgres.rs   PostgreSQL driver
       driver/mysql.rs      MySQL and MariaDB driver
       driver/sqlserver.rs  SQL Server driver (TDS via tiberius)
