@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Compare schemas now matches SQL Server's `dbo` schema to SQLite `main`, the
+  MySQL database and PostgreSQL `public`, instead of listing every table as
+  added and removed.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

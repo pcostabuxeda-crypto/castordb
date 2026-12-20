@@ -84,7 +84,7 @@ impl Comparison {
         let mut top = column![title, direction].spacing(18);
         if self.pair[0].kind != self.pair[1].kind {
             top = top.push(
-                text("SQLite main is matched to PostgreSQL public. Types are compared as declared.")
+                text("SQLite main, the MySQL database and SQL Server dbo are matched to PostgreSQL public. Types are compared as declared.")
                     .size(13)
                     .color(ui::ORANGE),
             );
