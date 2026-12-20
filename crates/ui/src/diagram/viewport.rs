@@ -1,0 +1,363 @@
+//! A drag stays in the widget until release. Moving the pointer schedules a
+//! redraw without rebuilding the workspace, its table list or the SVG export.
+use super::{drawing, height, msg, ui, Action, Message, Scene, HEADER, ROW, WIDTH};
+use iced::advanced::graphics::geometry::Renderer as _;
+use iced::advanced::widget::{tree, Tree};
+use iced::advanced::{layout, renderer, Clipboard, Layout, Renderer as _, Shell, Widget};
+use iced::widget::canvas::{Frame, Path, Stroke, Text};
+use iced::{
+    alignment, color, mouse, Color, Event, Fill, Font, Length, Point, Rectangle, Renderer, Size, Theme,
+    Vector,
+};
+
+const TITLE_SCALE: f32 = 0.25;
+
+#[derive(Clone, Copy)]
+struct Drag {
+    table: Option<usize>,
+    start: Point,
+    scale: f32,
+    delta: Vector,
+}
+
+impl Drag {
+    fn moved(&mut self, position: Point) {
+        // Always measure from the press, even when the OS coalesces events.
+        self.delta = (position - self.start) * (1.0 / self.scale);
+    }
+}
+
+impl Widget<Message, Theme, Renderer> for &Scene {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Option<Drag>>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(None::<Drag>)
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Fill, Fill)
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, Fill, Fill)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Renderer,
+        _: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let drag = tree.state.downcast_mut::<Option<Drag>>();
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let Some(start) = cursor.position_over(bounds) else {
+                    return;
+                };
+                let table = self.hit(bounds.size(), Point::ORIGIN + (start - bounds.position()));
+                *drag = Some(Drag {
+                    table,
+                    start,
+                    scale: if table.is_some() {
+                        self.scale(bounds.size())
+                    } else {
+                        1.0
+                    },
+                    delta: Vector::ZERO,
+                });
+                shell.publish(msg(Action::Select(table)));
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                let Some(drag) = drag else { return };
+                drag.moved(*position);
+                shell.request_redraw();
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Mouse(mouse::Event::CursorLeft)
+            | Event::Window(iced::window::Event::Unfocused) => {
+                let Some(mut drag) = drag.take() else { return };
+                if matches!(event, Event::Mouse(mouse::Event::ButtonReleased(_))) {
+                    if let Some(position) = cursor.land().position() {
+                        drag.moved(position);
+                    }
+                }
+                shell.publish(msg(Action::Dragged(drag.table, drag.delta)));
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if drag.is_none() => {
+                let Some(p) = cursor.position_over(bounds) else {
+                    return;
+                };
+                let n = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => *y,
+                    mouse::ScrollDelta::Pixels { y, .. } => *y / 60.0,
+                };
+                shell.publish(msg(Action::Wheel(
+                    1.14_f32.powf(n.clamp(-4.0, 4.0)),
+                    p - bounds.center(),
+                )));
+            }
+            _ => return,
+        }
+        shell.capture_event();
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Rectangle,
+        _: &Renderer,
+    ) -> mouse::Interaction {
+        if tree.state.downcast_ref::<Option<Drag>>().is_some() {
+            mouse::Interaction::Grabbing
+        } else if cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Grab
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        _: &Theme,
+        _: &renderer::Style,
+        layout: Layout<'_>,
+        _: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let Some(clip) = bounds.intersection(viewport) else {
+            return;
+        };
+        let drag = *tree.state.downcast_ref::<Option<Drag>>();
+        let mut pan = self.pan;
+        if let Some(Drag {
+            table: None, delta, ..
+        }) = drag
+        {
+            pan += delta;
+        }
+        let position = |i| match drag {
+            Some(Drag {
+                table: Some(id),
+                delta,
+                ..
+            }) if id == i => self.positions[i] + delta,
+            _ => self.positions[i],
+        };
+        let size = bounds.size();
+        let scale = self.scale(size);
+        let origin = bounds.center() + pan - (self.center - Point::ORIGIN) * scale;
+        let view = Rectangle::new(
+            Point::ORIGIN + (clip.position() - origin) * (1.0 / scale),
+            clip.size() * (1.0 / scale),
+        )
+        .expand(5.0);
+        renderer.start_layer(clip);
+        renderer.with_translation(bounds.position() - Point::ORIGIN, |renderer| {
+            renderer.draw_geometry(self.backdrop.draw(renderer, size, background));
+            let mut lines = Frame::new(renderer, size);
+            lines.translate(origin - bounds.position());
+            lines.scale(scale);
+            for link in &self.schema.links {
+                let (a, b) = (link.from, link.to);
+                // Keep the side of each bend stable while panning.
+                let points = drawing::curve(
+                    position(a.table),
+                    a.column,
+                    position(b.table),
+                    b.column,
+                    self.center.x,
+                );
+                // A cubic stays within its control points' bounding box.
+                if points.iter().all(|p| p.x < view.x)
+                    || points.iter().all(|p| p.y < view.y)
+                    || points.iter().all(|p| p.x > view.x + view.width)
+                    || points.iter().all(|p| p.y > view.y + view.height)
+                {
+                    continue;
+                }
+                let color = match self.selected {
+                    Some(i) if i == a.table || i == b.table => ui::ACCENT,
+                    Some(_) => color!(0x384454),
+                    None => color!(0x739ac5),
+                };
+                draw_link(&mut lines, points, color);
+            }
+            renderer.draw_geometry(lines.into_geometry());
+        });
+        // Iced paints text after all meshes in a layer. Batch disjoint cards
+        // together and start another layer only where a card covers text.
+        let mut occupied = Vec::<Rectangle>::new();
+
+        let order = (0..self.positions.len())
+            .filter(|&i| Some(i) != self.selected)
+            .chain(self.selected);
+        for i in order {
+            let at = origin + (position(i) - Point::ORIGIN) * scale;
+            let size = Size::new(
+                (WIDTH + 5.0) * scale,
+                (height(self.schema.tables[i].columns.len()) + 8.0) * scale,
+            );
+            let top_left = at - Vector::new(2.0, 2.0) * scale;
+            let Some(card_clip) = clip.intersection(&Rectangle::new(top_left, size)) else {
+                continue;
+            };
+            if scale >= TITLE_SCALE {
+                if occupied.iter().any(|r| r.intersects(&card_clip)) {
+                    renderer.end_layer();
+                    renderer.start_layer(clip);
+                    occupied.clear();
+                }
+                occupied.push(card_clip);
+            }
+            // Translation alone never invalidates local card geometry.
+            let card = self.cards[i].draw(renderer, size, |frame| {
+                frame.scale(scale);
+                frame.translate(Vector::new(2.0, 2.0));
+                self.draw_card(frame, i, scale);
+            });
+            renderer.with_translation(top_left - Point::ORIGIN, |renderer| renderer.draw_geometry(card));
+        }
+        renderer.end_layer();
+    }
+}
+
+fn background(frame: &mut Frame) {
+    frame.fill_rectangle(Point::ORIGIN, frame.size(), color!(0x11151d));
+    for y in (1..frame.height() as usize).step_by(22) {
+        for x in (1..frame.width() as usize).step_by(22) {
+            frame.fill_rectangle(
+                Point::new(x as f32, y as f32),
+                Size::new(2.0, 2.0),
+                color!(0x2b3341),
+            );
+        }
+    }
+}
+
+fn draw_link(frame: &mut Frame, [a, b, c, d]: [Point; 4], color: Color) {
+    let curve = Path::new(|p| {
+        p.move_to(a);
+        p.bezier_curve_to(b, c, d);
+    });
+    frame.stroke(&curve, Stroke::default().with_width(2.3).with_color(color));
+    frame.fill(&Path::circle(a, 4.0), color);
+    frame.fill_rectangle(d - Vector::new(4.0, 4.0), Size::new(8.0, 8.0), color);
+}
+
+impl Scene {
+    fn draw_card(&self, frame: &mut Frame, i: usize, scale: f32) {
+        let table = &self.schema.tables[i];
+        let size = Size::new(WIDTH, height(table.columns.len()));
+        let selected = self.selected == Some(i);
+        let dim = self.selected.is_some() && !selected && !self.linked[i];
+        let tint = |color: Color| if dim { color.scale_alpha(0.52) } else { color };
+        let edge = if selected {
+            ui::ACCENT
+        } else if self.linked[i] {
+            color!(0x498f90)
+        } else {
+            color!(0x414e62)
+        };
+        let card = Path::rounded_rectangle(Point::ORIGIN, size, 10.0.into());
+        frame.with_save(|f| {
+            f.translate(Vector::new(2.0, 5.0));
+            f.fill(&card, tint(color!(0x090d14)));
+        });
+        frame.fill(&card, if dim { color!(0x161b24) } else { color!(0x1b212c) });
+        frame.stroke(&card, Stroke::default().with_width(1.6).with_color(tint(edge)));
+        frame.fill_rectangle(
+            Point::new(1.0, HEADER),
+            Size::new(WIDTH - 2.0, 1.0),
+            tint(color!(0x354254)),
+        );
+        if scale < TITLE_SCALE {
+            return;
+        }
+        let icon = Path::new(|p| {
+            p.rounded_rectangle(Point::new(12.0, 15.0), Size::new(14.0, 13.0), 2.0.into());
+            p.move_to(Point::new(12.0, 20.0));
+            p.line_to(Point::new(26.0, 20.0));
+            p.move_to(Point::new(17.0, 20.0));
+            p.line_to(Point::new(17.0, 28.0));
+        });
+        frame.stroke(&icon, Stroke::default().with_color(tint(color!(0x78b8ff))));
+        let mut text = |content: String, x, y, size, color, font, align_x| {
+            frame.fill_text(Text {
+                content,
+                position: Point::new(x, y),
+                size: iced::Pixels(size),
+                color: tint(color),
+                font,
+                align_x,
+                align_y: alignment::Vertical::Center,
+                ..Text::default()
+            });
+        };
+        use iced::advanced::text::Alignment::{Left, Right};
+        text(
+            drawing::label(&table.table.display_name(), 33),
+            35.0,
+            HEADER / 2.0,
+            15.0,
+            color!(0xedf4ff),
+            ui::BOLD,
+            Left,
+        );
+        if scale < 0.4 {
+            return;
+        }
+        for (j, col) in table.columns.iter().enumerate() {
+            let y = HEADER + (j as f32 + 0.5) * ROW;
+            let key = self.foreign[i][j];
+            if col.primary_key || key {
+                let tag = if col.primary_key && key {
+                    "P/F"
+                } else if key {
+                    "FK"
+                } else {
+                    "PK"
+                };
+                text(
+                    tag.into(),
+                    12.0,
+                    y,
+                    10.0,
+                    if col.primary_key { ui::ORANGE } else { ui::ACCENT },
+                    ui::BOLD,
+                    Left,
+                );
+            }
+            text(
+                drawing::label(&col.name, 17),
+                38.0,
+                y,
+                13.0,
+                color!(0xdbe4f3),
+                Font::DEFAULT,
+                Left,
+            );
+            text(
+                drawing::label(&col.data_type.to_lowercase(), 12),
+                255.0,
+                y,
+                11.0,
+                color!(0x9baec8),
+                Font::DEFAULT,
+                Right,
+            );
+        }
+    }
+}
