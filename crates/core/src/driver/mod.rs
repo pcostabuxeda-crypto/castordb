@@ -4,6 +4,7 @@
 mod mysql;
 mod postgres;
 mod sqlite;
+mod sqlserver;
 
 use std::sync::Arc;
 
@@ -14,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 pub use mysql::MySqlDriver;
 pub use postgres::PostgresDriver;
 pub use sqlite::SqliteDriver;
+pub use sqlserver::SqlServerDriver;
 
 use crate::config::{ConnectionConfig, DriverKind};
 use crate::error::DbError;
@@ -99,6 +101,9 @@ pub async fn connect_with_access(
         }
         ConnectionConfig::MySql(config) => Ok(Arc::new(
             MySqlDriver::connect_with_access(config, read_only).await?,
+        )),
+        ConnectionConfig::SqlServer(config) => Ok(Arc::new(
+            SqlServerDriver::connect_with_access(config, read_only).await?,
         )),
         ConnectionConfig::Postgres(config) => Ok(Arc::new(
             PostgresDriver::connect_with_access(config, read_only).await?,

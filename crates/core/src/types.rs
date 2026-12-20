@@ -106,6 +106,7 @@ impl crate::DriverKind {
     pub fn quote(self, name: &str) -> String {
         match self {
             Self::MySql => format!("`{}`", name.replace('`', "``")),
+            Self::SqlServer => format!("[{}]", name.replace(']', "]]")),
             Self::Sqlite | Self::Postgres => quote_identifier(name),
         }
     }

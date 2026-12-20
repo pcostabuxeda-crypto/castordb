@@ -41,6 +41,22 @@ const POSTGRES: &[&str] = &[
     "TO_CHAR",
 ];
 
+const SQL_SERVER: &[&str] = &[
+    "CHARINDEX",
+    "CONVERT",
+    "DATEADD",
+    "DATEDIFF",
+    "FORMAT",
+    "GETDATE",
+    "ISNULL",
+    "IIF",
+    "LEN",
+    "NEWID",
+    "STRING_AGG",
+    "SYSDATETIME",
+    "TRY_CAST",
+];
+
 const MYSQL: &[&str] = &[
     "CONCAT",
     "CONCAT_WS",
@@ -93,6 +109,8 @@ fn matches_name(name: &str, reference: &str) -> bool {
         quote_identifier(name) == reference
     } else if reference.starts_with('`') {
         DriverKind::MySql.quote(name) == reference
+    } else if reference.starts_with('[') {
+        DriverKind::SqlServer.quote(name) == reference
     } else {
         name.eq_ignore_ascii_case(reference)
     }
@@ -213,6 +231,7 @@ impl Menu {
             let dialect = match driver {
                 Some(DriverKind::Postgres) => POSTGRES,
                 Some(DriverKind::MySql) => MYSQL,
+                Some(DriverKind::SqlServer) => SQL_SERVER,
                 Some(DriverKind::Sqlite) => SQLITE,
                 None => &[],
             };

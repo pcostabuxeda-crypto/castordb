@@ -99,6 +99,9 @@ impl Browse {
                         "instr(lower(CAST({field} AS CHAR CHARACTER SET utf8mb4)), lower({value})) > 0"
                     )
                 }
+                DriverKind::SqlServer => {
+                    return format!("CHARINDEX(lower({value}), lower(CAST({field} AS NVARCHAR(MAX)))) > 0")
+                }
             };
             format!("{function}(lower(CAST({field} AS TEXT)), lower({value})) > 0")
         };
@@ -156,6 +159,8 @@ pub(crate) fn literal(kind: DriverKind, input: &str) -> Result<String, &'static 
             &crate::types::hex(input.as_bytes())[2..]
         ),
         DriverKind::Sqlite => format!("'{quoted}'"),
+        // T-SQL has no backslash escapes; N keeps non-Latin text intact.
+        DriverKind::SqlServer => format!("N'{quoted}'"),
         DriverKind::Postgres => format!("E'{}'", quoted.replace('\\', "\\\\")),
     })
 }

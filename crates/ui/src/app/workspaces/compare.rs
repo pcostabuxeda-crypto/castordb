@@ -256,7 +256,7 @@ fn write_report(
     let source = |s: &Source| {
         // Keep the PostgreSQL account and server address out of shared reports.
         let database = match s.kind {
-            DriverKind::Postgres | DriverKind::MySql => {
+            DriverKind::Postgres | DriverKind::MySql | DriverKind::SqlServer => {
                 s.label.rsplit_once('/').map(|(_, database)| database)
             }
             DriverKind::Sqlite => Some(s.label.as_str()),

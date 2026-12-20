@@ -42,7 +42,9 @@ impl EditPlan {
         }
         let target = match (kind, &table.schema) {
             (DriverKind::Sqlite, None) => format!("main.{}", table.sql_name()),
-            (DriverKind::Postgres, Some(_)) | (DriverKind::MySql, _) => table.sql_name_for(kind),
+            (DriverKind::Postgres | DriverKind::SqlServer, Some(_)) | (DriverKind::MySql, _) => {
+                table.sql_name_for(kind)
+            }
             _ => return Err(DbError::Edit("Invalid table schema.")),
         };
         if target.contains('\0') || columns.iter().any(|c| c.name.contains('\0')) {
@@ -149,6 +151,13 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
     let mut clauses = Vec::new();
     for (column, value) in columns.iter().zip(row) {
         let name = kind.quote(&column.name);
+        // These SQL Server types have no equality operator; the key still matches.
+        let incomparable = ["text", "ntext", "image", "xml", "geography", "geometry"];
+        if kind == DriverKind::SqlServer
+            && incomparable.contains(&column.data_type.to_ascii_lowercase().as_str())
+        {
+            continue;
+        }
         if value.is_null() {
             if column.primary_key {
                 return Err(DbError::Edit("Rows with NULL primary keys are read-only."));
@@ -167,6 +176,8 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
             // protocol returned their server-side text representation.
             (DriverKind::Postgres, Value::Text(_)) => format!(r#"{name}::text COLLATE "C" = {old}"#),
             (DriverKind::Postgres, _) => format!("{name} = {old}"),
+            // The literal converts to the column's type, so dates and decimals compare as values.
+            (DriverKind::SqlServer, _) => format!("{name} = {old}"),
         });
     }
     Ok(clauses.join("\n  AND "))
@@ -176,6 +187,7 @@ fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
     Ok(match value {
         Value::Null => "NULL".into(),
         Value::Text(s) => literal(kind, s).map_err(|_| DbError::Edit("Cell values cannot contain NUL."))?,
+        Value::Bool(v) if kind == DriverKind::SqlServer => u8::from(*v).to_string(),
         Value::Bool(v) => v.to_string(),
         Value::Int(v) => v.to_string(),
         Value::Float(v) if v.is_finite() => format!("{v:?}"),
@@ -186,6 +198,7 @@ fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
             match kind {
                 DriverKind::Sqlite | DriverKind::MySql => format!("X'{digits}'"),
                 DriverKind::Postgres => format!("decode('{digits}', 'hex')"),
+                DriverKind::SqlServer => format!("0x{digits}"),
             }
         }
     })

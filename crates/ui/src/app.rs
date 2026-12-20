@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
 use castordb_core::sample::SAMPLE_FILE_NAME;
-use castordb_core::{ExportFormat, MySqlConfig, PostgresConfig};
+use castordb_core::{ExportFormat, MySqlConfig, PostgresConfig, SqlServerConfig};
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
@@ -62,6 +62,7 @@ pub enum Message {
     FilePicked(Option<PathBuf>),
     NewPostgres,
     NewMySql,
+    NewSqlServer,
     Home,
     ToggleSidebar,
     ToggleEditor,
@@ -209,12 +210,14 @@ pub struct App {
 }
 
 /// A database given on the command line: `castordb file.db` or
-/// `castordb postgres://user@host/db` or `castordb mysql://user@host/db`.
+/// `castordb postgres://user@host/db`, `castordb mysql://user@host/db` or
+/// `castordb sqlserver://user@host/db`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Startup {
     Sqlite(PathBuf),
     Postgres(PostgresConfig),
     MySql(MySqlConfig),
+    SqlServer(SqlServerConfig),
 }
 
 impl Startup {
@@ -227,6 +230,10 @@ impl Startup {
         } else if text.starts_with("mysql://") || text.starts_with("mariadb://") {
             MySqlConfig::from_url(&text)
                 .map(Self::MySql)
+                .map_err(|error| error.to_string())
+        } else if text.starts_with("sqlserver://") || text.starts_with("mssql://") {
+            SqlServerConfig::from_url(&text)
+                .map(Self::SqlServer)
                 .map_err(|error| error.to_string())
         } else {
             Ok(Self::Sqlite(PathBuf::from(argument)))
@@ -372,6 +379,7 @@ impl App {
                     | Message::NewProfile
                     | Message::NewPostgres
                     | Message::NewMySql
+                    | Message::NewSqlServer
                     | Message::OpenSample
                     | Message::FileDropped(_)
                     | Message::FilePicked(_)
@@ -546,6 +554,10 @@ impl App {
                         self.form = ConnectionForm::from_mysql(config);
                         self.connect()
                     }
+                    Some(Startup::SqlServer(config)) => {
+                        self.form = ConnectionForm::from_sql_server(config);
+                        self.connect()
+                    }
                     None => Task::none(),
                 }
             }
@@ -631,13 +643,13 @@ impl App {
                 self.filter = filter;
                 Task::none()
             }
-            Message::NewPostgres | Message::NewMySql => {
+            Message::NewPostgres | Message::NewMySql | Message::NewSqlServer => {
                 self.sidebar_open = true;
                 self.form_open = true;
-                self.form = if matches!(message, Message::NewMySql) {
-                    ConnectionForm::from_mysql(MySqlConfig::default())
-                } else {
-                    ConnectionForm::from_postgres(PostgresConfig::default())
+                self.form = match message {
+                    Message::NewMySql => ConnectionForm::from_mysql(MySqlConfig::default()),
+                    Message::NewSqlServer => ConnectionForm::from_sql_server(SqlServerConfig::default()),
+                    _ => ConnectionForm::from_postgres(PostgresConfig::default()),
                 };
                 self.pending_delete = None;
                 Task::none()
@@ -3360,6 +3372,32 @@ mod startup_tests {
             ("db.local", 3306, "shop")
         );
         assert!(Startup::parse(OsStr::new("mysql://db.local")).is_err());
+        let Ok(Startup::SqlServer(config)) = Startup::parse(OsStr::new("mssql://sa@db.local/sales")) else {
+            panic!("expected a SQL Server target");
+        };
+        assert_eq!((config.port, config.database.as_str()), (1433, "sales"));
+    }
+
+    #[test]
+    fn the_form_fills_from_a_sql_server_url_and_defaults_to_master() {
+        use crate::connection_form::{ConnectionForm, FormMessage};
+        let mut form = ConnectionForm::from_mysql(MySqlConfig::default());
+        form.update(FormMessage::Kind(DriverKind::SqlServer));
+        assert_eq!((form.port.as_str(), form.user.as_str()), ("1433", "sa"));
+        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None) else {
+            panic!("expected a SQL Server config");
+        };
+        assert_eq!(config.database, "master");
+        form.update(FormMessage::PastedUrl(
+            "sqlserver://app:secret@db.local:51433/sales".into(),
+        ));
+        assert_eq!(form.kind, DriverKind::SqlServer);
+        assert!(form.url.is_empty(), "the URL holds a password");
+        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None) else {
+            panic!("expected a SQL Server config");
+        };
+        assert_eq!((config.port, config.database.as_str()), (51433, "sales"));
+        assert_eq!(config.password.as_deref(), Some("secret"));
     }
 
     #[test]

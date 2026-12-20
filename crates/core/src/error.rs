@@ -6,6 +6,10 @@ pub enum DbError {
     #[error("{0}")]
     Sqlx(#[from] sqlx::Error),
 
+    /// A SQL Server error, with the server's own message when it sent one.
+    #[error("{0}")]
+    SqlServer(String),
+
     #[error("database file not found: {}", .0.display())]
     FileNotFound(PathBuf),
 
@@ -39,6 +43,15 @@ pub enum DbError {
 
     #[error("internal error: {0}")]
     Internal(String),
+}
+
+impl From<tiberius::error::Error> for DbError {
+    fn from(error: tiberius::error::Error) -> Self {
+        match error {
+            tiberius::error::Error::Server(token) => Self::SqlServer(token.message().to_owned()),
+            other => Self::SqlServer(other.to_string()),
+        }
+    }
 }
 
 impl DbError {

@@ -39,6 +39,8 @@ pub(crate) fn command(kind: DriverKind, sql: &str) -> Result<String, DbError> {
         ));
     }
     let prefix = match kind {
+        // The driver turns on SHOWPLAN_ALL for the batch instead of a prefix.
+        DriverKind::SqlServer => return Ok(statement.to_owned()),
         DriverKind::Sqlite => "EXPLAIN QUERY PLAN",
         // PostgreSQL's extended protocol parses exactly one statement.
         DriverKind::Postgres => "EXPLAIN (FORMAT JSON)",
@@ -126,6 +128,44 @@ fn visit(node: &Value, depth: usize, steps: &mut Vec<Step>) -> Result<(), DbErro
         }
     }
     Ok(())
+}
+
+/// One row of SQL Server's `SET SHOWPLAN_ALL ON` output. Statement rows have
+/// no physical operator: their `operation` is the statement type.
+pub(crate) struct ShowplanRow {
+    pub node: i64,
+    pub parent: i64,
+    pub operation: String,
+    pub detail: String,
+    pub rows: Option<f64>,
+    pub cost: Option<f64>,
+}
+
+/// Rows arrive parent first; `Parent` points at another row's `NodeId`.
+pub(crate) fn sql_server(rows: Vec<ShowplanRow>) -> Vec<Step> {
+    let mut depths = HashMap::new();
+    rows.into_iter()
+        .map(|row| {
+            let depth = depths.get(&row.parent).map_or(0, |level: &usize| level + 1);
+            depths.insert(row.node, depth);
+            let access = if row.operation.contains("Seek") || row.operation.ends_with("Lookup") {
+                Access::Index
+            } else if row.operation.ends_with("Scan") {
+                Access::Scan
+            } else {
+                Access::Other
+            };
+            Step {
+                depth,
+                // StmtText draws its own tree prefix ("  |--"); the depth already says it.
+                detail: row.detail.trim_start_matches([' ', '|', '-']).to_owned(),
+                operation: row.operation,
+                access,
+                rows: row.rows.map(|rows| rows.round() as u64),
+                cost: row.cost,
+            }
+        })
+        .collect()
 }
 
 /// MySQL and MariaDB both nest tables under operation objects; walk them generically.
@@ -267,6 +307,41 @@ mod tests {
         assert!(steps[2].detail.contains("customers_pkey"));
         assert!(postgres(b"[]").is_err());
         Ok(())
+    }
+
+    #[test]
+    fn decodes_sql_server_showplan_rows() {
+        let row = |node, parent, operation: &str, detail: &str| ShowplanRow {
+            node,
+            parent,
+            operation: operation.into(),
+            detail: detail.into(),
+            rows: Some(1.4),
+            cost: Some(0.5),
+        };
+        let steps = sql_server(vec![
+            row(1, 0, "SELECT", "SELECT * FROM t WHERE id = 1"),
+            row(2, 1, "Nested Loops", "  |--Nested Loops(Inner Join)"),
+            row(
+                3,
+                2,
+                "Clustered Index Seek",
+                "       |--Clustered Index Seek(OBJECT:([t]))",
+            ),
+            row(4, 2, "Table Scan", "       |--Table Scan(OBJECT:([u]))"),
+        ]);
+        let shape: Vec<_> = steps.iter().map(|s| (s.depth, s.access)).collect();
+        assert_eq!(
+            shape,
+            [
+                (0, Access::Other),
+                (1, Access::Other),
+                (2, Access::Index),
+                (2, Access::Scan)
+            ]
+        );
+        assert_eq!(steps[2].detail, "Clustered Index Seek(OBJECT:([t]))");
+        assert_eq!(steps[0].rows, Some(1));
     }
 
     #[test]

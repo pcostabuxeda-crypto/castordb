@@ -9,6 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Connect to SQL Server 2008 or later and Azure SQL Database with a SQL Server
+  login, from the connection form, a saved profile, a pasted `sqlserver://` or
+  `mssql://` URL or the command line. Browse schemas, query, cancel, explain
+  with SHOWPLAN, edit the grid, import CSV, compare schemas and draw the schema
+  diagram. Read-only mode lets one SELECT through, checked by the server, and
+  rolls its transaction back.
 - Find and replace in the SQL editor with Ctrl+H (Cmd+Option+F on macOS) or
   **Find and replace** in the command palette. Step through matches with a
   match counter, search case-sensitively, replace one match at a time or all
