@@ -25,24 +25,24 @@
   &nbsp;
   <a href="https://castordb.dev">castordb.dev</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.2.0">v0.2.0 release notes</a>
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.3.0">v0.3.0 release notes</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">MIT license</a>
 </p>
 
 ## Download
 
-**CastorDB v0.2.0** is an early desktop release. Try the sample database first. SQL runs
+**CastorDB v0.3.0** is an early desktop release. Try the sample database first. SQL runs
 against the connected database and can change or delete data.
 
 | Download | Start CastorDB |
 | --- | --- |
-| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
-| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
-| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
+| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
+| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
+| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
 On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/SHA256SUMS).
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
 
@@ -102,7 +102,7 @@ with your OS and the step that failed. Please use sample data only.
   The whole file goes in one transaction: if a value does not fit, or you cancel, nothing is imported.
   Save the file as UTF-8 (in Excel, **CSV UTF-8**). Quoted values can contain separators, quotes and line breaks.
 
-Version 0.2.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
+Version 0.3.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
 
 ### Workspace
 
@@ -139,7 +139,7 @@ Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the stateme
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
-### SQL formatter (unreleased)
+### SQL formatter
 
 Choose **Format** in the editor toolbar, run **Format SQL** from the command
 palette or press **Shift+Alt+F** (**Shift+Option+F** on macOS). With text
@@ -156,7 +156,7 @@ JSON operators are kept exactly as written. Formatting is a single
 
 ![A query with a CTE, joins and a CASE expression after formatting, with the formatter options open](docs/assets/workspace-formatter.png)
 
-### Result grid layout and selection (unreleased)
+### Result grid layout and selection
 
 Drag a column header onto another to move it, or click it to sort. Right-click a
 header or cell to **Pin column**, which keeps it on the left beside the row
@@ -177,7 +177,7 @@ include column names. The same menu offers **Copy row as**, **Inspect** and
 
 ![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
 
-### Visual query plans (unreleased)
+### Visual query plans
 
 Select one statement or put the cursor inside it and choose **Explain** beside
 **Run**. For example, try this query on the sample database.
@@ -204,7 +204,7 @@ without adding your own `EXPLAIN` options.
 
 ![A customer scan and an indexed lookup of orders in the sample database](docs/assets/workspace-plan.png)
 
-### Column profile (unreleased)
+### Column profile
 
 Select a cell, open the inspector and choose **Profile column** to summarize that
 column. The panel shows how many rows were analyzed, distinct values, the share of
@@ -219,7 +219,7 @@ another column to profile it instead, or choose **Value** to go back to the cell
 
 ![Order value bands profiled in the inspector: 500 rows, 8 distinct values and 20% NULL](docs/assets/workspace-profile.png)
 
-### Multiple connections (unreleased)
+### Multiple connections
 
 With a database connected, click **+** beside **Connections** in the explorer.
 Open another database or choose a saved profile in the new workspace. Use the
@@ -232,7 +232,7 @@ unsaved SQL. CastorDB asks about those tabs before closing a workspace or the wi
 
 ![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
 
-### Connection safety (unreleased)
+### Connection safety
 
 Open **Connection settings** in the sidebar. Choose **Development**, **Staging**
 or **Production** and optionally enter a hex color such as `#87BBFF`. Selecting
@@ -255,7 +255,7 @@ reuse its protections.
 
 ![Production connection in read-only mode with sample products](docs/assets/workspace-safety.png)
 
-### Compare schemas (unreleased)
+### Compare schemas
 
 Connect two workspaces and choose **Compare schemas** in the top bar. Pick a
 **Baseline** and a **Target**. Green additions exist only in the target. Red
@@ -275,7 +275,7 @@ or removed counts once. When comparing engines, SQLite `main` maps to PostgreSQL
 
 ![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
 
-### Schema diagram (unreleased)
+### Schema diagram
 
 Open **Schema diagram** in Explorer with a SQLite or PostgreSQL connection.
 Find a table by name or click its card to highlight foreign keys. Drag cards to
@@ -320,7 +320,7 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 | Extend or add to the result selection | **Shift+click** / **Ctrl+click** |
 | Close the result context menu | **Esc** |
 
-## Result charts (unreleased)
+## Result charts
 
 Try this query in the sample database, then choose **Chart** in the results toolbar.
 
@@ -353,7 +353,7 @@ Install stable Rust 1.94 or newer and a C compiler for the bundled SQLite librar
 | Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
 ```sh
-git clone --branch v0.2.0 https://github.com/pcostabuxeda-crypto/castordb.git
+git clone --branch v0.3.0 https://github.com/pcostabuxeda-crypto/castordb.git
 cd castordb
 cargo run --release --locked -p castordb-ui
 ```
