@@ -369,6 +369,37 @@ ORDER BY o.id;",
 
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
+async fn render_formatter() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    app.tab_mut().editor = text_editor::Content::with_text(
+        "-- Best customers per country, with their order size
+with totals as (select o.customer_id, count(*) as orders, sum(t.total) as spent from orders o \
+join order_totals t on t.order_id = o.id where o.status in ('paid', 'shipped', 'delivered') group by o.customer_id) \
+select c.country, c.name, t.orders, case when t.spent > 2000 then 'gold' when t.spent > 500 then 'silver' \
+else 'bronze' end as tier from customers c join totals t on t.customer_id = c.id where c.country = 'Ireland' \
+order by t.spent desc limit 10;",
+    );
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::ToggleEditor);
+    let _ = app.update(Message::Format(crate::formatting::Action::ToggleOptions));
+    let _ = app.update(Message::Format(crate::formatting::Action::Run));
+    assert!(app.tab().query.is_none(), "formatting must not run SQL");
+    capture(&app, &mut renderer, "formatter")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
 async fn render_comparison() -> Result<()> {
     use castordb_core::{schema::compare::compare, DriverKind::Sqlite};
     use workspaces::{Action as Workspace, Command};
@@ -647,5 +678,57 @@ async fn drive_grid_with_window_events() -> Result<()> {
         })
         .map(|(_, text)| text);
     assert_eq!(first.as_deref(), Some("cancelled"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn editor_keys_format_undo_and_redo_through_the_widget() -> Result<()> {
+    use iced::keyboard::key::{Code, Physical};
+    use iced::keyboard::{Location, Modifiers};
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::SelectTab(0));
+    let typed = "select 1;";
+    app.tab_mut().editor = text_editor::Content::with_text(typed);
+    let mut driver = Driver::new(&app, renderer);
+    // Focus the editor by clicking inside it.
+    driver.moved(&mut app, iced::Point::new(900.0, 250.0));
+    driver.press(&mut app, mouse::Button::Left);
+    driver.release(&mut app, mouse::Button::Left);
+    let key = |driver: &mut Driver, app: &mut App, c: &str, code, modifiers| {
+        driver.send(
+            app,
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Character(c.into()),
+                modified_key: keyboard::Key::Character(c.into()),
+                physical_key: Physical::Code(code),
+                location: Location::Standard,
+                modifiers,
+                text: None,
+                repeat: false,
+            }),
+        )
+    };
+    let format = key(
+        &mut driver,
+        &mut app,
+        "f",
+        Code::KeyF,
+        Modifiers::SHIFT | Modifiers::ALT,
+    );
+    assert!(
+        format
+            .iter()
+            .any(|message| matches!(message, Message::Format(crate::formatting::Action::Run))),
+        "{format:?}"
+    );
+    assert_eq!(app.tab().editor.text(), "SELECT\n  1;");
+    key(&mut driver, &mut app, "z", Code::KeyZ, Modifiers::COMMAND);
+    assert_eq!(app.tab().editor.text(), typed);
+    key(&mut driver, &mut app, "y", Code::KeyY, Modifiers::COMMAND);
+    assert_eq!(app.tab().editor.text(), "SELECT\n  1;");
+    assert!(app.tab().query.is_none());
     Ok(())
 }
