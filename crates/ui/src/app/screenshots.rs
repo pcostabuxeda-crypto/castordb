@@ -434,3 +434,218 @@ fn query(app: &mut App, sql: &str) {
     app.tab_mut().refresh_dirty();
     let _ = app.update(Message::Run(RunScope::All));
 }
+
+/// Feeds real window events through the widget tree, as the runtime does, so
+/// the grid's mouse areas, scrollables and pointer wrapper are exercised too.
+struct Driver {
+    tree: Tree,
+    renderer: Renderer,
+    cursor: iced::Point,
+}
+
+impl Driver {
+    fn new(app: &App, renderer: Renderer) -> Self {
+        let view = app.view();
+        Self {
+            tree: Tree::new(view.as_widget()),
+            renderer,
+            cursor: iced::Point::ORIGIN,
+        }
+    }
+
+    fn send(&mut self, app: &mut App, event: iced::Event) -> Vec<Message> {
+        let size = Size::new(1280.0, 820.0);
+        let mut messages = Vec::new();
+        {
+            let mut view = app.view();
+            self.tree.diff(view.as_widget());
+            let root = view.as_widget_mut();
+            let node = root.layout(
+                &mut self.tree,
+                &self.renderer,
+                &layout::Limits::new(Size::ZERO, size),
+            );
+            root.update(
+                &mut self.tree,
+                &event,
+                Layout::new(&node),
+                mouse::Cursor::Available(self.cursor),
+                &self.renderer,
+                &mut clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &Rectangle::with_size(size),
+            );
+        }
+        for message in messages.clone() {
+            let _ = app.update(message);
+        }
+        messages
+    }
+
+    fn texts(&mut self, app: &App) -> Vec<(Rectangle, String)> {
+        struct Texts(Vec<(Rectangle, String)>);
+        impl iced::advanced::widget::Operation for Texts {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+                operate(self);
+            }
+            fn text(&mut self, _: Option<&iced::advanced::widget::Id>, bounds: Rectangle, text: &str) {
+                self.0.push((bounds, text.to_owned()));
+            }
+        }
+        let size = Size::new(1280.0, 820.0);
+        let mut texts = Texts(Vec::new());
+        let mut view = app.view();
+        self.tree.diff(view.as_widget());
+        let root = view.as_widget_mut();
+        let node = root.layout(
+            &mut self.tree,
+            &self.renderer,
+            &layout::Limits::new(Size::ZERO, size),
+        );
+        root.operate(&mut self.tree, Layout::new(&node), &self.renderer, &mut texts);
+        texts.0
+    }
+
+    fn moved(&mut self, app: &mut App, to: iced::Point) -> Vec<Message> {
+        self.cursor = to;
+        self.send(
+            app,
+            iced::Event::Mouse(mouse::Event::CursorMoved { position: to }),
+        )
+    }
+
+    fn press(&mut self, app: &mut App, button: mouse::Button) -> Vec<Message> {
+        self.send(app, iced::Event::Mouse(mouse::Event::ButtonPressed(button)))
+    }
+
+    fn release(&mut self, app: &mut App, button: mouse::Button) -> Vec<Message> {
+        self.send(app, iced::Event::Mouse(mouse::Event::ButtonReleased(button)))
+    }
+}
+
+#[tokio::test]
+async fn drive_grid_with_window_events() -> Result<()> {
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(&mut app, "SELECT * FROM orders ORDER BY id;");
+    receive(&mut app, &mut events).await?;
+    let mut driver = Driver::new(&app, renderer);
+    let left = mouse::Button::Left;
+    let right = mouse::Button::Right;
+    // Centre of the first text that reads `label`, e.g. a header or a menu item.
+    let at = |driver: &mut Driver, app: &App, label: &str| -> Result<iced::Point> {
+        driver
+            .texts(app)
+            .into_iter()
+            .find(|(_, text)| text == label)
+            .map(|(bounds, _)| bounds.center())
+            .ok_or_else(|| format!("{label:?} is not on screen").into())
+    };
+    let header_x = |driver: &mut Driver, app: &App, label: &str| at(driver, app, label).map(|point| point.x);
+    let click = |driver: &mut Driver, app: &mut App, point: iced::Point, button| {
+        let mut messages = driver.moved(app, point);
+        messages.extend(driver.press(app, button));
+        messages.extend(driver.release(app, button));
+        messages
+    };
+    let row = |index: f32| 458.0 + 29.0 * index;
+
+    // Drag the status header onto customer_id.
+    let status = at(&mut driver, &app, "status")?;
+    let customer = at(&mut driver, &app, "customer_id")?;
+    driver.moved(&mut app, status);
+    driver.press(&mut app, left);
+    driver.moved(&mut app, iced::Point::new(status.x - 60.0, status.y));
+    driver.moved(&mut app, customer);
+    driver.release(&mut app, left);
+    assert!(header_x(&mut driver, &app, "status")? < header_x(&mut driver, &app, "customer_id")?);
+
+    // Shift extends a rectangle from the anchor; Ctrl adds one more cell.
+    let id = header_x(&mut driver, &app, "id")?;
+    let ordered = header_x(&mut driver, &app, "ordered_at")?;
+    let customer = header_x(&mut driver, &app, "customer_id")?;
+    click(&mut driver, &mut app, iced::Point::new(id, row(0.0)), left);
+    let modifiers = |driver: &mut Driver, app: &mut App, modifiers| {
+        driver.send(
+            app,
+            iced::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)),
+        )
+    };
+    modifiers(&mut driver, &mut app, keyboard::Modifiers::SHIFT);
+    click(&mut driver, &mut app, iced::Point::new(ordered, row(2.0)), left);
+    assert_eq!(app.tab().grid.selected_cell_count(), 12);
+    modifiers(&mut driver, &mut app, keyboard::Modifiers::CTRL);
+    click(&mut driver, &mut app, iced::Point::new(customer, row(5.0)), left);
+    modifiers(&mut driver, &mut app, keyboard::Modifiers::empty());
+    assert_eq!(app.tab().grid.selected_cell_count(), 13);
+    let (text, label) = app.tab().grid.selected_text().ok_or("Nothing selected")?;
+    assert_eq!(label, "13 cells");
+    // Rows between the two blocks hold nothing selected, so they are left out.
+    assert_eq!(text.split("\r\n").count(), 4, "{text:?}");
+
+    // Right-click a shipped_at cell and hide that column from the menu.
+    let shipped = header_x(&mut driver, &app, "shipped_at")?;
+    let messages = click(&mut driver, &mut app, iced::Point::new(shipped, row(1.0)), right);
+    assert!(app.tab().grid.menu_open(), "{messages:?}");
+    assert_eq!(app.tab().grid.selected_cell_count(), 1);
+    let hide = at(&mut driver, &app, "Hide shipped_at")?;
+    click(&mut driver, &mut app, hide, left);
+    assert!(!app.tab().grid.menu_open());
+    assert!(at(&mut driver, &app, "shipped_at").is_err());
+
+    // Pin id from its header menu; the wheel then scrolls both panes.
+    let id = at(&mut driver, &app, "id")?;
+    click(&mut driver, &mut app, id, right);
+    let pin = at(&mut driver, &app, "Pin column")?;
+    click(&mut driver, &mut app, pin, left);
+    let wheel = iced::Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Lines { x: 0.0, y: -3.0 },
+    });
+    driver.moved(&mut app, iced::Point::new(ordered, row(3.0)));
+    let body = driver.send(&mut app, wheel.clone());
+    assert!(
+        body.iter()
+            .any(|message| matches!(message, Message::GridScrolled(_))),
+        "{body:?}"
+    );
+    driver.moved(&mut app, iced::Point::new(id.x, row(3.0)));
+    let pinned = driver.send(&mut app, wheel);
+    assert!(
+        pinned
+            .iter()
+            .any(|message| matches!(message, Message::Grid(crate::grid::GridAction::PinnedScrolled(_)))),
+        "{pinned:?}"
+    );
+
+    // Restore puts every column back in its original place.
+    click(&mut driver, &mut app, iced::Point::new(ordered, row(4.0)), right);
+    let restore = at(&mut driver, &app, "Restore original layout")?;
+    click(&mut driver, &mut app, restore, left);
+    let order = ["id", "customer_id", "ordered_at", "status", "shipped_at"]
+        .map(|label| header_x(&mut driver, &app, label));
+    let order = order.into_iter().collect::<Result<Vec<_>>>()?;
+    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
+
+    // A plain header click still sorts.
+    let status = at(&mut driver, &app, "status")?;
+    click(&mut driver, &mut app, status, left);
+    let first = driver
+        .texts(&app)
+        .into_iter()
+        .find(|(bounds, _)| {
+            (bounds.center_x() - status.x).abs() < 40.0 && bounds.y > 440.0 && bounds.y < 470.0
+        })
+        .map(|(_, text)| text);
+    assert_eq!(first.as_deref(), Some("cancelled"));
+    Ok(())
+}
