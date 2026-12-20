@@ -12,7 +12,7 @@ pub async fn exercise_read_only(
         schema,
     };
     let columns = driver.list_columns(&table).await?;
-    let name = table.sql_name();
+    let name = table.sql_name_for(driver.kind());
     let mut cursor = driver.execute(
         format!("/* test */ WITH t AS (SELECT * FROM {name}) SELECT * FROM t ORDER BY id LIMIT 2;"),
         QueryOptions::new(1),
@@ -51,7 +51,10 @@ pub async fn exercise_read_only(
 }
 
 async fn read(driver: &dyn DatabaseDriver, table: &TableRef) -> Vec<Row> {
-    let sql = format!("{} ORDER BY id LIMIT 2", table.preview_sql());
+    let sql = format!(
+        "SELECT * FROM {} ORDER BY id LIMIT 2",
+        table.sql_name_for(driver.kind())
+    );
     let mut cursor = driver.execute(sql, QueryOptions::new(10));
     cursor.next_page().await.unwrap().unwrap().rows
 }
@@ -95,6 +98,7 @@ pub async fn exercise_edits(driver: &dyn DatabaseDriver, schema: Option<String>)
     assert_eq!(read(driver, &table).await, saved);
 }
 
+#[allow(dead_code)] // The MySQL tests do not use it.
 /// Runs `sql` as written and after formatting it every way the editor can,
 /// and checks that each version returns the same columns and rows.
 pub async fn formatting_keeps_results(driver: &dyn DatabaseDriver, queries: &[&str]) {
