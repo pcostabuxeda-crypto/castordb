@@ -120,10 +120,11 @@ impl DatabaseDriver for SqliteDriver {
     }
 
     async fn list_columns(&self, table: &TableRef) -> Result<Vec<ColumnInfo>, DbError> {
-        let rows = sqlx::query(r#"SELECT name, type, "notnull", pk FROM pragma_table_info(?1)"#)
-            .bind(&table.name)
-            .fetch_all(&self.pool)
-            .await?;
+        let rows =
+            sqlx::query(r#"SELECT name, type, "notnull", pk FROM pragma_table_xinfo(?1) WHERE hidden != 1"#)
+                .bind(&table.name)
+                .fetch_all(&self.pool)
+                .await?;
 
         rows.iter()
             .map(|row| {

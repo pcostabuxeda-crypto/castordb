@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- MySQL **Explain** now recognizes `INSERT`, `UPDATE` and `DELETE` statements preceded by leading SQL comments (`--` or `/* */`) instead of failing inside a read-only transaction.
+- MySQL CSV import now drops a newly created table if starting or committing the import transaction fails.
+- SQLite column listing now uses `pragma_table_xinfo` (excluding hidden internal columns), so generated columns appear consistently with the schema explorer.
+- SQL Server multi-statement batches that return a result set and end with DML now preserve the DML affected-row count instead of overwriting it with `0`.
+- Result export now joins its writer task and removes the partial output file when fetching a subsequent page fails.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

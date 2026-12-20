@@ -583,3 +583,54 @@ async fn engine_keeps_several_queries_open() {
         other => panic!("unexpected event: {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn list_columns_includes_generated_columns() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("generated.sqlite");
+    let opts = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true);
+    let pool = sqlx::SqlitePool::connect_with(opts).await.expect("connect");
+    sqlx::query(
+        "CREATE TABLE items (
+            id INTEGER PRIMARY KEY,
+            price INTEGER NOT NULL,
+            qty INTEGER NOT NULL,
+            total_virtual INTEGER GENERATED ALWAYS AS (price * qty) VIRTUAL,
+            total_stored INTEGER GENERATED ALWAYS AS (price * qty) STORED
+        )",
+    )
+    .execute(&pool)
+    .await
+    .expect("create table");
+    pool.close().await;
+
+    let driver = connect(&ConnectionConfig::Sqlite { path }).await.expect("driver");
+    let table = TableRef {
+        schema: None,
+        name: "items".into(),
+    };
+    let listed: Vec<String> = driver
+        .list_columns(&table)
+        .await
+        .expect("list_columns")
+        .into_iter()
+        .map(|col| col.name)
+        .collect();
+    assert_eq!(
+        listed,
+        vec!["id", "price", "qty", "total_virtual", "total_stored"]
+    );
+    let schema = driver.schema().await.expect("schema");
+    let schema_cols: Vec<String> = schema
+        .tables
+        .iter()
+        .find(|t| t.table == table)
+        .expect("items in schema")
+        .columns
+        .iter()
+        .map(|col| col.name.clone())
+        .collect();
+    assert_eq!(listed, schema_cols);
+}
