@@ -63,7 +63,7 @@ fn single_line(s: &str, max_chars: usize) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(2 + bytes.len() * 2);
     out.push_str("0x");
     for byte in bytes {
@@ -102,7 +102,36 @@ pub struct TableRef {
     pub name: String,
 }
 
+impl crate::DriverKind {
+    pub fn quote(self, name: &str) -> String {
+        match self {
+            Self::MySql => format!("`{}`", name.replace('`', "``")),
+            Self::Sqlite | Self::Postgres => quote_identifier(name),
+        }
+    }
+}
+
 impl TableRef {
+    pub fn sql_name_for(&self, kind: crate::DriverKind) -> String {
+        match &self.schema {
+            Some(schema) => format!("{}.{}", kind.quote(schema), kind.quote(&self.name)),
+            None => kind.quote(&self.name),
+        }
+    }
+
+    /// Keep a single streaming cursor for scrolling and complete CSV export.
+    pub fn preview_sql_for(&self, kind: crate::DriverKind) -> String {
+        let mut sql = format!("SELECT * FROM {}", self.sql_name_for(kind));
+        Self::append_window(&mut sql, kind);
+        sql
+    }
+
+    pub(crate) fn append_window(sql: &mut String, kind: crate::DriverKind) {
+        if kind == crate::DriverKind::MySql {
+            sql.push_str("\nLIMIT 18446744073709551615 OFFSET 0");
+        }
+    }
+
     pub fn display_name(&self) -> String {
         match &self.schema {
             Some(schema) => format!("{schema}.{}", self.name),

@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
 use castordb_core::sample::SAMPLE_FILE_NAME;
-use castordb_core::{ExportFormat, PostgresConfig};
+use castordb_core::{ExportFormat, MySqlConfig, PostgresConfig};
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
@@ -61,6 +61,7 @@ pub enum Message {
     OpenFile,
     FilePicked(Option<PathBuf>),
     NewPostgres,
+    NewMySql,
     Home,
     ToggleSidebar,
     ToggleEditor,
@@ -208,11 +209,12 @@ pub struct App {
 }
 
 /// A database given on the command line: `castordb file.db` or
-/// `castordb postgres://user@host/db`.
+/// `castordb postgres://user@host/db` or `castordb mysql://user@host/db`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Startup {
     Sqlite(PathBuf),
     Postgres(PostgresConfig),
+    MySql(MySqlConfig),
 }
 
 impl Startup {
@@ -221,6 +223,10 @@ impl Startup {
         if text.starts_with("postgres://") || text.starts_with("postgresql://") {
             PostgresConfig::from_url(&text)
                 .map(Self::Postgres)
+                .map_err(|error| error.to_string())
+        } else if text.starts_with("mysql://") || text.starts_with("mariadb://") {
+            MySqlConfig::from_url(&text)
+                .map(Self::MySql)
                 .map_err(|error| error.to_string())
         } else {
             Ok(Self::Sqlite(PathBuf::from(argument)))
@@ -365,6 +371,7 @@ impl App {
                     | Message::ProfileEdit(_)
                     | Message::NewProfile
                     | Message::NewPostgres
+                    | Message::NewMySql
                     | Message::OpenSample
                     | Message::FileDropped(_)
                     | Message::FilePicked(_)
@@ -535,6 +542,10 @@ impl App {
                         self.form = ConnectionForm::from_postgres(config);
                         self.connect()
                     }
+                    Some(Startup::MySql(config)) => {
+                        self.form = ConnectionForm::from_mysql(config);
+                        self.connect()
+                    }
                     None => Task::none(),
                 }
             }
@@ -620,10 +631,14 @@ impl App {
                 self.filter = filter;
                 Task::none()
             }
-            Message::NewPostgres => {
+            Message::NewPostgres | Message::NewMySql => {
                 self.sidebar_open = true;
                 self.form_open = true;
-                self.form = ConnectionForm::from_postgres(PostgresConfig::default());
+                self.form = if matches!(message, Message::NewMySql) {
+                    ConnectionForm::from_mysql(MySqlConfig::default())
+                } else {
+                    ConnectionForm::from_postgres(PostgresConfig::default())
+                };
                 self.pending_delete = None;
                 Task::none()
             }
@@ -1427,9 +1442,13 @@ impl App {
             }
         };
         let select = self.select_tab(target);
+        let kind = match self.connection {
+            ConnectionState::Connected { kind, .. } => kind,
+            _ => castordb_core::DriverKind::Sqlite,
+        };
         let tab = self.tab_mut();
         tab.title = table.display_name();
-        let table_sql = table.preview_sql();
+        let table_sql = table.preview_sql_for(kind);
         tab.editor = text_editor::Content::with_text(&table_sql);
         tab.preview_of = Some(table);
         tab.filters = Filters::default();
@@ -3317,7 +3336,7 @@ mod tests {
 #[cfg(test)]
 mod startup_tests {
     use super::*;
-    use castordb_core::SslMode;
+    use castordb_core::{ConnectionConfig, DriverKind, SslMode};
 
     #[test]
     fn command_line_argument_is_a_file_or_a_postgres_url() {
@@ -3333,6 +3352,41 @@ mod startup_tests {
         assert_eq!((config.host.as_str(), config.port), ("db.local", 6543));
         assert_eq!(config.ssl_mode, SslMode::Require);
         assert!(Startup::parse(OsStr::new("postgres://")).is_err());
+        let Ok(Startup::MySql(config)) = Startup::parse(OsStr::new("mariadb://me@db.local/shop")) else {
+            panic!("expected a MySQL target");
+        };
+        assert_eq!(
+            (config.host.as_str(), config.port, config.database.as_str()),
+            ("db.local", 3306, "shop")
+        );
+        assert!(Startup::parse(OsStr::new("mysql://db.local")).is_err());
+    }
+
+    #[test]
+    fn the_form_switches_server_defaults_and_fills_from_a_mysql_url() {
+        use crate::connection_form::{ConnectionForm, FormMessage};
+        let mut form = ConnectionForm::from_postgres(PostgresConfig::default());
+        form.update(FormMessage::Kind(DriverKind::MySql));
+        assert_eq!((form.port.as_str(), form.user.as_str()), ("3306", "root"));
+        assert_eq!(form.to_config(None), Err("Database is required for MySQL".into()));
+        form.update(FormMessage::Port("3307".into()));
+        form.update(FormMessage::Kind(DriverKind::Postgres));
+        assert_eq!((form.port.as_str(), form.user.as_str()), ("3307", "postgres"));
+        assert_eq!(form.database, "postgres");
+
+        form.update(FormMessage::PastedUrl(
+            "mysql://app:secret@db.local:3310/shop".into(),
+        ));
+        assert_eq!(form.kind, DriverKind::MySql);
+        assert!(form.url.is_empty(), "the URL holds a password");
+        let Ok(ConnectionConfig::MySql(config)) = form.to_config(None) else {
+            panic!("expected a MySQL config");
+        };
+        assert_eq!((config.port, config.database.as_str()), (3310, "shop"));
+        assert_eq!(config.password.as_deref(), Some("secret"));
+        assert!(form
+            .to_profile("p".into())
+            .is_ok_and(|p| matches!(p.target, crate::profiles::Target::Mysql { .. })));
     }
 
     #[test]

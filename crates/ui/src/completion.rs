@@ -41,6 +41,19 @@ const POSTGRES: &[&str] = &[
     "TO_CHAR",
 ];
 
+const MYSQL: &[&str] = &[
+    "CONCAT",
+    "CONCAT_WS",
+    "CURDATE",
+    "DATE_FORMAT",
+    "GROUP_CONCAT",
+    "IFNULL",
+    "JSON_EXTRACT",
+    "JSON_OBJECT",
+    "NOW",
+    "STR_TO_DATE",
+];
+
 #[derive(Debug, Clone, Copy)]
 pub enum Action {
     Open,
@@ -78,12 +91,14 @@ pub struct Menu {
 fn matches_name(name: &str, reference: &str) -> bool {
     if reference.starts_with('"') {
         quote_identifier(name) == reference
+    } else if reference.starts_with('`') {
+        DriverKind::MySql.quote(name) == reference
     } else {
         name.eq_ignore_ascii_case(reference)
     }
 }
 
-fn identifier(name: &str) -> String {
+fn identifier(name: &str, driver: Option<DriverKind>) -> String {
     if name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
         && name
             .chars()
@@ -92,7 +107,7 @@ fn identifier(name: &str) -> String {
     {
         name.to_owned()
     } else {
-        quote_identifier(name)
+        driver.unwrap_or(DriverKind::Sqlite).quote(name)
     }
 }
 
@@ -130,9 +145,9 @@ impl Menu {
                         .is_some_and(|(schema, q)| matches_name(schema, q)))
                 && matches(&table.name)
             {
-                let mut insert = identifier(&table.name);
+                let mut insert = identifier(&table.name, driver);
                 if let Some(schema) = table.schema.as_deref().filter(|_| !schema_context) {
-                    insert = format!("{}.{insert}", identifier(schema));
+                    insert = format!("{}.{insert}", identifier(schema, driver));
                 }
                 items.push(Item {
                     label: table.name.clone(),
@@ -172,7 +187,7 @@ impl Menu {
             match &node.columns {
                 ColumnsState::Loaded(columns) => {
                     for column in columns.iter().filter(|col| matches(&col.name)) {
-                        let name = identifier(&column.name);
+                        let name = identifier(&column.name, driver);
                         let insert = if ctx.qualifier.is_none() && targets.len() > 1 {
                             format!("{alias}.{name}")
                         } else {
@@ -197,6 +212,7 @@ impl Menu {
         if !ctx.relation && ctx.qualifier.is_none() {
             let dialect = match driver {
                 Some(DriverKind::Postgres) => POSTGRES,
+                Some(DriverKind::MySql) => MYSQL,
                 Some(DriverKind::Sqlite) => SQLITE,
                 None => &[],
             };

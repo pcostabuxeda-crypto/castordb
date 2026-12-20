@@ -13,6 +13,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   **Find and replace** in the command palette. Step through matches with a
   match counter, search case-sensitively, replace one match at a time or all
   of them in a single undoable step.
+- Connect to MySQL 8 and MariaDB 10.6 or later from the connection form, a saved
+  profile, a pasted `mysql://` or `mariadb://` URL or the command line. Browse,
+  query, cancel, explain, edit the grid, import CSV, compare schemas and draw the
+  schema diagram as on PostgreSQL. Read-only mode runs every session as a
+  read-only transaction.
 
 ## [0.3.0] - 2026-12-20
 

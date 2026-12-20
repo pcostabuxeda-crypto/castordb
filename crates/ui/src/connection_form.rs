@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use castordb_core::{ConnectionConfig, DriverKind, PostgresConfig, SslMode};
+use castordb_core::{ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SslMode};
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input, TextInput};
 use iced::{Element, Fill};
 
@@ -97,6 +97,20 @@ impl ConnectionForm {
         }
     }
 
+    /// A form filled from a MySQL configuration (e.g. a command-line URL).
+    pub fn from_mysql(config: MySqlConfig) -> Self {
+        Self {
+            kind: DriverKind::MySql,
+            host: config.host,
+            port: config.port.to_string(),
+            database: config.database,
+            user: config.user,
+            password: config.password.unwrap_or_default(),
+            ssl_mode: config.ssl_mode,
+            ..Self::default()
+        }
+    }
+
     pub fn from_profile(profile: &Profile) -> Self {
         let mut form = Self {
             profile_id: Some(profile.id.clone()),
@@ -109,6 +123,13 @@ impl ConnectionForm {
         match &profile.target {
             Target::Sqlite { path } => form.sqlite_path = path.display().to_string(),
             Target::Postgres {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+            }
+            | Target::Mysql {
                 host,
                 port,
                 database,
@@ -137,7 +158,27 @@ impl ConnectionForm {
             }
             FormMessage::ReadOnly(value) => self.safety.read_only = value,
             FormMessage::Color(value) => self.safety.color = value,
-            FormMessage::Kind(kind) => self.kind = kind,
+            FormMessage::Kind(kind) => {
+                // Swap the other server's defaults, but keep anything typed.
+                // Port, user and database; MySQL has no default database.
+                let defaults = |kind| match kind {
+                    DriverKind::MySql => Some((MySqlConfig::DEFAULT_PORT, "root", "")),
+                    DriverKind::Postgres => Some((PostgresConfig::default().port, "postgres", "postgres")),
+                    DriverKind::Sqlite => None,
+                };
+                if let (Some(old), Some(new)) = (defaults(self.kind), defaults(kind)) {
+                    if self.port == old.0.to_string() {
+                        self.port = new.0.to_string();
+                    }
+                    if self.user == old.1 {
+                        self.user = new.1.into();
+                    }
+                    if self.database == old.2 {
+                        self.database = new.2.into();
+                    }
+                }
+                self.kind = kind;
+            }
             FormMessage::SqlitePath(path) => self.sqlite_path = path,
             FormMessage::Host(host) => self.host = host,
             FormMessage::Port(port) => {
@@ -161,17 +202,44 @@ impl ConnectionForm {
         None
     }
 
-    /// Fills the PostgreSQL fields from a pasted `postgres://` URL.
+    /// Fills the server fields from a pasted `postgres://`, `mysql://` or `mariadb://` URL.
     fn apply_url(&mut self) -> String {
-        match PostgresConfig::from_url(&self.url) {
-            Ok(config) => {
-                self.kind = DriverKind::Postgres;
-                self.host = config.host;
-                self.port = config.port.to_string();
-                self.database = config.database;
-                self.user = config.user;
-                self.ssl_mode = config.ssl_mode;
-                if let Some(password) = config.password {
+        let url = self.url.trim();
+        let parsed = if url.starts_with("mysql://") || url.starts_with("mariadb://") {
+            MySqlConfig::from_url(url).map(|c| {
+                (
+                    DriverKind::MySql,
+                    c.host,
+                    c.port,
+                    c.database,
+                    c.user,
+                    c.password,
+                    c.ssl_mode,
+                )
+            })
+        } else {
+            PostgresConfig::from_url(url).map(|c| {
+                (
+                    DriverKind::Postgres,
+                    c.host,
+                    c.port,
+                    c.database,
+                    c.user,
+                    c.password,
+                    c.ssl_mode,
+                )
+            })
+        };
+        match parsed {
+            Ok((kind, host, port, database, user, password, ssl_mode)) => {
+                let config = (port, database, user, password, ssl_mode);
+                self.kind = kind;
+                self.host = host;
+                self.port = config.0.to_string();
+                self.database = config.1;
+                self.user = config.2;
+                self.ssl_mode = config.4;
+                if let Some(password) = config.3 {
                     self.password = password;
                 }
                 // The URL may contain a password: do not keep it on screen.
@@ -213,6 +281,23 @@ impl ConnectionForm {
                     ssl_mode: self.ssl_mode,
                 })
             }
+            DriverKind::MySql => {
+                let host = self.host.trim();
+                if host.is_empty() {
+                    return Err(String::from("Host is required"));
+                }
+                let database = self.database.trim();
+                if database.is_empty() {
+                    return Err(String::from("Database is required for MySQL"));
+                }
+                Ok(Target::Mysql {
+                    host: host.to_owned(),
+                    port: self.port()?,
+                    database: database.to_owned(),
+                    user: non_empty_or(&self.user, "root"),
+                    ssl_mode: self.ssl_mode,
+                })
+            }
         }
     }
 
@@ -227,7 +312,7 @@ impl ConnectionForm {
             id,
             name: self.name.trim().to_owned(),
             target,
-            save_password: self.save_password && self.kind == DriverKind::Postgres,
+            save_password: self.save_password && self.kind != DriverKind::Sqlite,
         };
         if profile.name.is_empty() {
             profile.name = profile.detail();
@@ -237,7 +322,7 @@ impl ConnectionForm {
 
     /// `true` when connecting must first read the password from the OS store.
     pub fn needs_stored_password(&self) -> bool {
-        self.kind == DriverKind::Postgres
+        self.kind != DriverKind::Sqlite
             && self.save_password
             && self.password.is_empty()
             && self.profile_id.is_some()
@@ -265,7 +350,8 @@ impl ConnectionForm {
         };
         let kind_picker = row![
             option(DriverKind::Sqlite, "SQLite"),
-            option(DriverKind::Postgres, "PostgreSQL")
+            option(DriverKind::Postgres, "PostgreSQL"),
+            option(DriverKind::MySql, "MySQL")
         ]
         .spacing(4);
         let target: Element<'_, Message> = match self.kind {
@@ -280,7 +366,13 @@ impl ConnectionForm {
                 ]
                 .spacing(4),
             ),
-            DriverKind::Postgres => {
+            DriverKind::Postgres | DriverKind::MySql => {
+                let mysql = self.kind == DriverKind::MySql;
+                let (port, database, user, url) = if mysql {
+                    ("3306", "database", "root", "mysql://host/db")
+                } else {
+                    ("5432", "postgres", "postgres", "postgres://host/db")
+                };
                 let remember = checkbox(self.save_password)
                     .label("Remember password in the OS keychain")
                     .size(14)
@@ -294,15 +386,12 @@ impl ConnectionForm {
                 column![
                     row![
                         field("Host", input("localhost", &self.host, FormMessage::Host)),
-                        field("Port", input("5432", &self.port, FormMessage::Port).width(64)),
+                        field("Port", input(port, &self.port, FormMessage::Port).width(64)),
                     ]
                     .spacing(6),
                     row![
-                        field(
-                            "Database",
-                            input("postgres", &self.database, FormMessage::Database)
-                        ),
-                        field("User", input("postgres", &self.user, FormMessage::User)),
+                        field("Database", input(database, &self.database, FormMessage::Database)),
+                        field("User", input(user, &self.user, FormMessage::User)),
                     ]
                     .spacing(6),
                     field(
@@ -322,7 +411,7 @@ impl ConnectionForm {
                     field(
                         "Or paste a connection URL",
                         row![
-                            text_input("postgres://host/db", &self.url)
+                            text_input(url, &self.url)
                                 .secure(true)
                                 .style(ui::input)
                                 .padding(8)
@@ -507,8 +596,10 @@ mod tests {
 
         // An invalid paste stays in the field and explains why.
         let notice = form.update(FormMessage::PastedUrl("mysql://nope".into()));
-        assert!(notice.is_some_and(|n| n.contains("postgres://")));
+        assert!(notice.is_some_and(|n| n.contains("mysql://")));
         assert_eq!(form.url, "mysql://nope");
+        let notice = form.update(FormMessage::PastedUrl("redis://nope".into()));
+        assert!(notice.is_some_and(|n| n.contains("postgres://")));
     }
 
     #[test]

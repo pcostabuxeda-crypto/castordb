@@ -11,6 +11,7 @@ use crate::error::DbError;
 pub enum DriverKind {
     Sqlite,
     Postgres,
+    MySql,
 }
 
 impl fmt::Display for DriverKind {
@@ -18,6 +19,7 @@ impl fmt::Display for DriverKind {
         f.write_str(match self {
             Self::Sqlite => "SQLite",
             Self::Postgres => "PostgreSQL",
+            Self::MySql => "MySQL",
         })
     }
 }
@@ -31,6 +33,7 @@ pub enum ConnectionConfig {
         path: PathBuf,
     },
     Postgres(PostgresConfig),
+    MySql(MySqlConfig),
 }
 
 impl ConnectionConfig {
@@ -38,11 +41,12 @@ impl ConnectionConfig {
         match self {
             Self::Sqlite { .. } => DriverKind::Sqlite,
             Self::Postgres(_) => DriverKind::Postgres,
+            Self::MySql(_) => DriverKind::MySql,
         }
     }
 }
 
-/// TLS policy for PostgreSQL connections.
+/// TLS policy for network connections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SslMode {
     Disable,
@@ -165,6 +169,94 @@ impl fmt::Debug for PostgresConfig {
     }
 }
 
+/// One database per session. Both URL schemes use the MySQL wire protocol.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MySqlConfig {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: Option<String>,
+    pub ssl_mode: SslMode,
+}
+
+impl Default for MySqlConfig {
+    fn default() -> Self {
+        Self {
+            host: "localhost".into(),
+            port: Self::DEFAULT_PORT,
+            database: String::new(),
+            user: "root".into(),
+            password: None,
+            ssl_mode: SslMode::Prefer,
+        }
+    }
+}
+
+impl MySqlConfig {
+    pub const DEFAULT_PORT: u16 = 3306;
+
+    pub fn from_url(input: &str) -> Result<Self, DbError> {
+        let invalid =
+            || DbError::InvalidConfig("Use mysql:// or mariadb:// with a host and database.".into());
+        let url = Url::parse(input.trim()).map_err(|_| invalid())?;
+        if !matches!(url.scheme(), "mysql" | "mariadb") || url.fragment().is_some() {
+            return Err(invalid());
+        }
+        let decode = |s: &str| percent_decode_str(s).decode_utf8_lossy().into_owned();
+        let host = url.host_str().filter(|h| !h.is_empty()).ok_or_else(invalid)?;
+        let database = decode(url.path().trim_start_matches('/'));
+        if database.is_empty() || database.contains(['/', '\0']) || url.port() == Some(0) {
+            return Err(invalid());
+        }
+        let mut config = Self {
+            host: host.trim_start_matches('[').trim_end_matches(']').into(),
+            port: url.port().unwrap_or(Self::DEFAULT_PORT),
+            database,
+            password: url.password().map(decode),
+            ..Self::default()
+        };
+        if !url.username().is_empty() {
+            config.user = decode(url.username());
+        }
+        for (key, value) in url.query_pairs() {
+            match key.to_ascii_lowercase().as_str() {
+                "sslmode" | "ssl-mode" | "ssl_mode" => {
+                    config.ssl_mode = match value.to_ascii_lowercase().as_str() {
+                        "disable" | "disabled" => SslMode::Disable,
+                        "prefer" | "preferred" => SslMode::Prefer,
+                        "require" | "required" => SslMode::Require,
+                        _ => {
+                            return Err(DbError::InvalidConfig(
+                                "Unsupported MySQL SSL mode. Choose disable, prefer or require.".into(),
+                            ))
+                        }
+                    }
+                }
+                _ => {
+                    return Err(DbError::InvalidConfig(
+                        "Unsupported MySQL URL option. Only sslmode is supported.".into(),
+                    ))
+                }
+            }
+        }
+        Ok(config)
+    }
+
+    pub fn label(&self) -> String {
+        format!("{}@{}:{}/{}", self.user, self.host, self.port, self.database)
+    }
+}
+
+impl fmt::Debug for MySqlConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MySqlConfig")
+            .field("target", &self.label())
+            .field("ssl_mode", &self.ssl_mode)
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +291,32 @@ mod tests {
         assert!(PostgresConfig::from_url("mysql://localhost/db").is_err());
         assert!(PostgresConfig::from_url("postgres://localhost/db?sslmode=maybe").is_err());
         assert!(PostgresConfig::from_url("not a url").is_err());
+    }
+
+    #[test]
+    fn mysql_urls_parse_both_schemes_and_hide_the_password() {
+        let config =
+            MySqlConfig::from_url("mariadb://app:p%40ss@db.example:3307/shop?sslmode=require").unwrap();
+        assert_eq!(
+            (config.host.as_str(), config.port, config.database.as_str()),
+            ("db.example", 3307, "shop")
+        );
+        assert_eq!(
+            (config.user.as_str(), config.password.as_deref()),
+            ("app", Some("p@ss"))
+        );
+        assert_eq!(config.ssl_mode, SslMode::Require);
+        assert!(!format!("{config:?}").contains("p@ss"));
+        let defaults = MySqlConfig::from_url("mysql://localhost/shop").unwrap();
+        assert_eq!((defaults.port, defaults.user.as_str()), (3306, "root"));
+        for bad in [
+            "mysql://localhost",
+            "postgres://h/db",
+            "mysql://h/db?ssl-mode=maybe",
+            "mysql://h/db?foo=1",
+        ] {
+            assert!(MySqlConfig::from_url(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

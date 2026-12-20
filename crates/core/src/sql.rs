@@ -54,7 +54,7 @@ pub(crate) fn read_only_statement(kind: DriverKind, sql: &str) -> Result<&str, D
         .unwrap_or_default();
     match first.to_ascii_uppercase().as_str() {
         "SELECT" | "WITH" | "VALUES" => Ok(statement),
-        "SHOW" | "TABLE" if kind == DriverKind::Postgres => Ok(statement),
+        "SHOW" | "TABLE" if kind != DriverKind::Sqlite => Ok(statement),
         _ => Err(DbError::ReadOnly),
     }
 }

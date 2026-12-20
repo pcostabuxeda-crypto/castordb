@@ -95,7 +95,7 @@ fn qualified(table: &TableRef) -> String {
     }
 }
 
-fn index(schema: &Schema, sqlite: bool, mixed: bool) -> BTreeMap<String, Table<'_>> {
+fn index(schema: &Schema, kind: DriverKind, sqlite: bool, mixed: bool) -> BTreeMap<String, Table<'_>> {
     let normalize = |name: &str| {
         if sqlite {
             name.to_ascii_lowercase()
@@ -105,8 +105,8 @@ fn index(schema: &Schema, sqlite: bool, mixed: bool) -> BTreeMap<String, Table<'
     };
     let key = |table: &TableRef| {
         let name = qualified(table);
-        if mixed && table.schema.is_none() {
-            format!("public.{name}")
+        if kind == DriverKind::MySql || (mixed && kind == DriverKind::Sqlite) {
+            format!("public.{}", identifier(&table.name))
         } else {
             normalize(&name)
         }
@@ -164,13 +164,13 @@ fn pairs<'a, T>(
         .map(move |key| (a.get(key), b.get(key)))
 }
 
-/// In a mixed comparison, match SQLite main to PostgreSQL public. Preserve
+/// Match the selected MySQL database and SQLite main to PostgreSQL public. Preserve
 /// PostgreSQL identifier case and compare the engines' actual type names.
 pub fn compare(before: (&Schema, DriverKind), after: (&Schema, DriverKind)) -> Vec<Difference> {
     let mixed = before.1 != after.1;
     let sqlite = !mixed && before.1 == DriverKind::Sqlite;
-    let left = index(before.0, sqlite, mixed);
-    let right = index(after.0, sqlite, mixed);
+    let left = index(before.0, before.1, sqlite, mixed);
+    let right = index(after.0, after.1, sqlite, mixed);
     let mut changes = Vec::new();
     for (a, b) in pairs(&left, &right) {
         let (Some(a), Some(b)) = (a, b) else {

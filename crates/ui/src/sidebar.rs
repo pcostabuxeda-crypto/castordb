@@ -188,6 +188,7 @@ impl<'a> SidebarView<'a> {
                 let kind = match profile.kind() {
                     DriverKind::Sqlite => "SQLite",
                     DriverKind::Postgres => "PostgreSQL",
+                    DriverKind::MySql => "MySQL",
                 };
                 let open = button(
                     column![
