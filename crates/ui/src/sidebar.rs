@@ -52,6 +52,7 @@ pub struct SidebarView<'a> {
     pub form: &'a ConnectionForm,
     pub form_open: bool,
     pub state: &'a ConnectionState,
+    pub safety: &'a crate::safety::Safety,
     pub tables: &'a [TableNode],
     pub filter: &'a str,
     pub preview: Option<&'a TableRef>,
@@ -92,7 +93,7 @@ impl<'a> SidebarView<'a> {
         }
         if let ConnectionState::Connected { label, .. } = self.state {
             let session = row![
-                Icon::Database.draw(17.0, ui::ACCENT),
+                Icon::Database.draw(17.0, self.safety.accent()),
                 text(label).size(13).width(Fill),
                 ui::tool(Icon::Refresh, "Refresh schema", Message::RefreshTables),
                 ui::tool(Icon::Disconnect, "Disconnect", Message::Disconnect)
@@ -100,7 +101,16 @@ impl<'a> SidebarView<'a> {
             .spacing(6)
             .align_y(iced::Center);
             content = content
-                .push(session)
+                .push(
+                    column![
+                        session,
+                        text(self.safety.label())
+                            .size(12)
+                            .font(ui::BOLD)
+                            .color(self.safety.tint()),
+                    ]
+                    .spacing(2),
+                )
                 .push(
                     ui::action(
                         Icon::Diagram,
@@ -181,7 +191,12 @@ impl<'a> SidebarView<'a> {
                 };
                 let open = button(
                     column![
-                        text(profile.name.as_str()).size(13),
+                        row![
+                            text("●").size(12).color(profile.safety.accent()),
+                            text(profile.name.as_str()).size(13)
+                        ]
+                        .spacing(6),
+                        text(profile.safety.label()).size(11).color(profile.safety.tint()),
                         text(format!("{kind} · {}", profile.detail()))
                             .size(11)
                             .color(ui::MUTED),

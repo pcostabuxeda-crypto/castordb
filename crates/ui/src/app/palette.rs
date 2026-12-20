@@ -245,6 +245,8 @@ impl Palette {
                 "Explorer",
                 Message::RefreshTables,
             );
+        }
+        if connected && !app.safety.read_only {
             command(
                 "Import CSV file",
                 Icon::Upload,

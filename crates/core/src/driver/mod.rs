@@ -27,6 +27,11 @@ use crate::types::{ColumnInfo, TableInfo, TableRef};
 pub trait DatabaseDriver: Send + Sync + 'static {
     fn kind(&self) -> DriverKind;
 
+    /// True for protected pools. Check before starting any CSV file work.
+    fn is_read_only(&self) -> bool {
+        false
+    }
+
     /// Human-readable name of the connection (file name, host/database...).
     fn label(&self) -> &str;
 
@@ -78,8 +83,20 @@ pub trait DatabaseDriver: Send + Sync + 'static {
 
 /// Opens a connection pool for `config` and returns it as a trait object.
 pub async fn connect(config: &ConnectionConfig) -> Result<Arc<dyn DatabaseDriver>, DbError> {
+    connect_with_access(config, false).await
+}
+
+/// Open a new pool with immutable access settings for its lifetime.
+pub async fn connect_with_access(
+    config: &ConnectionConfig,
+    read_only: bool,
+) -> Result<Arc<dyn DatabaseDriver>, DbError> {
     match config {
-        ConnectionConfig::Sqlite { path } => Ok(Arc::new(SqliteDriver::open(path).await?)),
-        ConnectionConfig::Postgres(config) => Ok(Arc::new(PostgresDriver::connect(config).await?)),
+        ConnectionConfig::Sqlite { path } => {
+            Ok(Arc::new(SqliteDriver::open_with_access(path, read_only).await?))
+        }
+        ConnectionConfig::Postgres(config) => Ok(Arc::new(
+            PostgresDriver::connect_with_access(config, read_only).await?,
+        )),
     }
 }

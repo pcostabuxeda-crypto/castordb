@@ -233,7 +233,7 @@ impl QueryTab {
     }
 
     /// Editor, toolbar and result grid of this tab.
-    pub fn view(&self, connected: bool, expanded: bool) -> Element<'_, Message> {
+    pub fn view(&self, connected: bool, expanded: bool, read_only: bool) -> Element<'_, Message> {
         if let Some(chart) = &self.chart {
             return chart.view();
         }
@@ -294,6 +294,7 @@ impl QueryTab {
             toolbar = toolbar.push(explain);
         }
         if connected
+            && !read_only
             && self.plan.is_none()
             && self.preview_of.is_some()
             && self.exporting.is_none()

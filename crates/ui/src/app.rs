@@ -122,6 +122,7 @@ pub enum Message {
     EditorAction(text_editor::Action),
     Complete(Completion),
     Run(RunScope),
+    ConfirmRun,
     Plan(plan::Action),
     Cancel,
 
@@ -156,7 +157,15 @@ enum CloseTarget {
     Window(window::Id),
 }
 
+struct PendingRun {
+    sql: String,
+    operation: &'static str,
+    scope: RunScope,
+}
+
 pub struct App {
+    safety: crate::safety::Safety,
+    pending_run: Option<PendingRun>,
     palette: Option<palette::Palette>,
     diagram: Option<Diagram>,
     editing: Option<Editing>,
@@ -262,6 +271,8 @@ impl App {
             diagram: None,
             editing: None,
             pending_edit: None,
+            safety: Default::default(),
+            pending_run: None,
             engine: None,
             store,
             profiles: Vec::new(),
@@ -325,6 +336,51 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Keep the form and credential lookup bound to one connection attempt.
+        if matches!(self.connection, ConnectionState::Connecting)
+            && matches!(
+                &message,
+                Message::Connect
+                    | Message::Form(_)
+                    | Message::ProfileConnect(_)
+                    | Message::ProfileEdit(_)
+                    | Message::NewProfile
+                    | Message::NewPostgres
+                    | Message::OpenSample
+                    | Message::FileDropped(_)
+                    | Message::FilePicked(_)
+                    | Message::SqliteFilePicked(_)
+                    | Message::Disconnect
+            )
+        {
+            return Task::none();
+        }
+        if self.pending_run.is_some() {
+            match &message {
+                Message::Cancel => {
+                    self.pending_run = None;
+                    return Task::none();
+                }
+                Message::ConfirmRun => {}
+                Message::Engine(Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected)
+                | Message::CloseWindow(_)
+                | Message::SqlFileLoaded(..)
+                | Message::FilePicked(_)
+                | Message::SqlFilePicked(_)
+                | Message::SqliteFilePicked(_)
+                | Message::Import(_) => self.pending_run = None,
+                Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::SavePathPicked(..)
+                | Message::ExportPathPicked(..) => {}
+                _ => return Task::none(),
+            }
+        }
         if self.palette.is_some() {
             match &message {
                 Message::Palette(_) => {}
@@ -434,6 +490,10 @@ impl App {
                 .as_mut()
                 .map_or_else(Task::none, |d| d.update(action)),
             Message::CloseWindow(id) => self.request_close_all(CloseTarget::Window(id)),
+            Message::Edit(_) if self.safety.read_only => {
+                self.notice = Some("Read-only connection. Editing is disabled.".into());
+                Task::none()
+            }
             Message::Edit(editing::Action::Start) => {
                 if let (Some(id), Some(table)) = (self.tab().query, self.tab().preview_of.clone()) {
                     if self.send(Request::LoadColumns(table)) {
@@ -626,7 +686,7 @@ impl App {
             Message::BrowseSqlite => Task::perform(pick_sqlite_file(), Message::SqliteFilePicked),
             Message::SqliteFilePicked(Some(path)) => {
                 self.form.sqlite_path = path.display().to_string();
-                self.connect()
+                Task::none()
             }
             Message::SqliteFilePicked(None) => Task::none(),
             Message::Connect => self.connect(),
@@ -798,6 +858,15 @@ impl App {
                 self.notice = Some("Connect a database to run SQL".into());
                 Task::none()
             }
+            Message::ConfirmRun => {
+                if let Some(run) = self.pending_run.take() {
+                    if matches!(self.connection, ConnectionState::Connected { .. }) && !self.safety.read_only
+                    {
+                        return self.execute_sql(run.sql);
+                    }
+                }
+                Task::none()
+            }
             Message::Run(scope) => {
                 self.editor_expanded = false;
                 self.execute(scope)
@@ -891,6 +960,10 @@ impl App {
     }
 
     fn import_action(&mut self, action: ImportAction) -> Task<Message> {
+        if self.safety.read_only && self.import.is_none() {
+            self.notice = Some("Read-only connection. CSV import is disabled.".into());
+            return Task::none();
+        }
         let effect = match (&mut self.import, action) {
             (Some(wizard), action) => wizard.update(action),
             (None, action @ (ImportAction::Open | ImportAction::FilePicked(Some(_)))) => {
@@ -1042,6 +1115,7 @@ impl App {
         };
         let tab = self.tab();
         if self.home
+            || self.safety.read_only
             || tab.preview_of.as_ref() != Some(table)
             || tab.exporting.is_some()
             || !matches!(tab.status, crate::query_tab::QueryStatus::Ready { .. })
@@ -1276,6 +1350,8 @@ impl App {
         self.form = ConnectionForm::from_sqlite_path(path.clone());
         self.form.name = String::from("Sample database");
         if self.send(Request::OpenSample { path }) {
+            self.safety = Default::default();
+            self.pending_edit = None;
             self.connection = ConnectionState::Connecting;
             self.tables.clear();
             self.notice = Some(String::from("Preparing the sample database…"));
@@ -1491,7 +1567,14 @@ impl App {
     fn connect_with(&mut self, stored_password: Option<String>) {
         match self.form.to_config(stored_password) {
             Ok(config) => {
-                if self.send(Request::Connect(config)) {
+                let request = if self.form.safety.read_only {
+                    Request::ConnectReadOnly(config)
+                } else {
+                    Request::Connect(config)
+                };
+                if self.send(request) {
+                    self.pending_edit = None;
+                    self.safety = self.form.safety.clone();
                     self.connection = ConnectionState::Connecting;
                     self.tables.clear();
                     return;
@@ -1692,7 +1775,25 @@ impl App {
             self.notice = Some(String::from("Nothing to run"));
             return Task::none();
         };
-        if tab.preview_of.is_none() || sql.trim() != text.trim() {
+        if self.import.is_some() || self.pending_close.is_some() || self.pending_edit.is_some() {
+            return Task::none();
+        }
+        if !self.safety.read_only {
+            if let Some(operation) = castordb_core::sql::destructive_operation(&sql) {
+                self.pending_run = Some(PendingRun {
+                    sql,
+                    operation,
+                    scope,
+                });
+                return Task::none();
+            }
+        }
+        self.execute_sql(sql)
+    }
+
+    fn execute_sql(&mut self, sql: String) -> Task<Message> {
+        let tab = self.tab();
+        if tab.preview_of.is_none() || sql.trim() != tab.editor.text().trim() {
             let tab = self.tab_mut();
             tab.preview_of = None;
             tab.filters = Filters::default();
@@ -1906,17 +2007,20 @@ impl App {
             column![
                 self.close_prompt(),
                 ui::divider(),
-                self.tab().view(connected, self.editor_expanded)
+                self.tab()
+                    .view(connected, self.editor_expanded, self.safety.read_only)
             ]
             .into()
         } else {
-            self.tab().view(connected, self.editor_expanded)
+            self.tab()
+                .view(connected, self.editor_expanded, self.safety.read_only)
         };
         let workspace = column![self.tab_bar(), ui::divider(), content]
             .width(Fill)
             .height(Fill);
         let body = if self.sidebar_open {
             let sidebar = SidebarView {
+                safety: &self.safety,
                 profiles: &self.profiles,
                 pending_delete: self.pending_delete.as_deref(),
                 form: &self.form,
@@ -1946,7 +2050,7 @@ impl App {
         let (label, color) = match &self.connection {
             ConnectionState::Disconnected => ("Disconnected", ui::MUTED),
             ConnectionState::Connecting => ("Connecting…", ui::ORANGE),
-            ConnectionState::Connected { label, .. } => (label.as_str(), ui::ACCENT),
+            ConnectionState::Connected { label, .. } => (label.as_str(), self.safety.tint()),
         };
         let cursor = self.tab().editor.cursor().position;
         let position = if self.home {
@@ -1961,8 +2065,9 @@ impl App {
         };
         let notice = self.notice.as_deref().unwrap_or("");
         let status = row![
-            Icon::Database.draw(14.0, color),
+            Icon::Database.draw(14.0, if connected { self.safety.accent() } else { color }),
             text(label).size(12).color(color),
+            connected.then(|| text(self.safety.label()).size(12).font(ui::BOLD).color(color)),
             text(notice).size(12).color(ui::SOFT).width(Fill),
             text(summary).size(12).color(ui::SOFT),
             text(position).size(12).color(ui::MUTED),
@@ -1978,6 +2083,48 @@ impl App {
                 .style(ui::surface(ui::PANEL))
         ];
         let mut layers = stack![screen];
+        if let Some(run) = &self.pending_run {
+            let scope = match run.scope {
+                RunScope::Current => "selected SQL",
+                RunScope::All => "entire script",
+            };
+            let prompt = column![
+                text(format!("{}  ·  {}", self.safety.environment, label))
+                    .size(14)
+                    .font(ui::BOLD)
+                    .color(color),
+                text(format!("Run {scope} containing {}?", run.operation))
+                    .size(20)
+                    .font(ui::BOLD),
+                text("This may permanently change data or the database schema.")
+                    .size(14)
+                    .color(ui::SOFT),
+                row![
+                    space().width(Fill),
+                    button("Cancel")
+                        .style(ui::secondary)
+                        .padding([8, 14])
+                        .on_press(Message::Cancel),
+                    button("Run anyway")
+                        .style(ui::danger)
+                        .padding([8, 14])
+                        .on_press(Message::ConfirmRun),
+                ]
+                .spacing(10),
+            ]
+            .spacing(16);
+            let prompt = container(prompt)
+                .padding(24)
+                .max_width(500)
+                .style(ui::surface(ui::RAISED));
+            return layers
+                .push(opaque(
+                    container(prompt)
+                        .center(Fill)
+                        .style(ui::surface(ui::BASE.scale_alpha(0.78))),
+                ))
+                .into();
+        }
         if let Some(palette) = &self.palette {
             layers = layers.push(palette.view());
         }
@@ -2088,7 +2235,11 @@ impl App {
             home,
             strip,
             palette::launcher(),
-            ui::tool(Icon::Upload, "Import CSV", Message::Import(ImportAction::Open)),
+            (!self.safety.read_only).then(|| ui::tool(
+                Icon::Upload,
+                "Import CSV",
+                Message::Import(ImportAction::Open)
+            )),
             ui::tool(Icon::Plus, "New query tab", Message::NewTab),
         ]
         .align_y(iced::Center)
@@ -2262,6 +2413,69 @@ async fn pick_export_path(format: ExportFormat) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::query_tab::QueryStatus;
+
+    #[tokio::test]
+    async fn protected_connection_keeps_its_mode_until_reconnect() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("protected.db");
+        std::fs::File::create(&path)?;
+        let (mut app, _) = App::with_startup(None);
+        let (handle, mut events) = engine::spawn(10);
+        let _ = app.update(Message::EngineReady(handle));
+        app.form = ConnectionForm::from_sqlite_path(path);
+        let _ = app.update(Message::Form(FormMessage::Environment(
+            crate::safety::Environment::Production,
+        )));
+        assert!(app.form.safety.read_only);
+        let _ = app.update(Message::Form(FormMessage::Color("#AA9911".into())));
+        let profile = app.form.to_profile("shop".into())?;
+        assert_eq!(ConnectionForm::from_profile(&profile).safety, app.form.safety);
+        assert_eq!(profile.safety.accent(), iced::Color::from_rgb8(170, 153, 17));
+        let _ = app.update(Message::Connect);
+        let mut next = async || -> Result<Event, Box<dyn std::error::Error>> {
+            Ok(
+                tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+                    .await?
+                    .ok_or("Engine stopped")?,
+            )
+        };
+        let _ = app.update(Message::Engine(next().await?));
+        let _ = app.update(Message::Form(FormMessage::ReadOnly(false)));
+        assert!(app.safety.read_only);
+        let _ = app.update(Message::FileDropped("demo.csv".into()));
+        assert!(app.import.is_none());
+        let _ = app.update(Message::Import(ImportAction::Open));
+        assert!(app.notice.as_deref().is_some_and(|s| s.contains("Read-only")));
+        let _ = app.update(Message::Edit(editing::Action::Start));
+        assert!(app
+            .notice
+            .as_deref()
+            .is_some_and(|s| s.contains("Editing is disabled")));
+        app.tab_mut().editor = text_editor::Content::with_text("DROP TABLE IF EXISTS demo");
+        let _ = app.update(Message::Run(RunScope::All));
+        assert!(app.pending_run.is_none());
+        let blocked = next().await?;
+        assert!(matches!(&blocked, Event::QueryFailed { error, .. } if error.contains("Read-only")));
+        let _ = app.update(Message::Engine(blocked));
+        let _ = app.update(Message::Connect);
+        let _ = app.update(Message::Engine(next().await?));
+        assert!(!app.safety.read_only);
+        let id = app.next_query_id;
+        let _ = app.update(Message::Run(RunScope::All));
+        assert!(app.pending_run.is_some());
+        let _ = app.update(Message::NewTab);
+        assert_eq!(app.tabs.len(), 1);
+        let _ = app.update(Message::Cancel);
+        let _ = app.update(Message::ConfirmRun);
+        assert_eq!(app.next_query_id, id);
+        let _ = app.update(Message::Run(RunScope::Current));
+        let _ = app.update(Message::ConfirmRun);
+        assert!(matches!(next().await?, Event::Page { id: actual, .. } if actual == id));
+        let _ = app.update(Message::Run(RunScope::All));
+        let _ = app.update(Message::Engine(Event::Disconnected));
+        assert!(app.pending_run.is_none());
+        Ok(())
+    }
 
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()

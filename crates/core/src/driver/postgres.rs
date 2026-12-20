@@ -38,10 +38,18 @@ const CODEC: RowCodec<Postgres> = RowCodec {
 pub struct PostgresDriver {
     pool: PgPool,
     label: String,
+    read_only: bool,
 }
 
 impl PostgresDriver {
     pub async fn connect(config: &PostgresConfig) -> Result<Self, DbError> {
+        Self::connect_with_access(config, false).await
+    }
+
+    pub(super) async fn connect_with_access(
+        config: &PostgresConfig,
+        read_only: bool,
+    ) -> Result<Self, DbError> {
         // `new()` also honours PGPASSWORD / .pgpass when no password is given.
         let mut options = PgConnectOptions::new()
             .host(&config.host)
@@ -54,6 +62,9 @@ impl PostgresDriver {
                 SslMode::Require => PgSslMode::Require,
             })
             .application_name(APPLICATION_NAME);
+        if read_only {
+            options = options.options([("default_transaction_read_only", "on")]);
+        }
         if let Some(password) = &config.password {
             options = options.password(password);
         }
@@ -73,6 +84,7 @@ impl PostgresDriver {
         Ok(Self {
             pool,
             label: config.label(),
+            read_only,
         })
     }
 }
@@ -100,6 +112,10 @@ impl DatabaseDriver for PostgresDriver {
 
     fn kind(&self) -> DriverKind {
         DriverKind::Postgres
+    }
+
+    fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     fn label(&self) -> &str {
@@ -240,6 +256,9 @@ impl DatabaseDriver for PostgresDriver {
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
         plan.validate(self).await?;
         let mut tx = self.pool.begin().await?;
         for statement in plan.statements() {
@@ -257,9 +276,10 @@ impl DatabaseDriver for PostgresDriver {
     fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor {
         let (tx, cursor) = QueryCursor::channel(options.cancel.clone());
         let pool = self.pool.clone();
+        let read_only = self.read_only;
         tokio::spawn(async move {
             let QueryOptions { page_size, cancel } = options;
-            let result = run(&pool, &sql, page_size, &tx, &cancel).await;
+            let result = run(&pool, &sql, read_only, page_size, &tx, &cancel).await;
             query::report_failure(&tx, result).await;
         });
         cursor
@@ -273,6 +293,9 @@ impl DatabaseDriver for PostgresDriver {
         mut rows: mpsc::Receiver<ImportBatch>,
         cancel: &CancellationToken,
     ) -> Result<u64, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
         let mut tx = self.pool.begin().await?;
         match copy_all(&mut tx, setup, table, columns, &mut rows, cancel).await {
             Ok(written) => {
@@ -331,6 +354,7 @@ async fn copy_all(
 async fn run(
     pool: &PgPool,
     sql: &str,
+    read_only: bool,
     page_size: usize,
     tx: &PageSender,
     cancel: &CancellationToken,
@@ -344,7 +368,27 @@ async fn run(
         .fetch_one(&mut *conn)
         .await?;
 
-    let result = query::run_query::<Postgres>(&mut conn, sql, page_size, tx, cancel, &CODEC).await;
+    let result = if read_only {
+        let sql = crate::sql::read_only_statement(DriverKind::Postgres, sql)?;
+        let mut transaction = conn.begin().await?;
+        sqlx::query("SET TRANSACTION READ ONLY")
+            .execute(&mut *transaction)
+            .await?;
+        // Parse on the server to reject hidden batches before streaming in text mode.
+        // Dropping the transaction queues rollback, including on error or cancellation.
+        let statement = sqlx::SqlSafeStr::into_sql_str(AssertSqlSafe(sql.to_owned()));
+        // Parsing can itself wait on a table lock.
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(DbError::Cancelled),
+            result = async {
+                sqlx::Executor::prepare(&mut *transaction, statement).await?;
+                query::run_query::<Postgres>(&mut transaction, sql, page_size, tx, cancel, &CODEC).await
+            } => result,
+        }
+    } else {
+        query::run_query::<Postgres>(&mut conn, sql, page_size, tx, cancel, &CODEC).await
+    };
 
     if result.as_ref().is_err_and(DbError::is_cancelled) {
         // Dropping the stream only stops reading on our side: ask the server

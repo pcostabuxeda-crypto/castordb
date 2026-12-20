@@ -32,6 +32,7 @@ impl Workspace {
         let app = &self.app;
         app.pending_close.is_none()
             && app.pending_edit.is_none()
+            && app.pending_run.is_none()
             && app.editing.is_none()
             && app.import.is_none()
             && app.palette.is_none()
@@ -268,7 +269,7 @@ impl Desktop {
         for item in &self.workspaces {
             let active = item.id == id;
             let (label, color) = match &item.app.connection {
-                ConnectionState::Connected { label, .. } => (label.as_str(), ui::ACCENT),
+                ConnectionState::Connected { label, .. } => (label.as_str(), item.app.safety.accent()),
                 ConnectionState::Connecting => ("Connecting…", ui::ORANGE),
                 ConnectionState::Disconnected => ("Disconnected", ui::MUTED),
             };
@@ -279,7 +280,11 @@ impl Desktop {
             } else {
                 ""
             };
-            let label = format!("{}   {label}{status}", item.id);
+            let label = if matches!(item.app.connection, ConnectionState::Connected { .. }) {
+                format!("{}   {label}  ·  {}{status}", item.id, item.app.safety.label())
+            } else {
+                format!("{}   {label}{status}", item.id)
+            };
             let select = button(
                 row![Icon::Database.draw(15.0, color), text(label).size(13)]
                     .spacing(8)

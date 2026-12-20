@@ -29,18 +29,27 @@ const CODEC: RowCodec<Sqlite> = RowCodec {
 pub struct SqliteDriver {
     pool: SqlitePool,
     label: String,
+    read_only: bool,
 }
 
 impl SqliteDriver {
     /// Opens an existing SQLite file. The journal mode is left untouched so
     /// that opening a database never changes it on disk.
     pub async fn open(path: &Path) -> Result<Self, DbError> {
+        Self::open_with_access(path, false).await
+    }
+
+    pub(super) async fn open_with_access(path: &Path, read_only: bool) -> Result<Self, DbError> {
         if !tokio::fs::try_exists(path).await? {
             return Err(DbError::FileNotFound(path.to_path_buf()));
         }
-        let options = SqliteConnectOptions::new()
+        let mut options = SqliteConnectOptions::new()
             .filename(path)
+            .read_only(read_only)
             .create_if_missing(false);
+        if read_only {
+            options = options.pragma("query_only", "ON");
+        }
         let pool = SqlitePoolOptions::new()
             .max_connections(MAX_CONNECTIONS)
             .acquire_timeout(ACQUIRE_TIMEOUT)
@@ -50,7 +59,11 @@ impl SqliteDriver {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        Ok(Self { pool, label })
+        Ok(Self {
+            pool,
+            label,
+            read_only,
+        })
     }
 }
 
@@ -71,6 +84,10 @@ impl DatabaseDriver for SqliteDriver {
 
     fn kind(&self) -> DriverKind {
         DriverKind::Sqlite
+    }
+
+    fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     fn label(&self) -> &str {
@@ -173,6 +190,9 @@ impl DatabaseDriver for SqliteDriver {
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
         plan.validate(self).await?;
         let mut tx = self.pool.begin().await?;
         for statement in plan.statements() {
@@ -190,9 +210,15 @@ impl DatabaseDriver for SqliteDriver {
     fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor {
         let (tx, cursor) = QueryCursor::channel(options.cancel.clone());
         let pool = self.pool.clone();
+        let read_only = self.read_only;
         tokio::spawn(async move {
             let QueryOptions { page_size, cancel } = options;
             let result = async {
+                let sql = if read_only {
+                    crate::sql::read_only_statement(DriverKind::Sqlite, &sql)?
+                } else {
+                    &sql
+                };
                 let mut conn = tokio::select! {
                     biased;
                     _ = cancel.cancelled() => return Err(DbError::Cancelled),
@@ -201,7 +227,7 @@ impl DatabaseDriver for SqliteDriver {
                 // Dropping the row stream stops SQLite between two rows. A single
                 // long `step` (e.g. a huge sort) runs to completion in the worker
                 // thread, but its rows are discarded.
-                query::run_query::<Sqlite>(&mut conn, &sql, page_size, &tx, &cancel, &CODEC).await
+                query::run_query::<Sqlite>(&mut conn, sql, page_size, &tx, &cancel, &CODEC).await
             }
             .await;
             query::report_failure(&tx, result).await;
@@ -217,6 +243,9 @@ impl DatabaseDriver for SqliteDriver {
         mut rows: mpsc::Receiver<ImportBatch>,
         cancel: &CancellationToken,
     ) -> Result<u64, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
         let mut tx = self.pool.begin().await?;
         match insert_all(&mut tx, setup, table, columns, &mut rows, cancel).await {
             Ok(written) => {

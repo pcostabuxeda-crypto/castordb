@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Label connections as Development, Staging or Production and choose a custom
+  color per profile. Selecting Production enables read-only mode by default.
+- Protect SQLite and PostgreSQL sessions against writes, including grid edits
+  and CSV imports. Review potentially destructive SQL before running it on
+  writable connections.
 - Arrange result columns: drag headers to reorder, pin columns to the left,
   hide and show them, and restore the original layout from the right-click
   menu. The layout is kept when a query is run again with the same columns.
@@ -41,7 +46,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Copying a whole row follows the displayed column order and skips hidden
   columns. **Copy row as** still copies every column.
 - **Breaking (`castordb-core`):** exhaustive engine matches must handle
-  `Request::Explain` and `Event::Explained`.
+  `Request::Explain`, `Event::Explained` and `Request::ConnectReadOnly`.
+  Exhaustive error matches must handle `DbError::ReadOnly`.
 - **Breaking (`castordb-core`):** exhaustive engine matches must handle
   `Request::LoadSchema` and `Event::SchemaLoaded`.
 

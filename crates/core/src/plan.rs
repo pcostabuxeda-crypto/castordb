@@ -24,30 +24,7 @@ pub struct Step {
 /// Build the entire command here. The caller cannot supply EXPLAIN options,
 /// in particular ANALYZE, or append another statement to the plan request.
 pub(crate) fn command(kind: DriverKind, sql: &str) -> Result<String, DbError> {
-    // Check before trimming comments. SQLite ends a block at the first */
-    // while the editor's cross-dialect lexer treats nested blocks as one.
-    if kind == DriverKind::Sqlite
-        && sql.contains("/*")
-        && sql::tokenize(sql, &mut sql::LexState::Normal)
-            .iter()
-            .any(|token| {
-                token.kind == sql::TokenKind::Comment
-                    && sql[token.range.clone()]
-                        .strip_prefix("/*")
-                        .is_some_and(|body| body.contains("/*"))
-            })
-    {
-        return Err(DbError::InvalidConfig(
-            "Remove nested block comments before explaining SQLite queries.".into(),
-        ));
-    }
-    let ranges = sql::split_statements(sql);
-    let [range] = ranges.as_slice() else {
-        return Err(DbError::InvalidConfig(
-            "Select exactly one SQL statement to explain.".into(),
-        ));
-    };
-    let statement = &sql[range.clone()];
+    let statement = sql::single_statement(kind, sql)?;
     let first = statement
         .split(|c: char| !c.is_ascii_alphabetic())
         .next()
@@ -62,20 +39,7 @@ pub(crate) fn command(kind: DriverKind, sql: &str) -> Result<String, DbError> {
         ));
     }
     let prefix = match kind {
-        DriverKind::Sqlite => {
-            // SQLite can run a batch even through a prepared query. The shared
-            // lexer also accepts PostgreSQL dollar quotes.
-            // Only allow embedded semicolons when the quoting rules agree.
-            if statement.contains(';')
-                && (statement.contains(['$', '[', '`', '@', ':']) || statement.contains("/*"))
-            {
-                return Err(DbError::InvalidConfig(
-                    "Cannot verify a single SQLite statement with this quoting and embedded semicolons."
-                        .into(),
-                ));
-            }
-            "EXPLAIN QUERY PLAN"
-        }
+        DriverKind::Sqlite => "EXPLAIN QUERY PLAN",
         // PostgreSQL's extended protocol parses exactly one statement.
         DriverKind::Postgres => "EXPLAIN (FORMAT JSON)",
     };
