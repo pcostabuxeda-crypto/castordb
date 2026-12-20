@@ -15,7 +15,7 @@ use crate::app::{file_shortcut, run_shortcut, Message};
 use crate::completion::{self, Menu};
 use crate::editor::RunScope;
 use crate::filters::{Action, Filters};
-use crate::grid::ResultGrid;
+use crate::grid::{CopyFormat, ResultGrid};
 use crate::highlighter::{self, SqlHighlighter};
 
 #[derive(Debug, Clone)]
@@ -349,6 +349,11 @@ impl QueryTab {
             }
             results = results
                 .push(ui::tool(Icon::Copy, "Copy selection", Message::CopyCell))
+                .push(
+                    pick_list(&CopyFormat::ALL[..], None::<CopyFormat>, Message::CopyRowAs)
+                        .placeholder("Copy row as")
+                        .text_size(12),
+                )
                 .push(ui::tool(
                     Icon::Inspect,
                     "Toggle data inspector",

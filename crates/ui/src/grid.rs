@@ -59,8 +59,6 @@ fn tsv_field(value: &str) -> String {
 }
 
 /// Formats for copying the selected row together with its column names.
-// shortcut: no "Copy row as" action calls this yet (it needs a message in app.rs); drop the allow once wired.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyFormat {
     Json,
@@ -68,9 +66,22 @@ pub enum CopyFormat {
     Markdown,
 }
 
+impl CopyFormat {
+    pub const ALL: [Self; 3] = [Self::Json, Self::Csv, Self::Markdown];
+}
+
+impl std::fmt::Display for CopyFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Json => "JSON",
+            Self::Csv => "CSV",
+            Self::Markdown => "Markdown",
+        })
+    }
+}
+
 /// One row with its column names: a JSON object, a CSV header and record, or
 /// a Markdown table. NULL stays distinct from the text "NULL" and from "".
-#[cfg_attr(not(test), allow(dead_code))]
 fn format_row(format: CopyFormat, columns: &[ColumnMeta], row: &DataRow) -> Option<String> {
     let names = || columns.iter().map(|column| column.name.as_str());
     match format {
@@ -111,7 +122,6 @@ fn format_row(format: CopyFormat, columns: &[ColumnMeta], row: &DataRow) -> Opti
 }
 
 /// RFC 4180 quoting. Empty text is quoted too, so it never reads as NULL.
-#[cfg_attr(not(test), allow(dead_code))]
 fn csv_text(value: &str) -> String {
     if value.is_empty() || value.contains([',', '"', '\r', '\n']) {
         format!("\"{}\"", value.replace('"', "\"\""))
@@ -122,7 +132,6 @@ fn csv_text(value: &str) -> String {
 
 /// Escapes a table cell: pipes and Markdown markup get a backslash (so text
 /// can never look like the `*NULL*` marker) and line breaks become `<br>`.
-#[cfg_attr(not(test), allow(dead_code))]
 fn markdown_text(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.replace("\r\n", "\n").chars() {
@@ -408,7 +417,6 @@ impl ResultGrid {
     }
 
     /// The row of the selected cell or row, with its column names, in `format`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn selected_row_as(&self, format: CopyFormat) -> Option<String> {
         let (Selection::Cell { row, .. } | Selection::Row(row)) = self.selected?;
         format_row(format, &self.columns, self.rows.get(row)?)

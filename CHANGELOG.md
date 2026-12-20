@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Move tables, highlight links, pan, zoom and export the complete layout to SVG.
 - Plot visible query results as bar, line, pie or scatter charts. Pick columns
   and colors, inspect values on hover and export the chart to PNG.
+- Copy the selected result row with its column names as JSON, CSV or a
+  Markdown table from the "Copy row as" menu next to "Copy selection".
 
 ### Changed
 
