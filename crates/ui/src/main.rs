@@ -16,6 +16,7 @@ mod history;
 mod import_wizard;
 mod inspector;
 mod profiles;
+mod profiling;
 mod query_tab;
 mod sidebar;
 mod welcome;

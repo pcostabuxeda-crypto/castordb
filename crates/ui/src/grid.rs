@@ -24,6 +24,7 @@ use crate::design as ui;
 use crate::editing::{self, Editing, Target};
 use crate::filters::{self, Action};
 use crate::inspector::Inspector;
+use crate::profiling::Profile;
 
 const ROW_HEIGHT: f32 = 29.0;
 const HEADER_HEIGHT: f32 = 45.0;
@@ -243,6 +244,13 @@ impl ResultGrid {
         self.has_more = !page.done;
         self.complete = page.done;
         self.loading = false;
+        // An open profile covers the newly loaded rows too.
+        if self.inspector.as_ref().is_some_and(|i| i.profile.is_some()) {
+            let profile = self.column_profile();
+            if let Some(inspector) = &mut self.inspector {
+                inspector.profile = profile;
+            }
+        }
     }
 
     pub fn apply_local(&mut self, view: &Browse) -> Task<Message> {
@@ -348,9 +356,44 @@ impl ResultGrid {
 
     pub fn select(&mut self, selection: Selection) {
         self.selected = Some(selection);
-        if self.inspector.is_some() {
-            self.inspector = Some(Inspector::new(self.selected, &self.rows));
+        if let Some(previous) = self.inspector.take() {
+            let mut inspector = Inspector::new(self.selected, &self.rows);
+            // An open profile follows the selected cell to its column; a row
+            // selection goes back to the row details.
+            if let Some(profile) = previous.profile {
+                inspector.profile = match selection {
+                    Selection::Cell { column, .. } if column == profile.column => Some(profile),
+                    _ => self.column_profile(),
+                };
+            }
+            self.inspector = Some(inspector);
         }
+    }
+
+    /// Opens (or closes) the profile of the selected cell's column in the inspector.
+    pub fn profile(&mut self, open: bool) -> Task<Message> {
+        let profile = if open { self.column_profile() } else { None };
+        if let Some(inspector) = &mut self.inspector {
+            inspector.profile = profile;
+        }
+        Inspector::scroll_top()
+    }
+
+    /// Statistics for the selected cell's column over the loaded rows that
+    /// pass the local filter. `None` without a cell selection.
+    pub fn column_profile(&self) -> Option<Profile> {
+        let Selection::Cell { column, .. } = self.selected? else {
+            return None;
+        };
+        let meta = self.columns.get(column)?;
+        let filtered = self.local.as_ref().is_some_and(|(view, _)| view.filtered());
+        Some(Profile::new(
+            column,
+            meta,
+            self.visible_rows(),
+            self.has_more,
+            filtered,
+        ))
     }
 
     pub fn inspect(&mut self, open: bool) -> Task<Message> {
@@ -756,6 +799,87 @@ mod tests {
         let _ = grid.apply_local(&Browse::default());
         assert!(!grid.inspecting());
         assert!(grid.selected_text().is_none());
+    }
+
+    #[test]
+    fn profile_follows_the_selected_column_filters_and_new_rows() {
+        let mut grid = ResultGrid::default();
+        grid.append(Page {
+            columns: Arc::from(vec![
+                ColumnMeta {
+                    name: "id".into(),
+                    type_name: "INTEGER".into(),
+                },
+                ColumnMeta {
+                    name: "note".into(),
+                    type_name: "TEXT".into(),
+                },
+            ]),
+            rows: vec![
+                vec![Value::Int(1), Value::Text("a".into())],
+                vec![Value::Int(2), Value::Null],
+                vec![Value::Int(3), Value::Text("a".into())],
+            ],
+            done: false,
+            rows_affected: None,
+        });
+        // Needs an open inspector and a cell, not a row.
+        let _ = grid.profile(true);
+        assert!(!grid.inspecting());
+        grid.select(Selection::Row(0));
+        let _ = grid.inspect(true);
+        let _ = grid.profile(true);
+        assert!(grid.inspector.as_ref().unwrap().profile.is_none());
+
+        grid.select(Selection::Cell { row: 0, column: 1 });
+        let _ = grid.profile(true);
+        let profile = |grid: &ResultGrid| grid.inspector.as_ref().unwrap().profile.clone().unwrap();
+        let note = profile(&grid);
+        assert_eq!(
+            (note.name.as_str(), note.rows, note.nulls, note.distinct),
+            ("note", 3, 1, 1)
+        );
+        assert!(note.partial && !note.filtered);
+
+        // Another cell in the column keeps the profile; another column re-profiles.
+        grid.select(Selection::Cell { row: 2, column: 1 });
+        assert_eq!(profile(&grid), note);
+        grid.select(Selection::Cell { row: 1, column: 0 });
+        let id = profile(&grid);
+        assert_eq!((id.name.as_str(), id.distinct), ("id", 3));
+        assert!(matches!(id.summary, crate::profiling::Summary::Numeric { .. }));
+
+        // Loaded pages are included; the last one clears the partial flag.
+        grid.append(Page {
+            columns: grid.columns.clone(),
+            rows: vec![vec![Value::Int(4), Value::Null]],
+            done: true,
+            rows_affected: None,
+        });
+        let id = profile(&grid);
+        assert_eq!(id.rows, 4);
+        assert!(!id.partial);
+
+        // A local filter limits the rows analyzed and says so.
+        let view = Browse {
+            search: "a".into(),
+            ..Browse::default()
+        };
+        let _ = grid.apply_local(&view);
+        assert_eq!(grid.visible_count(), 2);
+        let _ = grid.inspect(true);
+        grid.select(Selection::Cell { row: 0, column: 1 });
+        let _ = grid.profile(true);
+        let note = profile(&grid);
+        assert_eq!((note.rows, note.nulls, note.filtered), (2, 0, true));
+
+        // A row selection or "Value" goes back to the selection details.
+        grid.select(Selection::Row(0));
+        assert!(grid.inspector.as_ref().unwrap().profile.is_none());
+        grid.select(Selection::Cell { row: 0, column: 1 });
+        let _ = grid.profile(true);
+        let _ = grid.profile(false);
+        assert!(grid.inspector.as_ref().unwrap().profile.is_none());
     }
 
     #[test]

@@ -8,6 +8,7 @@ use iced::{Center, Color, Element, Fill, Font, Task};
 use crate::app::Message;
 use crate::design::{self as ui, Icon};
 use crate::grid::Selection;
+use crate::profiling::{self, Profile};
 
 const SCROLL_ID: &str = "inspector-content";
 
@@ -16,6 +17,8 @@ pub struct Inspector {
     // Cache formatting once per selection rather than on every grid scroll.
     json: Option<Vec<Span<'static>>>,
     pub raw: bool,
+    /// Statistics for the selected cell's column, instead of the cell itself.
+    pub profile: Option<Profile>,
 }
 
 impl Inspector {
@@ -27,7 +30,11 @@ impl Inspector {
             },
             _ => None,
         };
-        Self { json, raw: false }
+        Self {
+            json,
+            raw: false,
+            profile: None,
+        }
     }
 
     pub fn scroll_top() -> Task<Message> {
@@ -51,13 +58,9 @@ impl Inspector {
             header = header.push(ui::tool(Icon::Copy, "Copy original", Message::CopyCell));
         }
         let header = header.push(ui::tool(Icon::Close, "Close inspector", Message::ToggleInspector));
-        let content = match selection {
-            Some(Selection::Row(index)) => rows.get(index).map(|values| row_details(index, columns, values)),
-            Some(Selection::Cell { row, column }) => columns
-                .get(column)
-                .zip(rows.get(row).and_then(|r| r.get(column)))
-                .map(|(meta, value)| self.cell_details(row, meta, value)),
-            None => None,
+        let content = match (&self.profile, selection) {
+            (Some(profile), _) => Some(profiling::view(profile)),
+            (None, selection) => self.selection_details(selection, columns, rows),
         }
         .unwrap_or_else(|| {
             text("Select a cell or row number to see its contents.")
@@ -80,6 +83,22 @@ impl Inspector {
         .into()
     }
 
+    fn selection_details<'a>(
+        &'a self,
+        selection: Option<Selection>,
+        columns: &'a [ColumnMeta],
+        rows: &'a [Row],
+    ) -> Option<Element<'a, Message>> {
+        match selection {
+            Some(Selection::Row(index)) => rows.get(index).map(|values| row_details(index, columns, values)),
+            Some(Selection::Cell { row, column }) => columns
+                .get(column)
+                .zip(rows.get(row).and_then(|r| r.get(column)))
+                .map(|(meta, value)| self.cell_details(row, meta, value)),
+            None => None,
+        }
+    }
+
     fn cell_details<'a>(
         &'a self,
         index: usize,
@@ -92,8 +111,10 @@ impl Inspector {
                 "View row",
                 Message::GridSelect(Selection::Row(index))
             ),
+            ui::action(Icon::Chart, "Profile column", Message::InspectorProfile(true)),
             space().width(Fill)
         ]
+        .spacing(6)
         .align_y(Center);
         if self.json.is_some() {
             for (label, raw) in [("JSON", false), ("Raw", true)] {
