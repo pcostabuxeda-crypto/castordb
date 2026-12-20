@@ -94,3 +94,31 @@ pub async fn exercise_edits(driver: &dyn DatabaseDriver, schema: Option<String>)
     assert!(driver.apply_edits(&duplicate).await.is_err());
     assert_eq!(read(driver, &table).await, saved);
 }
+
+/// Runs `sql` as written and after formatting it every way the editor can,
+/// and checks that each version returns the same columns and rows.
+pub async fn formatting_keeps_results(driver: &dyn DatabaseDriver, queries: &[&str]) {
+    use castordb_core::format::{format, FormatOptions, KeywordCase};
+    async fn run(driver: &dyn DatabaseDriver, sql: String) -> Vec<(Vec<String>, Vec<Row>)> {
+        let mut cursor = driver.execute(sql.clone(), QueryOptions::new(1000));
+        let mut pages = Vec::new();
+        while let Some(page) = cursor
+            .next_page()
+            .await
+            .unwrap_or_else(|error| panic!("{error}\n{sql}"))
+        {
+            let names = page.columns.iter().map(|column| column.name.clone()).collect();
+            pages.push((names, page.rows));
+        }
+        pages
+    }
+    for sql in queries {
+        let expected = run(driver, (*sql).to_owned()).await;
+        assert!(!expected.is_empty(), "{sql}");
+        for (indent, keywords) in [(2, KeywordCase::Upper), (4, KeywordCase::Lower)] {
+            let formatted = format(sql, FormatOptions { indent, keywords });
+            assert_ne!(&formatted, sql);
+            assert_eq!(run(driver, formatted.clone()).await, expected, "\n{formatted}");
+        }
+    }
+}

@@ -34,6 +34,7 @@ use crate::diagram::{self, Diagram};
 use crate::editing::{self, Editing, Effect};
 use crate::editor::{self, RunScope};
 use crate::filters::{Action, Filters};
+use crate::formatting;
 use crate::grid::Selection;
 use crate::history::{self, History, HistoryFile, HistoryStore, Outcome};
 use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWizard};
@@ -120,6 +121,9 @@ pub enum Message {
     },
 
     EditorAction(text_editor::Action),
+    Undo,
+    Redo,
+    Format(formatting::Action),
     Complete(Completion),
     Run(RunScope),
     ConfirmRun,
@@ -193,6 +197,9 @@ pub struct App {
     next_tab_number: u32,
     next_query_id: QueryId,
     notice: Option<String>,
+    format_options: castordb_core::format::FormatOptions,
+    format_store: Option<formatting::Store>,
+    format_options_open: bool,
     /// The CSV import wizard, shown over the workspace while open.
     import: Option<ImportWizard>,
     /// What to open once the engine is ready (from the command line).
@@ -255,8 +262,16 @@ impl App {
             ),
             None => Task::none(),
         };
-        let load = Task::batch([load, load_history]);
-        let app = Self::empty(startup, store, History::new(history_store), notice);
+        let format_store = formatting::Store::default_location();
+        let load_format = match format_store.clone() {
+            Some(store) => Task::perform(run_io(move || store.load()), |result| {
+                Message::Format(formatting::Action::Loaded(result))
+            }),
+            None => Task::none(),
+        };
+        let load = Task::batch([load, load_history, load_format]);
+        let mut app = Self::empty(startup, store, History::new(history_store), notice);
+        app.format_store = format_store;
         (app, load)
     }
 
@@ -294,6 +309,9 @@ impl App {
             next_tab_number: 2,
             next_query_id: 1,
             notice,
+            format_options: Default::default(),
+            format_store: None,
+            format_options_open: false,
             import: None,
             startup,
         }
@@ -402,7 +420,8 @@ impl App {
                 | Message::FilePicked(_)
                 | Message::SqlFilePicked(_)
                 | Message::SqliteFilePicked(_)
-                | Message::SavePathPicked(..) => {}
+                | Message::SavePathPicked(..)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 _ => return Task::none(),
             }
         }
@@ -423,7 +442,8 @@ impl App {
                 | Message::HistoryLoaded(_)
                 | Message::HistorySaved(_)
                 | Message::ProfilesSaved(_)
-                | Message::ProfilesLoaded(_) => {}
+                | Message::ProfilesLoaded(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 _ => return Task::none(),
             }
         }
@@ -445,7 +465,8 @@ impl App {
                 | Message::ProfilesLoaded(_)
                 | Message::ProfilesSaved(_)
                 | Message::HistoryLoaded(_)
-                | Message::HistorySaved(_) => {}
+                | Message::HistorySaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 Message::GridScrolled(_)
                 | Message::Grid(crate::grid::GridAction::PinnedScrolled(_))
                 | Message::LoadMore
@@ -465,6 +486,7 @@ impl App {
                         | crate::grid::GridAction::HeaderHover(_)
                         | crate::grid::GridAction::HeaderLeave
                 )
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_))
         ) {
             self.tab_mut().completion = None;
         }
@@ -830,6 +852,22 @@ impl App {
             } => self.on_file_saved(tab, path, text, result),
 
             Message::Complete(action) => self.complete(action),
+            Message::Undo | Message::Redo | Message::Format(formatting::Action::Run) if self.home => {
+                Task::none()
+            }
+            Message::Undo | Message::Redo => {
+                let tab = self.tab_mut();
+                let changed = if matches!(message, Message::Undo) {
+                    tab.undo.undo(&mut tab.editor)
+                } else {
+                    tab.undo.redo(&mut tab.editor)
+                };
+                if changed {
+                    self.editor_replaced();
+                }
+                Task::none()
+            }
+            Message::Format(action) => self.format(action),
             Message::EditorAction(action) => {
                 use text_editor::{
                     Action::Edit,
@@ -841,7 +879,9 @@ impl App {
                     self.tab_mut().plan = None;
                     self.tab_mut().detach_preview();
                 }
-                self.tab_mut().editor.perform(action);
+                let tab = self.tab_mut();
+                tab.undo.record(&tab.editor, &action);
+                tab.editor.perform(action);
                 if edit {
                     self.tab_mut().refresh_dirty();
                 }
@@ -1690,6 +1730,101 @@ impl App {
         self.tab_mut().completion = menu;
     }
 
+    /// After undo, redo or a format replaced the editor text.
+    fn editor_replaced(&mut self) {
+        let tab = self.tab_mut();
+        tab.plan = None;
+        tab.detach_preview();
+        tab.completion = None;
+        tab.refresh_dirty();
+    }
+
+    /// Formats the selection, or the whole script, as one undoable step. The
+    /// SQL only goes through the formatter: nothing reaches the engine.
+    fn format(&mut self, action: formatting::Action) -> Task<Message> {
+        use formatting::Action;
+        use text_editor::{Cursor, Position};
+        match action {
+            Action::Run => {
+                let options = self.format_options;
+                let tab = self.tab_mut();
+                let selection = tab
+                    .editor
+                    .selection()
+                    .filter(|selected| !selected.trim().is_empty());
+                let scope = if selection.is_some() {
+                    "selection"
+                } else {
+                    "script"
+                };
+                let source = selection.clone().unwrap_or_else(|| tab.editor.text());
+                let formatted = castordb_core::format::format(&source, options);
+                if formatted == source {
+                    self.notice = Some(format!("The {scope} is already formatted"));
+                    return Task::none();
+                }
+                tab.undo.checkpoint(&tab.editor);
+                if selection.is_some() {
+                    tab.editor
+                        .perform(text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(
+                            formatted,
+                        ))));
+                } else {
+                    let line = tab.editor.cursor().position.line;
+                    tab.editor = text_editor::Content::with_text(&formatted);
+                    let line = line.min(tab.editor.line_count().saturating_sub(1));
+                    tab.editor.move_to(Cursor {
+                        position: Position { line, column: 0 },
+                        selection: None,
+                    });
+                }
+                self.editor_replaced();
+                let undo = if cfg!(target_os = "macos") {
+                    "Cmd+Z"
+                } else {
+                    "Ctrl+Z"
+                };
+                self.notice = Some(format!("Formatted the {scope} · {undo} undoes it"));
+                Task::none()
+            }
+            Action::ToggleOptions => {
+                self.format_options_open = !self.format_options_open;
+                Task::none()
+            }
+            Action::Indent(indent) => {
+                self.format_options.indent = indent;
+                self.save_format_options()
+            }
+            Action::Keywords(keywords) => {
+                self.format_options.keywords = keywords;
+                self.save_format_options()
+            }
+            Action::Loaded(Ok(options)) => {
+                self.format_options = options;
+                Task::none()
+            }
+            Action::Loaded(Err(error)) => {
+                self.notice = Some(format!("Formatter options not loaded: {error}"));
+                Task::none()
+            }
+            Action::Saved(Ok(())) => Task::none(),
+            Action::Saved(Err(error)) => {
+                self.notice = Some(format!("Formatter options not saved: {error}"));
+                Task::none()
+            }
+        }
+    }
+
+    fn save_format_options(&self) -> Task<Message> {
+        let Some(store) = self.format_store.clone() else {
+            return Task::none();
+        };
+        let options = self.format_options;
+        Task::perform(run_io(move || store.save(options)), |result| {
+            Message::Format(formatting::Action::Saved(result))
+        })
+    }
+
     fn complete(&mut self, action: Completion) -> Task<Message> {
         if self.home {
             return Task::none();
@@ -2007,13 +2142,21 @@ impl App {
             column![
                 self.close_prompt(),
                 ui::divider(),
-                self.tab()
-                    .view(connected, self.editor_expanded, self.safety.read_only)
+                self.tab().view(
+                    connected,
+                    self.editor_expanded,
+                    self.safety.read_only,
+                    self.format_options_open.then_some(self.format_options),
+                )
             ]
             .into()
         } else {
-            self.tab()
-                .view(connected, self.editor_expanded, self.safety.read_only)
+            self.tab().view(
+                connected,
+                self.editor_expanded,
+                self.safety.read_only,
+                self.format_options_open.then_some(self.format_options),
+            )
         };
         let workspace = column![self.tab_bar(), ui::divider(), content]
             .width(Fill)
@@ -2344,7 +2487,13 @@ fn dropped_file(event: iced::Event, _status: event::Status, _window: window::Id)
 
 /// Shortcuts that work when no widget captured the key.
 fn global_shortcut(event: keyboard::Event) -> Option<Message> {
-    let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+    let keyboard::Event::KeyPressed {
+        key,
+        modifiers,
+        physical_key,
+        ..
+    } = event
+    else {
         return None;
     };
     if let Some(message) = palette_shortcut(&key, modifiers) {
@@ -2357,6 +2506,9 @@ fn global_shortcut(event: keyboard::Event) -> Option<Message> {
         return Some(message);
     }
     match key.as_ref() {
+        _ if formatting::shortcut(&key, physical_key, modifiers) => {
+            Some(Message::Format(formatting::Action::Run))
+        }
         Key::Named(Named::Escape) => Some(Message::Cancel),
         Key::Character("f") if modifiers.command() => Some(Message::Filter(Action::Open)),
         Key::Character("c") if modifiers.command() => Some(Message::CopyCell),
@@ -2479,6 +2631,48 @@ mod tests {
 
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn format_is_one_undo_step_for_the_script_or_selection_and_never_runs_sql() {
+        use castordb_core::format::KeywordCase;
+        use text_editor::{Action::*, Edit::Insert, Motion};
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        let typed = "select id, name from items where id = 1;";
+        for c in typed.chars() {
+            let _ = app.update(Message::EditorAction(Edit(Insert(c))));
+        }
+        let formatted = "SELECT\n  id,\n  name\nFROM\n  items\nWHERE\n  id = 1;";
+        let _ = app.update(Message::Format(formatting::Action::Run));
+        assert_eq!(app.tab().editor.text(), formatted);
+        assert!(app.tab().dirty);
+        assert!(app.tab().query.is_none() && matches!(app.tab().status, QueryStatus::Idle));
+        assert!(app
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("Formatted the script")));
+        let _ = app.update(Message::Format(formatting::Action::Run));
+        assert_eq!(app.notice.as_deref(), Some("The script is already formatted"));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tab().editor.text(), typed);
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.tab().editor.text(), formatted);
+
+        // Only the selected statement changes, with the chosen options.
+        let _ = app.update(Message::Format(formatting::Action::Indent(4)));
+        let _ = app.update(Message::Format(formatting::Action::Keywords(KeywordCase::Lower)));
+        app.tab_mut().editor = text_editor::Content::with_text("select 1;\nselect a, b from t;");
+        let _ = app.update(Message::EditorAction(Move(Motion::DocumentEnd)));
+        let _ = app.update(Message::EditorAction(Select(Motion::Home)));
+        let _ = app.update(Message::Format(formatting::Action::Run));
+        assert_eq!(
+            app.tab().editor.text(),
+            "select 1;\nselect\n    a,\n    b\nfrom\n    t;"
+        );
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tab().editor.text(), "select 1;\nselect a, b from t;");
+        assert!(app.tab().query.is_none());
     }
 
     #[test]

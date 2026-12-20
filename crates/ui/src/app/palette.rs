@@ -214,6 +214,12 @@ impl Palette {
                     );
                 }
                 command(
+                    "Format SQL",
+                    Icon::Format,
+                    crate::formatting::SHORTCUT,
+                    Message::Format(crate::formatting::Action::Run),
+                );
+                command(
                     if app.editor_expanded {
                         "Show results"
                     } else {

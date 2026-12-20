@@ -64,6 +64,30 @@ fn config(url: &str) -> PostgresConfig {
 }
 
 #[tokio::test]
+async fn formatted_sql_returns_the_same_rows() {
+    let url = require_pg!();
+    let driver = driver(&url).await;
+    common::formatting_keeps_results(
+        driver.as_ref(),
+        &[
+            "with t(id, doc, tags) as (values (1, '{\"name\": \"a\"}'::jsonb, array['x','y']), \
+             (2, '{\"name\": \"b\"}'::jsonb, array['y'])) select id, doc->>'name' as name, doc #> '{name}', \
+             tags[1], tags @> array['x'] as has_x, E'tab\\there', $q$ keep  ;  'this' $q$::text as body, \
+             \"id\"::text || '-' as \"Label\", case when id::int % 2 = 0 then 'even' else 'odd' end \
+             from t where id is distinct from 3 and doc ? 'name' order by 1",
+            "select string_agg(g::text, ',' order by g desc) filter (where g > 1), count(*) \
+             from generate_series(1, 4) as g(g) having count(*) <> -1",
+            "select g, sum(g) over (partition by g % 2 order by g) from generate_series(1, 4) as g(g) \
+             order by g limit 2",
+            "drop table if exists formatted_upsert; create temp table formatted_upsert (id int primary key, label text); \
+             insert into formatted_upsert values (1, 'a') on conflict (id) do update set label = excluded.label \
+             returning id, label",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbError> {
     use castordb_core::plan::Access;
     let Some(url) = pg_url() else { return Ok(()) };

@@ -280,6 +280,31 @@ async fn introspection_lists_tables_and_columns() {
 }
 
 #[tokio::test]
+async fn formatted_sql_returns_the_same_rows() {
+    let fx = fixture().await;
+    common::formatting_keeps_results(
+        fx.driver.as_ref(),
+        &[
+            "with recursive seq(x) as (select 1 union all select x+1 from seq where x<5), \
+             doubled as (select x, x*2 as y from seq) select d.x, d.y, p.name, case when d.y>4 then 'big' \
+             when d.y = 4 then 'four' else 'small' end as size, (select count(*) from people where id<=d.x) as n \
+             from doubled d left join people p on p.id=d.x and p.score between 0 and 10 where d.x in (1,2,3,4) \
+             or exists (select 1 from top_people t where t.id = d.x) order by d.x desc limit 3 offset 1",
+            "select [name], `score`, x'CAFE' = avatar as cafe, -score, - -1, typeof(id) from people -- trailing\n\
+             where id between 1 and 2 /* inline */ order by id",
+            "select id, sum(score) over (partition by id % 3 order by id rows between unbounded preceding \
+             and current row) as running from people where id < 7 order by id",
+            "create table formatted_upsert (id integer primary key, label text not null default 'x;y', \
+             check (length(label) > 0)); insert into formatted_upsert (id, label) values (1, 'a'), (2, 'b') \
+             on conflict (id) do update set label = excluded.label; insert or ignore into formatted_upsert \
+             values (1, 'c'); update formatted_upsert set label = label || '!' where id = 2; \
+             select * from formatted_upsert order by id; drop table formatted_upsert",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn results_arrive_in_pages() {
     let fx = fixture().await;
     let mut cursor = fx

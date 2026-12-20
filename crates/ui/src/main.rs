@@ -10,6 +10,7 @@ mod diagram;
 mod editing;
 mod editor;
 mod filters;
+mod formatting;
 mod grid;
 mod highlighter;
 mod history;
