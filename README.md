@@ -143,8 +143,9 @@ custom SQL results are read-only, as are existing primary keys, binary and multi
 
 Press **Ctrl+H** (**Cmd+Option+F** on macOS) or run **Find and replace** from the
 command palette. A bar opens above the editor with the selected text as the search.
+Matches are highlighted in the editor and the selected one is shown in orange.
 Typing jumps to the first match, **Enter** or **Next** moves to the following one, and
-the bar shows which match is selected. **Aa** makes the search case-sensitive.
+the bar counts the matches. **Aa** makes the search case-sensitive.
 **Replace** changes the selected match and moves on, and **Replace all** changes every
 match in one step that **Ctrl+Z** undoes. Press **Esc** to close the bar.
 
