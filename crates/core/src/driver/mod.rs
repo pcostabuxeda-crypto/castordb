@@ -6,6 +6,7 @@ mod mysql;
 mod postgres;
 mod sqlite;
 mod sqlserver;
+mod ssh;
 
 use std::sync::Arc;
 
@@ -18,6 +19,7 @@ pub use mysql::MySqlDriver;
 pub use postgres::PostgresDriver;
 pub use sqlite::SqliteDriver;
 pub use sqlserver::SqlServerDriver;
+pub use ssh::Tunnel;
 
 use crate::config::{ConnectionConfig, DriverKind};
 use crate::error::DbError;
@@ -92,8 +94,25 @@ pub async fn connect(config: &ConnectionConfig) -> Result<Arc<dyn DatabaseDriver
     connect_with_access(config, false).await
 }
 
-/// Open a new pool with immutable access settings for its lifetime.
+/// Open a new pool with immutable access settings for its lifetime. A
+/// configured SSH tunnel opens first and closes with the returned driver.
 pub async fn connect_with_access(
+    config: &ConnectionConfig,
+    read_only: bool,
+) -> Result<Arc<dyn DatabaseDriver>, DbError> {
+    let Some((ssh, host, port)) = config.ssh() else {
+        return connect_direct(config, read_only).await;
+    };
+    let tunnel = Tunnel::open(ssh, host, port).await?;
+    let local = config.direct_to("127.0.0.1", tunnel.local_port());
+    Ok(Arc::new(ssh::TunneledDriver {
+        inner: connect_direct(&local, read_only).await?,
+        label: format!("{} via {}", config.label(), ssh.host),
+        tunnel,
+    }))
+}
+
+async fn connect_direct(
     config: &ConnectionConfig,
     read_only: bool,
 ) -> Result<Arc<dyn DatabaseDriver>, DbError> {

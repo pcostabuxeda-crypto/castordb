@@ -108,6 +108,12 @@ pub enum Event {
         tables: Vec<TableInfo>,
     },
     ConnectFailed(String),
+    /// Sent just before [`Event::ConnectFailed`] when the SSH server's key is
+    /// unknown, so the front-end can show it and let the user trust it.
+    HostKeyUnknown {
+        host: String,
+        fingerprint: String,
+    },
     Disconnected,
     /// The sample database is ready (`created` is false if it was reused);
     /// [`Event::Connected`] or [`Event::ConnectFailed`] follows.
@@ -405,7 +411,15 @@ impl Engine {
                         });
                         self.driver = Some(driver);
                     }
-                    Err(error) => self.emit(Event::ConnectFailed(error.to_string())),
+                    Err(error) => {
+                        if let DbError::UnknownHostKey { host, fingerprint } = &error {
+                            self.emit(Event::HostKeyUnknown {
+                                host: host.clone(),
+                                fingerprint: fingerprint.clone(),
+                            });
+                        }
+                        self.emit(Event::ConnectFailed(error.to_string()));
+                    }
                 }
             }
             Internal::ImportDone { id } => {
