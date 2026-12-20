@@ -18,7 +18,7 @@ pub mod schema;
 pub mod sql;
 pub mod types;
 
-pub use config::{ConnectionConfig, DriverKind, PostgresConfig, SslMode};
+pub use config::{ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SslMode};
 pub use driver::{connect, DatabaseDriver};
 pub use error::DbError;
 pub use export::ExportFormat;

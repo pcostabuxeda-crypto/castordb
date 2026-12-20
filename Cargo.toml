@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/core", "crates/ui"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.94"
 license = "MIT"
@@ -13,8 +13,8 @@ license = "MIT"
 castordb-core = { path = "crates/core" }
 
 # Async runtime and cancellation
-tokio = { version = "1.41", features = ["rt-multi-thread", "macros", "sync", "fs", "time"] }
-tokio-util = "0.7"
+tokio = { version = "1.41", features = ["rt-multi-thread", "macros", "sync", "fs", "time", "net"] }
+tokio-util = { version = "0.7", features = ["compat"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 async-trait = "0.1"
 
@@ -25,7 +25,11 @@ sqlx = { version = "0.9", default-features = false, features = [
     "tls-rustls-ring",
     "sqlite",
     "postgres",
+    "mysql",
+    "mysql-rsa",
 ] }
+# SQL Server (TDS 7.3+, SQL Server 2008 and later). sqlx has no SQL Server driver.
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls"] }
 
 # Errors, export and URLs
 url = "2.5"

@@ -7,6 +7,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
+### Added
+
+- Connect to MySQL 8 and MariaDB 10.6 or later from the connection form, a saved
+  profile, a pasted `mysql://` or `mariadb://` URL or the command line. Browse,
+  query, cancel, explain, edit the grid, import CSV, compare schemas and draw the
+  schema diagram as on PostgreSQL. Read-only mode runs every session as a
+  read-only transaction.
+- Connect to SQL Server 2008 or later and Azure SQL Database with a SQL Server
+  login, from the connection form, a saved profile, a pasted `sqlserver://` or
+  `mssql://` URL or the command line. Browse schemas, query, cancel, explain
+  with SHOWPLAN, edit the grid, import CSV, compare schemas and draw the schema
+  diagram. Read-only mode lets one SELECT through, checked by the server, and
+  rolls its transaction back.
+- Find and replace in the SQL editor with Ctrl+H (Cmd+Option+F on macOS) or
+  **Find and replace** in the command palette. Step through matches with a
+  match counter, search case-sensitively, replace one match at a time or all
+  of them in a single undoable step.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
@@ -125,7 +145,8 @@ First public version. Requires Rust 1.94 or newer to build from source.
   row copy as tab-separated values, streaming CSV export.
 - Status bar with row counts, affected rows and execution time.
 
-[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.1.0

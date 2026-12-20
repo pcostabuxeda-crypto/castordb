@@ -220,6 +220,12 @@ impl Palette {
                     Message::Format(crate::formatting::Action::Run),
                 );
                 command(
+                    "Find and replace",
+                    Icon::Search,
+                    crate::find::SHORTCUT,
+                    Message::Find(crate::find::Action::Open),
+                );
+                command(
                     if app.editor_expanded {
                         "Show results"
                     } else {

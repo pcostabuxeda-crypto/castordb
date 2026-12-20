@@ -1,5 +1,14 @@
 use castordb_core::edits::{Change, EditPlan, Fields};
-use castordb_core::{DatabaseDriver, QueryOptions, Row, TableRef, Value};
+use castordb_core::{DatabaseDriver, DriverKind, QueryOptions, Row, TableRef, Value};
+
+/// The first two rows of `from` by id, in the driver's dialect.
+fn first_two(kind: DriverKind, from: &str) -> String {
+    if kind == DriverKind::SqlServer {
+        format!("SELECT TOP 2 * FROM {from} ORDER BY id")
+    } else {
+        format!("SELECT * FROM {from} ORDER BY id LIMIT 2")
+    }
+}
 
 pub async fn exercise_read_only(
     driver: &dyn DatabaseDriver,
@@ -12,9 +21,12 @@ pub async fn exercise_read_only(
         schema,
     };
     let columns = driver.list_columns(&table).await?;
-    let name = table.sql_name();
+    let name = table.sql_name_for(driver.kind());
     let mut cursor = driver.execute(
-        format!("/* test */ WITH t AS (SELECT * FROM {name}) SELECT * FROM t ORDER BY id LIMIT 2;"),
+        format!(
+            "/* test */ WITH t AS (SELECT * FROM {name}) {};",
+            first_two(driver.kind(), "t")
+        ),
         QueryOptions::new(1),
     );
     let first = cursor.next_page().await?.ok_or(DbError::NotConnected)?;
@@ -51,7 +63,7 @@ pub async fn exercise_read_only(
 }
 
 async fn read(driver: &dyn DatabaseDriver, table: &TableRef) -> Vec<Row> {
-    let sql = format!("{} ORDER BY id LIMIT 2", table.preview_sql());
+    let sql = first_two(driver.kind(), &table.sql_name_for(driver.kind()));
     let mut cursor = driver.execute(sql, QueryOptions::new(10));
     cursor.next_page().await.unwrap().unwrap().rows
 }
@@ -95,6 +107,7 @@ pub async fn exercise_edits(driver: &dyn DatabaseDriver, schema: Option<String>)
     assert_eq!(read(driver, &table).await, saved);
 }
 
+#[allow(dead_code)] // The MySQL and SQL Server tests do not use it.
 /// Runs `sql` as written and after formatting it every way the editor can,
 /// and checks that each version returns the same columns and rows.
 pub async fn formatting_keeps_results(driver: &dyn DatabaseDriver, queries: &[&str]) {

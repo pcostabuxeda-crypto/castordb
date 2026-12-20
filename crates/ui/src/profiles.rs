@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use castordb_core::{ConnectionConfig, DriverKind, PostgresConfig, SslMode};
+use castordb_core::{ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SslMode};
 use serde::{Deserialize, Serialize};
 
 const APP_NAME: &str = "CastorDB";
@@ -58,6 +58,23 @@ pub enum Target {
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
     },
+    /// MySQL or MariaDB.
+    Mysql {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        #[serde(default, with = "SslModeDef")]
+        ssl_mode: SslMode,
+    },
+    Sqlserver {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        #[serde(default, with = "SslModeDef")]
+        ssl_mode: SslMode,
+    },
 }
 
 /// Serde mirror of the core's [`SslMode`] (the core has no serde dependency).
@@ -74,6 +91,8 @@ impl Profile {
         match self.target {
             Target::Sqlite { .. } => DriverKind::Sqlite,
             Target::Postgres { .. } => DriverKind::Postgres,
+            Target::Mysql { .. } => DriverKind::MySql,
+            Target::Sqlserver { .. } => DriverKind::SqlServer,
         }
     }
 
@@ -85,6 +104,20 @@ impl Profile {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string()),
             Target::Postgres {
+                host,
+                port,
+                database,
+                user,
+                ..
+            }
+            | Target::Mysql {
+                host,
+                port,
+                database,
+                user,
+                ..
+            }
+            | Target::Sqlserver {
                 host,
                 port,
                 database,
@@ -104,6 +137,34 @@ impl Profile {
                 user,
                 ssl_mode,
             } => ConnectionConfig::Postgres(PostgresConfig {
+                host: host.clone(),
+                port: *port,
+                database: database.clone(),
+                user: user.clone(),
+                password,
+                ssl_mode: *ssl_mode,
+            }),
+            Target::Mysql {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+            } => ConnectionConfig::MySql(MySqlConfig {
+                host: host.clone(),
+                port: *port,
+                database: database.clone(),
+                user: user.clone(),
+                password,
+                ssl_mode: *ssl_mode,
+            }),
+            Target::Sqlserver {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+            } => ConnectionConfig::SqlServer(SqlServerConfig {
                 host: host.clone(),
                 port: *port,
                 database: database.clone(),
@@ -262,6 +323,32 @@ mod tests {
                 },
                 save_password: true,
             },
+            Profile {
+                id: "c3".into(),
+                safety: Default::default(),
+                name: "Shop".into(),
+                target: Target::Mysql {
+                    host: "mysql.example.com".into(),
+                    port: 3306,
+                    database: "shop".into(),
+                    user: "root".into(),
+                    ssl_mode: SslMode::Prefer,
+                },
+                save_password: true,
+            },
+            Profile {
+                id: "c4".into(),
+                safety: Default::default(),
+                name: "Warehouse".into(),
+                target: Target::Sqlserver {
+                    host: "sql.example.com".into(),
+                    port: 1433,
+                    database: "warehouse".into(),
+                    user: "sa".into(),
+                    ssl_mode: SslMode::Require,
+                },
+                save_password: false,
+            },
         ]
     }
 
@@ -281,6 +368,16 @@ mod tests {
 
         let text = std::fs::read_to_string(store.path()).expect("read");
         assert!(text.contains("kind = \"postgres\""), "{text}");
+        assert!(text.contains("kind = \"mysql\""), "{text}");
+        assert_eq!(samples()[2].kind(), DriverKind::MySql);
+        assert_eq!(samples()[2].detail(), "root@mysql.example.com:3306/shop");
+        assert!(matches!(samples()[2].to_config(None), ConnectionConfig::MySql(_)));
+        assert!(text.contains("kind = \"sqlserver\""), "{text}");
+        assert_eq!(samples()[3].kind(), DriverKind::SqlServer);
+        assert!(matches!(
+            samples()[3].to_config(None),
+            ConnectionConfig::SqlServer(_)
+        ));
         assert!(text.contains("ssl_mode = \"require\""), "{text}");
         assert!(
             !text.lines().any(|line| line.trim_start().starts_with("password")),

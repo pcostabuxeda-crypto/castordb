@@ -51,6 +51,20 @@ pub fn view(busy: bool) -> Element<'static, Message> {
             (!busy).then_some(Message::NewPostgres)
         ),
         shortcut(
+            Icon::Database,
+            ui::ORANGE,
+            "Connect to MySQL",
+            "MySQL or MariaDB",
+            (!busy).then_some(Message::NewMySql)
+        ),
+        shortcut(
+            Icon::Database,
+            ui::BLUE,
+            "Connect to SQL Server",
+            "SQL Server or Azure SQL",
+            (!busy).then_some(Message::NewSqlServer)
+        ),
+        shortcut(
             Icon::Edit,
             ui::ORANGE,
             "Open SQL file",

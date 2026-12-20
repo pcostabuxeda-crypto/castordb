@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  Browse SQLite and PostgreSQL, run queries and export results on Windows, macOS and Linux.
+  Browse SQLite, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux.
 </p>
 
 <p align="center">
@@ -25,24 +25,24 @@
   &nbsp;
   <a href="https://castordb.dev">castordb.dev</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.2.0">v0.2.0 release notes</a>
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.3.0">v0.3.0 release notes</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">MIT license</a>
 </p>
 
 ## Download
 
-**CastorDB v0.2.0** is an early desktop release. Try the sample database first. SQL runs
+**CastorDB v0.3.0** is an early desktop release. Try the sample database first. SQL runs
 against the connected database and can change or delete data.
 
 | Download | Start CastorDB |
 | --- | --- |
-| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
-| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
-| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
+| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
+| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
+| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
 On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/SHA256SUMS).
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
 
@@ -78,7 +78,9 @@ with your OS and the step that failed. Please use sample data only.
 ## Features
 
 - **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
-  paste a URL or enter the host, port, database, user, password and SSL mode.
+  MySQL, MariaDB or SQL Server, paste a URL or enter the host, port, database, user, password and SSL mode.
+  SQL Server connections use a SQL Server login; Windows authentication and named
+  instances (`host\instance`) are not supported, so give the instance's port.
 - **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
@@ -91,7 +93,7 @@ with your OS and the step that failed. Please use sample data only.
   column names and types.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
-  Cancelling stops the row stream and requests server-side cancellation on PostgreSQL.
+  Cancelling stops the row stream and requests server-side cancellation on PostgreSQL, MySQL and SQL Server.
 - **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
   cells. A tinted background and italics distinguish `NULL` from text.
 - **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
@@ -102,11 +104,11 @@ with your OS and the step that failed. Please use sample data only.
   The whole file goes in one transaction: if a value does not fit, or you cancel, nothing is imported.
   Save the file as UTF-8 (in Excel, **CSV UTF-8**). Quoted values can contain separators, quotes and line breaks.
 
-Version 0.2.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
+Version 0.3.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
 
 ### Workspace
 
-The [Home tab](docs/assets/workspace-home.png) opens SQLite, PostgreSQL, the sample database
+The [Home tab](docs/assets/workspace-home.png) opens SQLite, PostgreSQL, MySQL, SQL Server, the sample database
 or a new SQL tab. Filter tables and views in the explorer, toggle the
 sidebar with **Ctrl/Cmd+B** and show or hide results with **Ctrl/Cmd+J**.
 
@@ -128,7 +130,7 @@ original JSON and **Copy** always copies the original value. Large or deeply nes
 documents open as plain text. Drag a header divider to resize a column, or double-click
 the divider to restore automatic widths.
 
-**Edit a table preview.** Open a SQLite or PostgreSQL table with a primary key in the
+**Edit a table preview.** Open a SQLite, PostgreSQL, MySQL or SQL Server table with a primary key in the
 explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.png).
 Use **Add row** or **Delete row** to stage inserts or deletions. **Revert** resets a field
 and **Undo** reverses a pending row change. On inserts, **Default** leaves the column out
@@ -139,7 +141,17 @@ Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the stateme
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
-### SQL formatter (unreleased)
+### Find and replace
+
+Press **Ctrl+H** (**Cmd+Option+F** on macOS) or run **Find and replace** from the
+command palette. A bar opens above the editor with the selected text as the search.
+Matches are highlighted in the editor and the selected one is shown in orange.
+Typing jumps to the first match, **Enter** or **Next** moves to the following one, and
+the bar counts the matches. **Aa** makes the search case-sensitive.
+**Replace** changes the selected match and moves on, and **Replace all** changes every
+match in one step that **Ctrl+Z** undoes. Press **Esc** to close the bar.
+
+### SQL formatter
 
 Choose **Format** in the editor toolbar, run **Format SQL** from the command
 palette or press **Shift+Alt+F** (**Shift+Option+F** on macOS). With text
@@ -156,7 +168,7 @@ JSON operators are kept exactly as written. Formatting is a single
 
 ![A query with a CTE, joins and a CASE expression after formatting, with the formatter options open](docs/assets/workspace-formatter.png)
 
-### Result grid layout and selection (unreleased)
+### Result grid layout and selection
 
 Drag a column header onto another to move it, or click it to sort. Right-click a
 header or cell to **Pin column**, which keeps it on the left beside the row
@@ -177,7 +189,7 @@ include column names. The same menu offers **Copy row as**, **Inspect** and
 
 ![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
 
-### Visual query plans (unreleased)
+### Visual query plans
 
 Select one statement or put the cursor inside it and choose **Explain** beside
 **Run**. For example, try this query on the sample database.
@@ -194,17 +206,18 @@ LIMIT 10;
 
 Expand a branch to see its child operations. Teal keys mark index access.
 Orange tables mark scans, which can be a good choice for small tables.
-PostgreSQL also shows estimated row counts and relative costs in planner units.
+PostgreSQL, MySQL and SQL Server also show estimated row counts and costs in planner units.
 Press **Esc** or **Close plan** to return to the previous results.
 
 CastorDB requests an estimated plan without running the statement. It uses
-`EXPLAIN QUERY PLAN` on SQLite and `EXPLAIN (FORMAT JSON)` on PostgreSQL.
+`EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN (FORMAT JSON)` on PostgreSQL,
+`EXPLAIN FORMAT=JSON` on MySQL and `SET SHOWPLAN_ALL ON` on SQL Server.
 Select a single `SELECT`, `WITH`, `VALUES`, `INSERT`, `UPDATE` or `DELETE` statement
 without adding your own `EXPLAIN` options.
 
 ![A customer scan and an indexed lookup of orders in the sample database](docs/assets/workspace-plan.png)
 
-### Column profile (unreleased)
+### Column profile
 
 Select a cell, open the inspector and choose **Profile column** to summarize that
 column. The panel shows how many rows were analyzed, distinct values, the share of
@@ -219,7 +232,7 @@ another column to profile it instead, or choose **Value** to go back to the cell
 
 ![Order value bands profiled in the inspector: 500 rows, 8 distinct values and 20% NULL](docs/assets/workspace-profile.png)
 
-### Multiple connections (unreleased)
+### Multiple connections
 
 With a database connected, click **+** beside **Connections** in the explorer.
 Open another database or choose a saved profile in the new workspace. Use the
@@ -232,7 +245,7 @@ unsaved SQL. CastorDB asks about those tabs before closing a workspace or the wi
 
 ![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
 
-### Connection safety (unreleased)
+### Connection safety
 
 Open **Connection settings** in the sidebar. Choose **Development**, **Staging**
 or **Production** and optionally enter a hex color such as `#87BBFF`. Selecting
@@ -241,10 +254,12 @@ settings. Click **Connect** to apply them. The sidebar and status bar show the
 live environment and access mode even while you edit the form.
 
 In read-only mode, run one `SELECT`, `WITH` or `VALUES` statement at a time.
-PostgreSQL also accepts `SHOW` and `TABLE`. Browsing and exports stay available.
+PostgreSQL and MySQL also accept `SHOW` and `TABLE`. Browsing and exports stay available.
 CastorDB disables grid edits and CSV imports, opens SQLite files read-only with
 [`query_only`](https://www.sqlite.org/pragma.html#pragma_query_only) enabled and
-runs PostgreSQL queries in [read-only transactions](https://www.postgresql.org/docs/17/sql-set-transaction.html).
+runs PostgreSQL and MySQL queries in [read-only transactions](https://www.postgresql.org/docs/17/sql-set-transaction.html).
+SQL Server has no read-only session, so CastorDB asks the server to compile the
+query first, runs it only if it is a single `SELECT` and rolls its transaction back.
 
 On writable connections, the editor asks before running SQL containing operations
 such as `DELETE`, `UPDATE`, `DROP` or `TRUNCATE`. Cancel with **Esc**. This warning
@@ -255,7 +270,7 @@ reuse its protections.
 
 ![Production connection in read-only mode with sample products](docs/assets/workspace-safety.png)
 
-### Compare schemas (unreleased)
+### Compare schemas
 
 Connect two workspaces and choose **Compare schemas** in the top bar. Pick a
 **Baseline** and a **Target**. Green additions exist only in the target. Red
@@ -270,14 +285,14 @@ The comparison only reads metadata visible to each connection. Permissions
 can affect the results. It checks tables, columns, declared types, nullability,
 primary key membership and visible foreign key column pairs. It skips data,
 views, indexes, defaults, constraint names and key order. A whole table added
-or removed counts once. When comparing engines, SQLite `main` maps to PostgreSQL
-`public` and types keep their native names.
+or removed counts once. When comparing engines, SQLite `main` and the MySQL database map to
+PostgreSQL `public` and types keep their native names.
 
 ![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
 
-### Schema diagram (unreleased)
+### Schema diagram
 
-Open **Schema diagram** in Explorer with a SQLite or PostgreSQL connection.
+Open **Schema diagram** in Explorer with any connection.
 Find a table by name or click its card to highlight foreign keys. Drag cards to
 rearrange them, drag the background to pan, and scroll to zoom. **Export SVG**
 saves the full layout, including tables outside the viewport. The diagram
@@ -315,12 +330,13 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 | Run the entire script | **F5** or **Ctrl+Shift+Enter** |
 | Format the selection or the whole script | **Shift+Alt+F** (**Shift+Option+F** on macOS) |
 | Undo / redo in the editor | **Ctrl+Z** / **Ctrl+Y** or **Ctrl+Shift+Z** |
+| Find and replace in the editor | **Ctrl+H** (**Cmd+Option+F** on macOS) |
 | Cancel a running query | **Esc** |
 | Copy the selected cells, rows or ranges | **Ctrl+C** |
 | Extend or add to the result selection | **Shift+click** / **Ctrl+click** |
 | Close the result context menu | **Esc** |
 
-## Result charts (unreleased)
+## Result charts
 
 Try this query in the sample database, then choose **Chart** in the results toolbar.
 
@@ -353,13 +369,14 @@ Install stable Rust 1.94 or newer and a C compiler for the bundled SQLite librar
 | Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
 ```sh
-git clone --branch v0.2.0 https://github.com/pcostabuxeda-crypto/castordb.git
+git clone --branch v0.3.0 https://github.com/pcostabuxeda-crypto/castordb.git
 cd castordb
 cargo run --release --locked -p castordb-ui
 ```
 
 The executable is in `target/release/`. You can also launch it with a SQLite file or a
-PostgreSQL URL, for example `castordb shop.db` or `castordb postgres://localhost/shop`.
+PostgreSQL, MySQL or SQL Server URL, for example `castordb shop.db` or
+`castordb sqlserver://sa@localhost/shop`.
 
 ## Contributing
 
@@ -395,6 +412,8 @@ crates/
       driver/mod.rs        DatabaseDriver trait + connect()
       driver/sqlite.rs     SQLite driver
       driver/postgres.rs   PostgreSQL driver
+      driver/mysql.rs      MySQL and MariaDB driver
+      driver/sqlserver.rs  SQL Server driver (TDS via tiberius)
       query.rs             QueryCursor (paged, cancellable) + generic row pump
       export.rs            streaming CSV, JSON and JSON Lines export
       import.rs            CSV sniffing, preview and transactional import
@@ -404,6 +423,8 @@ crates/
     tests/sqlite.rs        end-to-end tests (SQLite)
     tests/import.rs        CSV import into SQLite: types, mapping, rollback
     tests/postgres.rs      end-to-end tests (PostgreSQL, opt-in)
+    tests/mysql.rs         end-to-end tests (MySQL and MariaDB, opt-in)
+    tests/sqlserver.rs     end-to-end tests (SQL Server, opt-in)
     tests/sample.rs        sample database content and integrity
   ui/                      castordb-ui: Iced front-end, binary `castordb`
     src/
@@ -433,6 +454,22 @@ PostgreSQL tests skip when `CASTORDB_PG_URL` is unset. To run them with Docker i
 docker run -d --name castordb-pg -e POSTGRES_PASSWORD=castordb -e POSTGRES_DB=castordb_test \
     -p 127.0.0.1:55432:5432 postgres:17-alpine
 CASTORDB_PG_URL=postgres://postgres:castordb@127.0.0.1:55432/castordb_test cargo test --workspace --locked
+```
+
+MySQL tests skip when `CASTORDB_MYSQL_URL` is unset. They also run against MariaDB:
+
+```sh
+docker run -d --name castordb-mysql -e MYSQL_ROOT_PASSWORD=castordb -e MYSQL_DATABASE=castordb_test \
+    -p 127.0.0.1:53306:3306 mysql:8
+CASTORDB_MYSQL_URL=mysql://root:castordb@127.0.0.1:53306/castordb_test cargo test --workspace --locked
+```
+
+SQL Server tests skip when `CASTORDB_MSSQL_URL` is unset:
+
+```sh
+docker run -d --name castordb-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Castor_db1 \
+    -p 127.0.0.1:51433:1433 mcr.microsoft.com/mssql/server:2022-latest
+CASTORDB_MSSQL_URL=sqlserver://sa:Castor_db1@127.0.0.1:51433/master cargo test --workspace --locked
 ```
 
 The optional keychain test uses your real OS credential store. Run it explicitly with

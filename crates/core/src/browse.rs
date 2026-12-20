@@ -1,6 +1,5 @@
 //! Build a preview from explorer metadata only. Never wrap or replay editor SQL.
 
-use crate::types::quote_identifier;
 use crate::{ColumnMeta, DriverKind, TableRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -88,17 +87,25 @@ impl Browse {
         let name = |i: usize| {
             columns
                 .get(i)
-                .map(|c| quote_identifier(&c.name))
+                .map(|c| kind.quote(&c.name))
                 .ok_or("Column no longer available")
         };
         let contains = |field: &str, value: &str| {
             let function = match kind {
                 DriverKind::Sqlite => "instr",
                 DriverKind::Postgres => "strpos",
+                DriverKind::MySql => {
+                    return format!(
+                        "instr(lower(CAST({field} AS CHAR CHARACTER SET utf8mb4)), lower({value})) > 0"
+                    )
+                }
+                DriverKind::SqlServer => {
+                    return format!("CHARINDEX(lower({value}), lower(CAST({field} AS NVARCHAR(MAX)))) > 0")
+                }
             };
             format!("{function}(lower(CAST({field} AS TEXT)), lower({value})) > 0")
         };
-        let mut sql = table.preview_sql();
+        let mut sql = format!("SELECT * FROM {}", table.sql_name_for(kind));
         let mut predicates = Vec::new();
         if let Some(i) = self.column {
             let field = name(i)?;
@@ -118,7 +125,7 @@ impl Browse {
             let value = literal(kind, &self.search)?;
             let terms = columns
                 .iter()
-                .map(|column| contains(&quote_identifier(&column.name), &value))
+                .map(|column| contains(&kind.quote(&column.name), &value))
                 .collect::<Vec<_>>();
             if terms.is_empty() {
                 return Err("No columns to search");
@@ -133,6 +140,7 @@ impl Browse {
             let direction = if sort.descending { "DESC" } else { "ASC" };
             sql.push_str(&format!("\nORDER BY {} {direction}", name(sort.column)?));
         }
+        TableRef::append_window(&mut sql, kind);
         Ok(sql)
     }
 }
@@ -145,7 +153,14 @@ pub(crate) fn literal(kind: DriverKind, input: &str) -> Result<String, &'static 
     }
     let quoted = input.replace('\'', "''");
     Ok(match kind {
+        // Hex avoids dependence on the server's NO_BACKSLASH_ESCAPES mode.
+        DriverKind::MySql => format!(
+            "CONVERT(X'{}' USING utf8mb4)",
+            &crate::types::hex(input.as_bytes())[2..]
+        ),
         DriverKind::Sqlite => format!("'{quoted}'"),
+        // T-SQL has no backslash escapes; N keeps non-Latin text intact.
+        DriverKind::SqlServer => format!("N'{quoted}'"),
         DriverKind::Postgres => format!("E'{}'", quoted.replace('\\', "\\\\")),
     })
 }

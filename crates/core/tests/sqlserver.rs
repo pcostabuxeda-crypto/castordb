@@ -1,0 +1,494 @@
+//! End-to-end tests of the SQL Server driver.
+//!
+//! They need a server and are skipped unless `CASTORDB_MSSQL_URL` is set, e.g.:
+//!
+//! ```sh
+//! docker run -d --name castordb-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Castor_db1 \
+//!     -p 127.0.0.1:51433:1433 mcr.microsoft.com/mssql/server:2022-latest
+//! CASTORDB_MSSQL_URL=sqlserver://sa:Castor_db1@127.0.0.1:51433/master cargo test -p castordb-core
+//! ```
+//!
+//! The login must be able to create databases: each test works in its own
+//! database, so tests can run in parallel.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use castordb_core::{
+    connect, ConnectionConfig, DatabaseDriver, DbError, DriverKind, Page, QueryOptions, SqlServerConfig,
+    TableKind, TableRef, Value,
+};
+
+const ROWS: i64 = 1234;
+
+mod common;
+
+fn mssql_url() -> Option<String> {
+    std::env::var("CASTORDB_MSSQL_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+}
+
+/// Returns the server URL, or skips the test when none is configured.
+macro_rules! require_mssql {
+    () => {
+        match mssql_url() {
+            Some(url) => url,
+            None => {
+                eprintln!("skipped: set CASTORDB_MSSQL_URL to run SQL Server tests");
+                return;
+            }
+        }
+    };
+}
+
+fn config(url: &str, database: &str) -> SqlServerConfig {
+    let mut config =
+        SqlServerConfig::from_url(url).expect("CASTORDB_MSSQL_URL must be a valid sqlserver:// URL");
+    config.database = database.into();
+    config
+}
+
+async fn run_all(
+    driver: &Arc<dyn DatabaseDriver>,
+    sql: &str,
+    page_size: usize,
+) -> Result<Vec<Page>, DbError> {
+    let mut cursor = driver.execute(sql.to_owned(), QueryOptions::new(page_size));
+    let mut pages = Vec::new();
+    while let Some(page) = cursor.next_page().await? {
+        pages.push(page);
+    }
+    Ok(pages)
+}
+
+/// Recreates `database` with a `dbo.people` table (ROWS rows covering the
+/// common types) and a view, and returns a driver connected to it.
+async fn fixture(url: &str, database: &str) -> Arc<dyn DatabaseDriver> {
+    let admin = connect(&ConnectionConfig::SqlServer(config(url, "master")))
+        .await
+        .expect("connect");
+    let recreate = format!(
+        "IF DB_ID('{database}') IS NOT NULL BEGIN \
+           ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{database}]; \
+         END; CREATE DATABASE [{database}]"
+    );
+    run_all(&admin, &recreate, 10).await.expect("create database");
+    admin.close().await;
+    let driver = connect(&ConnectionConfig::SqlServer(config(url, database)))
+        .await
+        .expect("connect");
+    run_all(
+        &driver,
+        "CREATE TABLE people (
+             id INT PRIMARY KEY,
+             name NVARCHAR(100) NOT NULL,
+             score DECIMAL(10, 2),
+             active BIT,
+             ratio FLOAT,
+             small SMALLINT,
+             avatar VARBINARY(16),
+             created_at DATETIME2(0),
+             big BIGINT,
+             born DATE,
+             uid UNIQUEIDENTIFIER
+         )",
+        10,
+    )
+    .await
+    .expect("create table");
+    // CREATE VIEW must be alone in its batch.
+    run_all(
+        &driver,
+        "CREATE VIEW top_people AS SELECT * FROM people WHERE score > 100",
+        10,
+    )
+    .await
+    .expect("create view");
+    let digits = format!(
+        "({})",
+        (0..10)
+            .map(|d| format!("SELECT {d} AS d"))
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ")
+    );
+    let insert = format!(
+        "INSERT INTO people
+         SELECT n, CONCAT('person ', n), n * 0.5, CASE WHEN n % 2 = 0 THEN 1 ELSE 0 END, n / 4.0, n % 100,
+                CASE WHEN n = 1 THEN 0xCAFE END,
+                DATEADD(HOUR, n, CAST('2026-01-01' AS DATETIME2(0))),
+                CASE WHEN n = 1 THEN 9223372036854775807 ELSE n END,
+                DATEADD(DAY, n, CAST('2000-01-01' AS DATE)),
+                CASE WHEN n = 1 THEN '6F9619FF-8B86-D011-B42D-00C04FC964FF' END
+         FROM (SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 1 AS n
+               FROM {digits} a, {digits} b, {digits} c, {digits} e) g
+         WHERE n <= {ROWS}"
+    );
+    let pages = run_all(&driver, &insert, 100).await.expect("insert");
+    assert_eq!(pages.last().expect("last page").rows_affected, Some(ROWS as u64));
+    driver
+}
+
+fn people() -> TableRef {
+    TableRef {
+        schema: Some("dbo".into()),
+        name: "people".into(),
+    }
+}
+
+#[tokio::test]
+async fn introspection_lists_tables_views_and_columns() {
+    let driver = fixture(&require_mssql!(), "castor_intro").await;
+    let tables = driver.list_tables().await.expect("tables");
+    let found: Vec<_> = tables
+        .iter()
+        .map(|t| (t.table.schema.as_deref(), t.table.name.as_str(), t.kind))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Some("dbo"), "people", TableKind::Table),
+            (Some("dbo"), "top_people", TableKind::View)
+        ]
+    );
+    let columns = driver.list_columns(&people()).await.expect("columns");
+    assert_eq!(columns.len(), 11);
+    assert!(columns[0].primary_key && !columns[0].nullable);
+    assert_eq!(columns[1].data_type, "nvarchar(100)");
+    assert_eq!(columns[2].data_type, "decimal(10,2)");
+    assert!(columns[2].nullable && !columns[2].primary_key);
+}
+
+#[tokio::test]
+async fn results_arrive_in_pages_with_decoded_types() {
+    let driver = fixture(&require_mssql!(), "castor_pages").await;
+    let pages = run_all(&driver, "SELECT * FROM people ORDER BY id", 500)
+        .await
+        .expect("run");
+    assert_eq!(pages.len(), 3);
+    assert_eq!(pages.iter().map(|p| p.rows.len()).sum::<usize>(), ROWS as usize);
+    let types: Vec<_> = pages[0].columns.iter().map(|c| c.type_name.as_str()).collect();
+    assert_eq!(&types[..3], ["int", "nvarchar", "decimal"]);
+    let first = &pages[0].rows[0];
+    assert_eq!(first[0], Value::Int(1));
+    assert_eq!(first[1], Value::Text("person 1".into()));
+    assert_eq!(first[2], Value::Text("0.50".into()));
+    assert_eq!(first[3], Value::Bool(false));
+    assert_eq!(first[4], Value::Float(0.25));
+    assert_eq!(first[5], Value::Int(1));
+    assert_eq!(first[6], Value::Bytes(vec![0xca, 0xfe]));
+    assert_eq!(first[7], Value::Text("2026-01-01 01:00:00".into()));
+    assert_eq!(first[8], Value::Int(i64::MAX));
+    assert_eq!(first[9], Value::Text("2000-01-02".into()));
+    assert_eq!(
+        first[10],
+        Value::Text("6F9619FF-8B86-D011-B42D-00C04FC964FF".into())
+    );
+    assert_eq!(pages[0].rows[1][6], Value::Null);
+    assert!(pages.last().expect("last").done);
+
+    // The count is the last statement's: TDS row counts are only read through @@ROWCOUNT.
+    let pages = run_all(
+        &driver,
+        "UPDATE people SET small = 0 WHERE id <= 10; DELETE FROM people WHERE id = 1",
+        10,
+    )
+    .await
+    .expect("dml");
+    assert_eq!(pages.last().expect("last").rows_affected, Some(1));
+    let empty = run_all(&driver, "SELECT id, name FROM people WHERE id < 0", 10)
+        .await
+        .expect("empty");
+    assert_eq!(empty[0].columns.len(), 2);
+    assert!(empty[0].rows.is_empty());
+    let error = run_all(&driver, "SELECT * FROM missing_table", 10)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("Invalid object name"), "{error}");
+    // Later result sets are read but not shown; variables live for the batch.
+    let pages = run_all(
+        &driver,
+        "DECLARE @n INT = 7; SELECT @n AS n; SELECT 2 AS other",
+        10,
+    )
+    .await
+    .expect("batch");
+    assert_eq!(pages[0].rows, [vec![Value::Int(7)]]);
+}
+
+#[tokio::test]
+async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
+    let Some(url) = mssql_url() else { return Ok(()) };
+    let _writer = fixture(&url, "castor_safe").await;
+    let config = ConnectionConfig::SqlServer(config(&url, "castor_safe"));
+    let driver = castordb_core::driver::connect_with_access(&config, true).await?;
+    assert_eq!(
+        run_all(&driver, "SELECT 1", 10).await?[0].rows,
+        [vec![Value::Int(1)]]
+    );
+    // One statement to our lexer, two (or a write) to the server.
+    for sql in [
+        "SELECT 1 COMMIT",
+        "SELECT name INTO copied FROM people",
+        "SELECT 1 DELETE FROM people",
+    ] {
+        let error = run_all(&driver, sql, 10).await.unwrap_err();
+        assert!(matches!(error, DbError::ReadOnly), "{sql}: {error}");
+    }
+    common::exercise_read_only(driver.as_ref(), Some("dbo".into())).await
+}
+
+#[tokio::test]
+async fn transactional_grid_edits() {
+    let driver = fixture(&require_mssql!(), "castor_edit").await;
+    common::exercise_edits(driver.as_ref(), Some("dbo".into())).await;
+}
+
+#[tokio::test]
+async fn browse_uses_typed_predicates_and_literal_search() {
+    use castordb_core::browse::{Browse, Operator, Sort};
+    let driver = fixture(&require_mssql!(), "castor_browse").await;
+    let page = run_all(&driver, "SELECT TOP 1 * FROM people", 500).await.unwrap();
+    let mut view = Browse {
+        search: "PERSON 12".into(),
+        column: Some(2),
+        operator: Operator::Greater,
+        value: "615".into(),
+        sort: Some(Sort {
+            column: 0,
+            descending: true,
+        }),
+    };
+    let sql = |v: &Browse| v.sql(&people(), DriverKind::SqlServer, &page[0].columns).unwrap();
+    let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
+    assert_eq!(pages[0].rows.len(), 4);
+    assert_eq!(pages[0].rows[0][0], Value::Int(1234));
+    view.search = "' OR 1=1 --".into();
+    assert!(run_all(&driver, &sql(&view), 500).await.unwrap()[0]
+        .rows
+        .is_empty());
+    let preview = people().preview_sql_for(DriverKind::SqlServer);
+    let rows: usize = run_all(&driver, &preview, 500)
+        .await
+        .unwrap()
+        .iter()
+        .map(|p| p.rows.len())
+        .sum();
+    assert_eq!(rows, ROWS as usize);
+}
+
+#[tokio::test]
+async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbError> {
+    use castordb_core::plan::Access;
+    let Some(url) = mssql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_explain").await;
+    let plan = driver.explain("SELECT * FROM people WHERE id = 1").await?;
+    assert!(plan.iter().any(|step| step.access == Access::Index), "{plan:?}");
+    assert!(plan[0].cost.is_some() && plan[0].rows.is_some());
+    let plan = driver.explain("SELECT * FROM people WHERE name = N'x'").await?;
+    assert!(plan.iter().any(|step| step.access == Access::Scan), "{plan:?}");
+    driver.explain("DELETE FROM people").await?;
+    assert!(driver.explain("SELECT 1; DELETE FROM people").await.is_err());
+    let pages = run_all(&driver, "SELECT COUNT(*) FROM people", 10).await?;
+    assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
+    Ok(())
+}
+
+#[tokio::test]
+async fn schema_and_compare_follow_foreign_keys() -> Result<(), DbError> {
+    use castordb_core::schema::compare::{compare, Kind};
+    let Some(url) = mssql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_compare").await;
+    let before = driver.schema().await?;
+    run_all(
+        &driver,
+        "ALTER TABLE people ADD manager_id INT REFERENCES people(id); \
+         ALTER TABLE people ALTER COLUMN name NVARCHAR(100) NULL",
+        10,
+    )
+    .await?;
+    let after = driver.schema().await?;
+    let changes = compare((&before, driver.kind()), (&after, driver.kind()));
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert_eq!(changes[0].kind(), Kind::Added);
+    assert!(changes[0]
+        .after
+        .as_deref()
+        .is_some_and(|s| s.contains("dbo.people.id")));
+    assert_eq!(changes[1].kind(), Kind::Changed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrong_password_is_reported() {
+    let url = require_mssql!();
+    let mut bad = config(&url, "master");
+    bad.password = Some("definitely-wrong".into());
+    let error = connect(&ConnectionConfig::SqlServer(bad))
+        .await
+        .err()
+        .expect("must fail");
+    let message = error.to_string();
+    assert!(message.contains("Login failed"), "{message}");
+    assert!(!message.contains("definitely-wrong"));
+}
+
+#[tokio::test]
+async fn cancel_stops_the_query_on_the_server() {
+    let driver = fixture(&require_mssql!(), "castor_cancel").await;
+    let marker = "castordb_cancel_test";
+    let options = QueryOptions::new(100);
+    let cancel = options.cancel.clone();
+    let mut cursor = driver.execute(format!("WAITFOR DELAY '00:00:30'; SELECT '{marker}'"), options);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let started = Instant::now();
+    cancel.cancel();
+    let result = cursor.next_page().await;
+    assert!(matches!(result, Err(DbError::Cancelled)), "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(1));
+
+    // The attention must stop the server-side batch well before 30 s.
+    let probe = format!(
+        "SELECT COUNT(*) FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t \
+         WHERE t.text LIKE '%{marker}''%' AND r.session_id <> @@SPID"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let pages = run_all(&driver, &probe, 10).await.expect("probe");
+        if pages[0].rows[0][0] == Value::Int(0) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "server batch still running");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// CSV import inserts every row in one transaction: a new table gets the
+/// detected types, and a row the server rejects rolls back every row.
+#[tokio::test]
+async fn csv_import_inserts_rows_and_rolls_back_on_error() {
+    use castordb_core::import::{self, ImportColumn, ImportPlan};
+    use tokio_util::sync::CancellationToken;
+
+    let driver = fixture(&require_mssql!(), "castor_csv").await;
+    run_all(
+        &driver,
+        "CREATE TABLE scores (who NVARCHAR(100) NOT NULL, points INT, CONSTRAINT points_check CHECK (points < 5000))",
+        10,
+    )
+    .await
+    .expect("setup");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let csv = dir.path().join("people.csv");
+    let mut text = String::from("id;name;score;active;born;note\n");
+    for n in 1..=ROWS {
+        text.push_str(&format!(
+            "{n};\"person \"\"{n}\"\"\";{n}.5;{};2000-01-{:02};\n",
+            n % 2 == 0,
+            n % 28 + 1
+        ));
+    }
+    std::fs::write(&csv, &text).expect("write csv");
+    let preview = import::preview(&csv, None).expect("preview");
+    let plan = ImportPlan {
+        path: csv.clone(),
+        delimiter: preview.delimiter,
+        has_header: preview.has_header,
+        table: TableRef {
+            schema: Some("dbo".into()),
+            name: "Imported".into(),
+        },
+        create: true,
+        columns: (0..preview.headers.len())
+            .map(|source| ImportColumn {
+                source,
+                name: preview.headers[source].clone(),
+                kind: preview.types[source],
+            })
+            .collect(),
+    };
+    let rows = import::import_csv(
+        Arc::clone(&driver),
+        plan.clone(),
+        CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .expect("import");
+    assert_eq!(rows, ROWS as u64);
+    let pages = run_all(
+        &driver,
+        "SELECT COUNT(*), SUM(CAST(active AS INT)), MIN(name), COUNT(note), MAX(born) FROM [Imported]",
+        10,
+    )
+    .await
+    .expect("check");
+    assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
+    assert_eq!(pages[0].rows[0][1], Value::Int(ROWS / 2));
+    assert_eq!(pages[0].rows[0][2], Value::Text("person \"1\"".into()));
+    assert_eq!(pages[0].rows[0][4], Value::Text("2000-01-28".into()));
+
+    // Existing table, two mapped columns; the last row breaks the CHECK.
+    std::fs::write(&csv, format!("{text}5000;late;1.5;true;2000-01-01;\n")).expect("write csv");
+    let into_scores = ImportPlan {
+        table: TableRef {
+            schema: Some("dbo".into()),
+            name: "scores".into(),
+        },
+        create: false,
+        columns: vec![
+            ImportColumn {
+                source: 1,
+                name: "who".into(),
+                kind: import::ColumnType::Text,
+            },
+            ImportColumn {
+                source: 0,
+                name: "points".into(),
+                kind: import::ColumnType::Integer,
+            },
+        ],
+        ..plan
+    };
+    let error = import::import_csv(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
+        .await
+        .expect_err("check violation");
+    assert!(error.to_string().contains("points_check"), "{error}");
+    let left = run_all(&driver, "SELECT COUNT(*) FROM scores", 10)
+        .await
+        .expect("count");
+    assert_eq!(left[0].rows[0], [Value::Int(0)]);
+
+    // A failed import into a new table leaves no table behind.
+    let failed = ImportPlan {
+        table: TableRef {
+            schema: Some("dbo".into()),
+            name: "half".into(),
+        },
+        create: true,
+        columns: vec![ImportColumn {
+            source: 0,
+            name: "points".into(),
+            kind: import::ColumnType::Boolean,
+        }],
+        ..into_scores_plan(&csv)
+    };
+    assert!(
+        import::import_csv(Arc::clone(&driver), failed, CancellationToken::new(), |_| {})
+            .await
+            .is_err()
+    );
+    let tables = driver.list_tables().await.expect("tables");
+    assert!(!tables.iter().any(|t| t.table.name == "half"));
+}
+
+fn into_scores_plan(csv: &std::path::Path) -> castordb_core::import::ImportPlan {
+    castordb_core::import::ImportPlan {
+        path: csv.to_path_buf(),
+        delimiter: b';',
+        has_header: true,
+        table: people(),
+        create: false,
+        columns: Vec::new(),
+    }
+}

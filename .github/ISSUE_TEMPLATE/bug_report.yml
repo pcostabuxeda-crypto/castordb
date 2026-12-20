@@ -37,7 +37,7 @@ body:
     attributes:
       label: CastorDB version
       description: A release tag, or the commit if you built from source.
-      placeholder: v0.2.0
+      placeholder: v0.3.0
     validations:
       required: true
   - type: dropdown

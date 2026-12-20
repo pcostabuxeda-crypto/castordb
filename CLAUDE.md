@@ -1,6 +1,6 @@
 # CastorDB: instructions for Claude Code
 
-Lightweight desktop SQL client in pure Rust (Iced + tokio + sqlx) for SQLite and PostgreSQL.
+Lightweight desktop SQL client in pure Rust (Iced + tokio + sqlx) for SQLite, PostgreSQL, MySQL/MariaDB and SQL Server.
 `CONTRIBUTING.md` is the source of truth for the workflow; this file is the short version plus
 what an assistant needs to know. Answer contributors in their own language; everything written
 into the repository (code, comments, docs, commits, UI text) is in English.
@@ -22,7 +22,7 @@ into the repository (code, comments, docs, commits, UI text) is in English.
 ```sh
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                       # PostgreSQL tests skip without CASTORDB_PG_URL
+cargo test --workspace                       # server tests skip without CASTORDB_PG_URL/MYSQL_URL/MSSQL_URL
 cargo run -p castordb-ui                     # the app (castordb <file.db> or <postgres://...> also work)
 ```
 

@@ -7,27 +7,49 @@ use castordb_core::sql::{tokenize, LexState, TokenKind};
 use iced::advanced::text::highlighter::{self, Format};
 use iced::{color, Color, Font, Theme};
 
+/// The find bar's search, so matches stay visible while the editor has no
+/// focus (Iced only draws the selection of a focused editor).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Search {
+    pub query: String,
+    pub case_sensitive: bool,
+    /// Line and byte column where the selected match starts.
+    pub current: Option<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mark {
+    Token(TokenKind),
+    Match,
+    Current,
+}
+
 /// Incremental highlighter: remembers the lexer state at the start of each
 /// line, so editing line N only re-lexes from line N onwards.
 pub struct SqlHighlighter {
     /// `line_states[i]` is the state at the start of line `i`.
     line_states: Vec<LexState>,
     current_line: usize,
+    search: Search,
 }
 
 impl highlighter::Highlighter for SqlHighlighter {
-    type Settings = ();
-    type Highlight = TokenKind;
-    type Iterator<'a> = std::vec::IntoIter<(Range<usize>, TokenKind)>;
+    type Settings = Search;
+    type Highlight = Mark;
+    type Iterator<'a> = std::vec::IntoIter<(Range<usize>, Mark)>;
 
-    fn new(_settings: &Self::Settings) -> Self {
+    fn new(search: &Self::Settings) -> Self {
         Self {
             line_states: vec![LexState::Normal],
             current_line: 0,
+            search: search.clone(),
         }
     }
 
-    fn update(&mut self, _new_settings: &Self::Settings) {}
+    fn update(&mut self, search: &Self::Settings) {
+        self.search = search.clone();
+        self.change_line(0);
+    }
 
     fn change_line(&mut self, line: usize) {
         let line = line.min(self.line_states.len().saturating_sub(1));
@@ -41,10 +63,20 @@ impl highlighter::Highlighter for SqlHighlighter {
             .get(self.current_line)
             .cloned()
             .unwrap_or_default();
-        let tokens: Vec<_> = tokenize(line, &mut state)
+        let mut tokens: Vec<_> = tokenize(line, &mut state)
             .into_iter()
-            .map(|token| (token.range, token.kind))
+            .map(|token| (token.range, Mark::Token(token.kind)))
             .collect();
+        // Later spans win, so matches are drawn over the token colours.
+        let search = &self.search;
+        for found in crate::find::matches(line, &search.query, search.case_sensitive) {
+            let mark = if search.current == Some((self.current_line, found.start)) {
+                Mark::Current
+            } else {
+                Mark::Match
+            };
+            tokens.push((found, mark));
+        }
         self.line_states.truncate(self.current_line + 1);
         self.line_states.push(state);
         self.current_line += 1;
@@ -57,9 +89,27 @@ impl highlighter::Highlighter for SqlHighlighter {
 }
 
 /// Colours for each token kind, tuned for both light and dark themes.
-pub fn format(kind: &TokenKind, theme: &Theme) -> Format<Font> {
+pub fn format(mark: &Mark, theme: &Theme) -> Format<Font> {
     let dark = theme.extended_palette().is_dark;
     let pick = |on_dark: Color, on_light: Color| Some(if dark { on_dark } else { on_light });
+    let kind = match mark {
+        Mark::Token(kind) => kind,
+        Mark::Match => {
+            return Format {
+                color: pick(color!(0xe5c07b), color!(0x9a6700)),
+                font: None,
+            }
+        }
+        Mark::Current => {
+            return Format {
+                color: pick(color!(0xff8f3f), color!(0xc2410c)),
+                font: Some(Font {
+                    weight: iced::font::Weight::Bold,
+                    ..Font::MONOSPACE
+                }),
+            }
+        }
+    };
     let color = match kind {
         TokenKind::Keyword => pick(color!(0x569cd6), color!(0x0000ff)),
         TokenKind::Type => pick(color!(0x4ec9b0), color!(0x267f99)),
@@ -79,12 +129,18 @@ mod tests {
     use iced::advanced::text::highlighter::Highlighter as _;
 
     fn kinds(highlighter: &mut SqlHighlighter, line: &str) -> Vec<TokenKind> {
-        highlighter.highlight_line(line).map(|(_, kind)| kind).collect()
+        highlighter
+            .highlight_line(line)
+            .filter_map(|(_, mark)| match mark {
+                Mark::Token(kind) => Some(kind),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
     fn carries_block_comments_across_lines_and_reacts_to_edits() {
-        let mut h = SqlHighlighter::new(&());
+        let mut h = SqlHighlighter::new(&Search::default());
         assert_eq!(
             kinds(&mut h, "select 1 /* open"),
             [TokenKind::Keyword, TokenKind::Number, TokenKind::Comment]
@@ -102,5 +158,27 @@ mod tests {
             [TokenKind::Keyword, TokenKind::Number, TokenKind::Comment]
         );
         assert_eq!(kinds(&mut h, "still inside */ from")[0], TokenKind::Identifier);
+    }
+
+    #[test]
+    fn marks_matches_and_the_current_one_and_relexes_on_a_new_search() {
+        let marks = |h: &mut SqlHighlighter, line: &str| -> Vec<(Range<usize>, Mark)> {
+            h.highlight_line(line)
+                .filter(|(_, mark)| !matches!(mark, Mark::Token(_)))
+                .collect()
+        };
+        let mut h = SqlHighlighter::new(&Search::default());
+        assert!(marks(&mut h, "select id from t").is_empty());
+        h.update(&Search {
+            query: "ID".into(),
+            case_sensitive: false,
+            current: Some((1, 7)),
+        });
+        assert_eq!(h.current_line(), 0);
+        assert_eq!(marks(&mut h, "select id from t"), [(7..9, Mark::Match)]);
+        assert_eq!(
+            marks(&mut h, "select id, id"),
+            [(7..9, Mark::Current), (11..13, Mark::Match)]
+        );
     }
 }

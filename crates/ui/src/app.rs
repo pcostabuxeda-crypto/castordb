@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
 use castordb_core::sample::SAMPLE_FILE_NAME;
-use castordb_core::{ExportFormat, PostgresConfig};
+use castordb_core::{ExportFormat, MySqlConfig, PostgresConfig, SqlServerConfig};
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
@@ -61,6 +61,8 @@ pub enum Message {
     OpenFile,
     FilePicked(Option<PathBuf>),
     NewPostgres,
+    NewMySql,
+    NewSqlServer,
     Home,
     ToggleSidebar,
     ToggleEditor,
@@ -124,6 +126,7 @@ pub enum Message {
     Undo,
     Redo,
     Format(formatting::Action),
+    Find(crate::find::Action),
     Complete(Completion),
     Run(RunScope),
     ConfirmRun,
@@ -207,11 +210,14 @@ pub struct App {
 }
 
 /// A database given on the command line: `castordb file.db` or
-/// `castordb postgres://user@host/db`.
+/// `castordb postgres://user@host/db`, `castordb mysql://user@host/db` or
+/// `castordb sqlserver://user@host/db`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Startup {
     Sqlite(PathBuf),
     Postgres(PostgresConfig),
+    MySql(MySqlConfig),
+    SqlServer(SqlServerConfig),
 }
 
 impl Startup {
@@ -220,6 +226,14 @@ impl Startup {
         if text.starts_with("postgres://") || text.starts_with("postgresql://") {
             PostgresConfig::from_url(&text)
                 .map(Self::Postgres)
+                .map_err(|error| error.to_string())
+        } else if text.starts_with("mysql://") || text.starts_with("mariadb://") {
+            MySqlConfig::from_url(&text)
+                .map(Self::MySql)
+                .map_err(|error| error.to_string())
+        } else if text.starts_with("sqlserver://") || text.starts_with("mssql://") {
+            SqlServerConfig::from_url(&text)
+                .map(Self::SqlServer)
                 .map_err(|error| error.to_string())
         } else {
             Ok(Self::Sqlite(PathBuf::from(argument)))
@@ -364,6 +378,8 @@ impl App {
                     | Message::ProfileEdit(_)
                     | Message::NewProfile
                     | Message::NewPostgres
+                    | Message::NewMySql
+                    | Message::NewSqlServer
                     | Message::OpenSample
                     | Message::FileDropped(_)
                     | Message::FilePicked(_)
@@ -534,6 +550,14 @@ impl App {
                         self.form = ConnectionForm::from_postgres(config);
                         self.connect()
                     }
+                    Some(Startup::MySql(config)) => {
+                        self.form = ConnectionForm::from_mysql(config);
+                        self.connect()
+                    }
+                    Some(Startup::SqlServer(config)) => {
+                        self.form = ConnectionForm::from_sql_server(config);
+                        self.connect()
+                    }
                     None => Task::none(),
                 }
             }
@@ -619,10 +643,14 @@ impl App {
                 self.filter = filter;
                 Task::none()
             }
-            Message::NewPostgres => {
+            Message::NewPostgres | Message::NewMySql | Message::NewSqlServer => {
                 self.sidebar_open = true;
                 self.form_open = true;
-                self.form = ConnectionForm::from_postgres(PostgresConfig::default());
+                self.form = match message {
+                    Message::NewMySql => ConnectionForm::from_mysql(MySqlConfig::default()),
+                    Message::NewSqlServer => ConnectionForm::from_sql_server(SqlServerConfig::default()),
+                    _ => ConnectionForm::from_postgres(PostgresConfig::default()),
+                };
                 self.pending_delete = None;
                 Task::none()
             }
@@ -852,9 +880,12 @@ impl App {
             } => self.on_file_saved(tab, path, text, result),
 
             Message::Complete(action) => self.complete(action),
-            Message::Undo | Message::Redo | Message::Format(formatting::Action::Run) if self.home => {
+            Message::Undo | Message::Redo | Message::Format(formatting::Action::Run) | Message::Find(_)
+                if self.home =>
+            {
                 Task::none()
             }
+            Message::Find(action) => self.find(action),
             Message::Undo | Message::Redo => {
                 let tab = self.tab_mut();
                 let changed = if matches!(message, Message::Undo) {
@@ -910,6 +941,10 @@ impl App {
             Message::Run(scope) => {
                 self.editor_expanded = false;
                 self.execute(scope)
+            }
+            Message::Cancel if !self.tab().is_busy() && self.tab().find.is_some() => {
+                self.tab_mut().find = None;
+                Task::none()
             }
             Message::Cancel => {
                 let tab = self.tab();
@@ -1419,9 +1454,13 @@ impl App {
             }
         };
         let select = self.select_tab(target);
+        let kind = match self.connection {
+            ConnectionState::Connected { kind, .. } => kind,
+            _ => castordb_core::DriverKind::Sqlite,
+        };
         let tab = self.tab_mut();
         tab.title = table.display_name();
-        let table_sql = table.preview_sql();
+        let table_sql = table.preview_sql_for(kind);
         tab.editor = text_editor::Content::with_text(&table_sql);
         tab.preview_of = Some(table);
         tab.filters = Filters::default();
@@ -1728,6 +1767,122 @@ impl App {
             });
         }
         self.tab_mut().completion = menu;
+    }
+
+    /// Opens, edits and acts on the find and replace bar of the active tab.
+    fn find(&mut self, action: crate::find::Action) -> Task<Message> {
+        use crate::editor::{select, selection_range};
+        use crate::find::{matches, replace_all, step, Action, Find};
+        let tab = self.tab_mut();
+        if !matches!(action, Action::Open) && tab.find.is_none() {
+            return Task::none();
+        }
+        match action {
+            Action::Open => {
+                let find = tab.find.get_or_insert_with(Find::default);
+                // A one-line selection becomes the search, as in most editors.
+                if let Some(selected) = tab
+                    .editor
+                    .selection()
+                    .filter(|s| !s.is_empty() && !s.contains('\n'))
+                {
+                    find.query = selected;
+                }
+                self.editor_expanded = false;
+                return Task::batch([
+                    iced::widget::operation::focus(crate::find::INPUT),
+                    iced::widget::operation::select_all(crate::find::INPUT),
+                ]);
+            }
+            Action::Close => {
+                tab.find = None;
+                return iced::widget::operation::focus("sql-editor");
+            }
+            Action::Query(query) => {
+                if let Some(find) = &mut tab.find {
+                    find.query = query;
+                }
+                // Search as you type: jump to the first match from the cursor.
+                let find = tab.find.as_ref().map(|f| (f.query.clone(), f.case_sensitive));
+                if let Some((query, case)) = find {
+                    let text = tab.editor.text();
+                    let found = matches(&text, &query, case);
+                    let from = selection_range(&tab.editor).start;
+                    if let Some(index) = step(&found, &(from..from), true) {
+                        select(&mut tab.editor, found[index].clone());
+                    }
+                }
+            }
+            Action::Replacement(replacement) => {
+                if let Some(find) = &mut tab.find {
+                    find.replacement = replacement;
+                }
+            }
+            Action::ToggleCase => {
+                if let Some(find) = &mut tab.find {
+                    find.case_sensitive = !find.case_sensitive;
+                }
+            }
+            Action::Next | Action::Previous | Action::Replace | Action::ReplaceAll => {
+                let Some(find) = &tab.find else {
+                    return Task::none();
+                };
+                let (query, replacement, case) =
+                    (find.query.clone(), find.replacement.clone(), find.case_sensitive);
+                let text = tab.editor.text();
+                let found = matches(&text, &query, case);
+                if found.is_empty() {
+                    self.notice = (!query.is_empty()).then(|| format!("No matches for “{query}”"));
+                    return Task::none();
+                }
+                let selected = selection_range(&tab.editor);
+                match action {
+                    Action::ReplaceAll => {
+                        tab.undo.checkpoint(&tab.editor);
+                        let line = tab.editor.cursor().position.line;
+                        tab.editor =
+                            text_editor::Content::with_text(&replace_all(&text, &found, &replacement));
+                        let line = line.min(tab.editor.line_count().saturating_sub(1));
+                        tab.editor.move_to(text_editor::Cursor {
+                            position: text_editor::Position { line, column: 0 },
+                            selection: None,
+                        });
+                        self.editor_replaced();
+                        let undo = if cfg!(target_os = "macos") {
+                            "Cmd+Z"
+                        } else {
+                            "Ctrl+Z"
+                        };
+                        let count = found.len();
+                        let noun = if count == 1 { "match" } else { "matches" };
+                        self.notice = Some(format!("Replaced {count} {noun} · {undo} undoes it"));
+                    }
+                    Action::Replace if found.contains(&selected) => {
+                        tab.undo.checkpoint(&tab.editor);
+                        tab.editor
+                            .perform(text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(
+                                replacement,
+                            ))));
+                        self.editor_replaced();
+                        let tab = self.tab_mut();
+                        let text = tab.editor.text();
+                        let found = matches(&text, &query, case);
+                        let from = selection_range(&tab.editor).start;
+                        if let Some(index) = step(&found, &(from..from), true) {
+                            select(&mut tab.editor, found[index].clone());
+                        }
+                    }
+                    // Replace with no match selected first selects the next one.
+                    _ => {
+                        let forward = !matches!(action, Action::Previous);
+                        if let Some(index) = step(&found, &selected, forward) {
+                            select(&mut tab.editor, found[index].clone());
+                        }
+                    }
+                }
+            }
+        }
+        Task::none()
     }
 
     /// After undo, redo or a format replaced the editor text.
@@ -2509,6 +2664,9 @@ fn global_shortcut(event: keyboard::Event) -> Option<Message> {
         _ if formatting::shortcut(&key, physical_key, modifiers) => {
             Some(Message::Format(formatting::Action::Run))
         }
+        _ if crate::find::shortcut(&key, physical_key, modifiers) => {
+            Some(Message::Find(crate::find::Action::Open))
+        }
         Key::Named(Named::Escape) => Some(Message::Cancel),
         Key::Character("f") if modifiers.command() => Some(Message::Filter(Action::Open)),
         Key::Character("c") if modifiers.command() => Some(Message::CopyCell),
@@ -2631,6 +2789,63 @@ mod tests {
 
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn find_and_replace_walk_matches_and_undo_in_one_step() {
+        use crate::find::Action as Find;
+        use text_editor::{Action::*, Edit::Insert};
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        let typed = "select Name from users where name = 'x';";
+        for c in typed.chars() {
+            let _ = app.update(Message::EditorAction(Edit(Insert(c))));
+        }
+        let selected = |app: &App| app.tab().editor.selection();
+
+        let _ = app.update(Message::Find(Find::Open));
+        assert!(app.tab().find.is_some());
+        // Typing jumps to the first match after the cursor, wrapping to the top.
+        let _ = app.update(Message::Find(Find::Query("name".into())));
+        assert_eq!(selected(&app).as_deref(), Some("Name"));
+        let _ = app.update(Message::Find(Find::Next));
+        assert_eq!(
+            app.tab().editor.cursor().position.column,
+            "select Name from users where name".len()
+        );
+        let _ = app.update(Message::Find(Find::Previous));
+        assert_eq!(selected(&app).as_deref(), Some("Name"));
+
+        // Replace changes the selected match and moves to the next one.
+        let _ = app.update(Message::Find(Find::Replacement("label".into())));
+        let _ = app.update(Message::Find(Find::Replace));
+        assert_eq!(
+            app.tab().editor.text(),
+            "select label from users where name = 'x';"
+        );
+        assert_eq!(selected(&app).as_deref(), Some("name"));
+        assert!(app.tab().dirty);
+
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tab().editor.text(), typed);
+
+        // Case-sensitive replace-all is a single undo step and never runs SQL.
+        let _ = app.update(Message::Find(Find::ToggleCase));
+        let _ = app.update(Message::Find(Find::ReplaceAll));
+        assert_eq!(
+            app.tab().editor.text(),
+            "select Name from users where label = 'x';"
+        );
+        assert!(app.tab().query.is_none() && matches!(app.tab().status, QueryStatus::Idle));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tab().editor.text(), typed);
+
+        let _ = app.update(Message::Find(Find::Query("missing".into())));
+        let _ = app.update(Message::Find(Find::Next));
+        assert_eq!(app.notice.as_deref(), Some("No matches for “missing”"));
+        // Esc closes the bar when no query is running.
+        let _ = app.update(Message::Cancel);
+        assert!(app.tab().find.is_none());
     }
 
     #[test]
@@ -3133,7 +3348,7 @@ mod tests {
 #[cfg(test)]
 mod startup_tests {
     use super::*;
-    use castordb_core::SslMode;
+    use castordb_core::{ConnectionConfig, DriverKind, SslMode};
 
     #[test]
     fn command_line_argument_is_a_file_or_a_postgres_url() {
@@ -3149,6 +3364,67 @@ mod startup_tests {
         assert_eq!((config.host.as_str(), config.port), ("db.local", 6543));
         assert_eq!(config.ssl_mode, SslMode::Require);
         assert!(Startup::parse(OsStr::new("postgres://")).is_err());
+        let Ok(Startup::MySql(config)) = Startup::parse(OsStr::new("mariadb://me@db.local/shop")) else {
+            panic!("expected a MySQL target");
+        };
+        assert_eq!(
+            (config.host.as_str(), config.port, config.database.as_str()),
+            ("db.local", 3306, "shop")
+        );
+        assert!(Startup::parse(OsStr::new("mysql://db.local")).is_err());
+        let Ok(Startup::SqlServer(config)) = Startup::parse(OsStr::new("mssql://sa@db.local/sales")) else {
+            panic!("expected a SQL Server target");
+        };
+        assert_eq!((config.port, config.database.as_str()), (1433, "sales"));
+    }
+
+    #[test]
+    fn the_form_fills_from_a_sql_server_url_and_defaults_to_master() {
+        use crate::connection_form::{ConnectionForm, FormMessage};
+        let mut form = ConnectionForm::from_mysql(MySqlConfig::default());
+        form.update(FormMessage::Kind(DriverKind::SqlServer));
+        assert_eq!((form.port.as_str(), form.user.as_str()), ("1433", "sa"));
+        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None) else {
+            panic!("expected a SQL Server config");
+        };
+        assert_eq!(config.database, "master");
+        form.update(FormMessage::PastedUrl(
+            "sqlserver://app:secret@db.local:51433/sales".into(),
+        ));
+        assert_eq!(form.kind, DriverKind::SqlServer);
+        assert!(form.url.is_empty(), "the URL holds a password");
+        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None) else {
+            panic!("expected a SQL Server config");
+        };
+        assert_eq!((config.port, config.database.as_str()), (51433, "sales"));
+        assert_eq!(config.password.as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn the_form_switches_server_defaults_and_fills_from_a_mysql_url() {
+        use crate::connection_form::{ConnectionForm, FormMessage};
+        let mut form = ConnectionForm::from_postgres(PostgresConfig::default());
+        form.update(FormMessage::Kind(DriverKind::MySql));
+        assert_eq!((form.port.as_str(), form.user.as_str()), ("3306", "root"));
+        assert_eq!(form.to_config(None), Err("Database is required for MySQL".into()));
+        form.update(FormMessage::Port("3307".into()));
+        form.update(FormMessage::Kind(DriverKind::Postgres));
+        assert_eq!((form.port.as_str(), form.user.as_str()), ("3307", "postgres"));
+        assert_eq!(form.database, "postgres");
+
+        form.update(FormMessage::PastedUrl(
+            "mysql://app:secret@db.local:3310/shop".into(),
+        ));
+        assert_eq!(form.kind, DriverKind::MySql);
+        assert!(form.url.is_empty(), "the URL holds a password");
+        let Ok(ConnectionConfig::MySql(config)) = form.to_config(None) else {
+            panic!("expected a MySQL config");
+        };
+        assert_eq!((config.port, config.database.as_str()), (3310, "shop"));
+        assert_eq!(config.password.as_deref(), Some("secret"));
+        assert!(form
+            .to_profile("p".into())
+            .is_ok_and(|p| matches!(p.target, crate::profiles::Target::Mysql { .. })));
     }
 
     #[test]

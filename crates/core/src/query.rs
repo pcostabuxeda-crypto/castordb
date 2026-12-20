@@ -215,7 +215,11 @@ pub(crate) async fn report_failure(tx: &PageSender, result: Result<(), DbError>)
     }
 }
 
-async fn send_page(tx: &PageSender, cancel: &CancellationToken, page: Page) -> Result<(), DbError> {
+pub(crate) async fn send_page(
+    tx: &PageSender,
+    cancel: &CancellationToken,
+    page: Page,
+) -> Result<(), DbError> {
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(DbError::Cancelled),
