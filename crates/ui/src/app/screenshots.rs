@@ -431,6 +431,39 @@ order by t.spent desc limit 10;",
 
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
+async fn render_find() -> Result<()> {
+    use crate::find::Action as Find;
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    app.tab_mut().editor = text_editor::Content::with_text(
+        "SELECT c.name, c.country, COUNT(o.id) AS orders
+FROM customers c
+JOIN orders o ON o.customer_id = c.id
+WHERE c.country = 'Ireland'
+GROUP BY c.id
+ORDER BY orders DESC;",
+    );
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::ToggleEditor);
+    let _ = app.update(Message::Find(Find::Open));
+    let _ = app.update(Message::Find(Find::Query("c.".into())));
+    let _ = app.update(Message::Find(Find::Replacement("customer.".into())));
+    let _ = app.update(Message::Find(Find::Next));
+    capture(&app, &mut renderer, "find")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
 async fn render_comparison() -> Result<()> {
     use castordb_core::{schema::compare::compare, DriverKind::Sqlite};
     use workspaces::{Action as Workspace, Command};

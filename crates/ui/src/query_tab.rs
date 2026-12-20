@@ -61,6 +61,8 @@ pub struct QueryTab {
     /// Set when the tab was opened by clicking a table, so clicking the same
     /// table again reuses it.
     pub preview_of: Option<TableRef>,
+    /// The find and replace bar, while it is open.
+    pub find: Option<crate::find::Find>,
 }
 
 impl QueryTab {
@@ -84,6 +86,7 @@ impl QueryTab {
             exporting: None,
             export_format: ExportFormat::default(),
             preview_of: None,
+            find: None,
         }
     }
 
@@ -248,6 +251,23 @@ impl QueryTab {
         if let Some(chart) = &self.chart {
             return chart.view();
         }
+        // shortcut: rescans the script on every redraw; cache the matches if scripts get huge.
+        let mut search = highlighter::Search::default();
+        let find_bar = self.find.as_ref().map(|find| {
+            let text = self.editor.text();
+            let found = crate::find::matches(&text, &find.query, find.case_sensitive);
+            let selected = crate::editor::selection_range(&self.editor);
+            let current = found.iter().position(|range| *range == selected);
+            search = highlighter::Search {
+                query: find.query.clone(),
+                case_sensitive: find.case_sensitive,
+                current: current.map(|index| {
+                    let start = crate::editor::position_at(&self.editor, found[index].start);
+                    (start.line, start.column)
+                }),
+            };
+            crate::find::view(find, current, found.len())
+        });
         let sql_editor = editor_widget(&self.editor)
             .id("sql-editor")
             .placeholder("Write a SQL query…")
@@ -269,7 +289,7 @@ impl QueryTab {
                 iced::Length::FillPortion(2)
             })
             .key_binding(|key| editor_key_binding(key, self.completion.as_ref()))
-            .highlight_with::<SqlHighlighter>((), highlighter::format);
+            .highlight_with::<SqlHighlighter>(search, highlighter::format);
 
         let run = button(
             row![
@@ -344,6 +364,9 @@ impl QueryTab {
         let mut layout = column![container(toolbar).padding([9, 14]).width(Fill)];
         if let Some(options) = format {
             layout = layout.push(formatting::options(options));
+        }
+        if let Some(bar) = find_bar {
+            layout = layout.push(bar);
         }
         let mut layout = layout.push(sql_editor).height(Fill);
         if expanded {
@@ -545,6 +568,9 @@ fn editor_key_binding(key_press: KeyPress, menu: Option<&Menu>) -> Option<Bindin
     }
     if formatting::shortcut(&key_press.key, key_press.physical_key, key_press.modifiers) {
         return Some(Binding::Custom(formatting::msg(formatting::Action::Run)));
+    }
+    if crate::find::shortcut(&key_press.key, key_press.physical_key, key_press.modifiers) {
+        return Some(Binding::Custom(crate::find::msg(crate::find::Action::Open)));
     }
     if let Some(message) = history_shortcut(&key_press.key, key_press.modifiers) {
         return Some(Binding::Custom(message));

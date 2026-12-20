@@ -139,6 +139,16 @@ Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the stateme
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
+### Find and replace
+
+Press **Ctrl+H** (**Cmd+Option+F** on macOS) or run **Find and replace** from the
+command palette. A bar opens above the editor with the selected text as the search.
+Matches are highlighted in the editor and the selected one is shown in orange.
+Typing jumps to the first match, **Enter** or **Next** moves to the following one, and
+the bar counts the matches. **Aa** makes the search case-sensitive.
+**Replace** changes the selected match and moves on, and **Replace all** changes every
+match in one step that **Ctrl+Z** undoes. Press **Esc** to close the bar.
+
 ### SQL formatter
 
 Choose **Format** in the editor toolbar, run **Format SQL** from the command
@@ -315,6 +325,7 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 | Run the entire script | **F5** or **Ctrl+Shift+Enter** |
 | Format the selection or the whole script | **Shift+Alt+F** (**Shift+Option+F** on macOS) |
 | Undo / redo in the editor | **Ctrl+Z** / **Ctrl+Y** or **Ctrl+Shift+Z** |
+| Find and replace in the editor | **Ctrl+H** (**Cmd+Option+F** on macOS) |
 | Cancel a running query | **Esc** |
 | Copy the selected cells, rows or ranges | **Ctrl+C** |
 | Extend or add to the result selection | **Shift+click** / **Ctrl+click** |
