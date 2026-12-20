@@ -106,6 +106,31 @@ async fn render_safety() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "generates README images in target/readme"]
+async fn render_data_files() -> Result<()> {
+    use super::data_files::{message, Action};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    let _ = app.update(Message::DuckDbMemory);
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(message(Action::Open));
+    let _ = app.update(message(Action::Add(vec!["tests/data/orders.csv".into()])));
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "files-preview")?;
+    let _ = app.update(message(Action::Analyze));
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(message(Action::All(false)));
+    for index in [1, 2, 4, 5] {
+        let _ = app.update(message(Action::Toggle(index, true)));
+    }
+    capture(&app, &mut renderer, "files")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
 async fn render_duckdb() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await

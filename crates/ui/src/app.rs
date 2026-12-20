@@ -5,6 +5,7 @@
 //! [`Event`]s through a subscription. File dialogs and the clipboard run as
 //! Iced tasks, so the UI thread is never blocked.
 
+pub(crate) mod data_files;
 mod palette;
 #[cfg(test)]
 mod screenshots;
@@ -49,6 +50,7 @@ const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    DataFiles(data_files::Action),
     Palette(palette::Action),
     Diagram(diagram::Action),
     Edit(editing::Action),
@@ -176,6 +178,7 @@ pub struct App {
     pending_run: Option<PendingRun>,
     palette: Option<palette::Palette>,
     diagram: Option<Diagram>,
+    files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
     engine: Option<EngineHandle>,
@@ -299,6 +302,7 @@ impl App {
         Self {
             palette: None,
             diagram: None,
+            files: Default::default(),
             editing: None,
             pending_edit: None,
             safety: Default::default(),
@@ -443,6 +447,26 @@ impl App {
                 _ => return Task::none(),
             }
         }
+        if self.files.open {
+            match message {
+                Message::Cancel => return self.close_files(),
+                Message::CloseWindow(id) => {
+                    let _ = self.close_files();
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                Message::FileDropped(path) => return self.file_action(data_files::Action::Add(vec![path])),
+                Message::DataFiles(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                _ => return Task::none(),
+            }
+        }
         if self.diagram.is_some() {
             match message {
                 Message::Cancel | Message::Diagram(diagram::Action::Close) => {
@@ -509,6 +533,7 @@ impl App {
             self.tab_mut().completion = None;
         }
         match message {
+            Message::DataFiles(action) => self.file_action(action),
             Message::Palette(action) => self.palette_action(action),
             Message::Cancel if !self.home && self.tab().grid.menu_open() => {
                 self.tab_mut().grid.close_menu();
@@ -664,6 +689,9 @@ impl App {
             Message::OpenSample => self.open_sample(),
             Message::OpenTable(index) => self.open_table(index),
             Message::Engine(event) => {
+                if self.file_event(&event) {
+                    return Task::none();
+                }
                 let recorded = self.record_history(&event);
                 let refresh = match &event {
                     Event::Columns { table, .. } | Event::ColumnsFailed { table, .. } => self
@@ -1230,6 +1258,7 @@ impl App {
             event,
             Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected
         ) {
+            self.files = Default::default();
             self.diagram = None;
             for tab in &mut self.tabs {
                 tab.plan = None;
@@ -2321,6 +2350,9 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if self.files.open {
+            return self.files.view();
+        }
         if let Some(diagram) = &self.diagram {
             return diagram.view();
         }

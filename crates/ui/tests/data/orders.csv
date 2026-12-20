@@ -1,0 +1,49 @@
+order_id,order_date,region,product,units,unit_price,shipping_cost,shipped_at,status
+12001,2026-03-01,North,USB hub,1,39.9,4.5,,Pending
+12002,2026-03-02,West,Desk lamp,6,49.5,9.95,2026-03-04,Shipped
+12003,2026-03-03,South,Laptop stand,2,65,,2026-03-05,Shipped
+12004,2026-03-04,East,Keyboard,7,84,5.75,2026-03-06,Shipped
+12005,2026-03-05,North,Monitor,3,219,7.99,2026-03-07,Shipped
+12006,2026-03-06,West,Travel case,8,28.5,4.5,2026-03-08,Shipped
+12007,2026-03-07,South,Mouse,4,22,9.95,,Pending
+12008,2026-03-08,East,USB hub,9,39.9,,2026-03-10,Shipped
+12009,2026-03-09,North,Desk lamp,5,49.5,5.75,2026-03-11,Shipped
+12010,2026-03-10,West,Laptop stand,1,65,7.99,2026-03-12,Shipped
+12011,2026-03-11,South,Keyboard,6,84,4.5,2026-03-13,Shipped
+12012,2026-03-12,East,Monitor,2,219,9.95,2026-03-14,Shipped
+12013,2026-03-13,North,Travel case,7,28.5,,,Pending
+12014,2026-03-14,West,Mouse,3,22,5.75,2026-03-16,Shipped
+12015,2026-03-15,South,USB hub,8,39.9,7.99,2026-03-17,Shipped
+12016,2026-03-16,East,Desk lamp,4,49.5,4.5,2026-03-18,Shipped
+12017,2026-03-17,North,Laptop stand,9,65,9.95,2026-03-19,Shipped
+12018,2026-03-18,West,Keyboard,5,84,,2026-03-20,Shipped
+12019,2026-03-19,South,Monitor,1,219,5.75,,Pending
+12020,2026-03-20,East,Travel case,6,28.5,7.99,2026-03-22,Shipped
+12021,2026-03-21,North,Mouse,2,22,4.5,2026-03-23,Shipped
+12022,2026-03-22,West,USB hub,7,39.9,9.95,2026-03-24,Shipped
+12023,2026-03-01,South,Desk lamp,3,49.5,,2026-03-03,Shipped
+12024,2026-03-02,East,Laptop stand,8,65,5.75,2026-03-04,Shipped
+12025,2026-03-03,North,Keyboard,4,84,7.99,,Pending
+12026,2026-03-04,West,Monitor,9,219,4.5,2026-03-06,Shipped
+12027,2026-03-05,South,Travel case,5,28.5,9.95,2026-03-07,Shipped
+12028,2026-03-06,East,Mouse,1,22,,2026-03-08,Shipped
+12029,2026-03-07,North,USB hub,6,39.9,5.75,2026-03-09,Shipped
+12030,2026-03-08,West,Desk lamp,2,49.5,7.99,2026-03-10,Shipped
+12031,2026-03-09,South,Laptop stand,7,65,4.5,,Pending
+12032,2026-03-10,East,Keyboard,3,84,9.95,2026-03-12,Shipped
+12033,2026-03-11,North,Monitor,8,219,,2026-03-13,Shipped
+12034,2026-03-12,West,Travel case,4,28.5,5.75,2026-03-14,Shipped
+12035,2026-03-13,South,Mouse,9,22,7.99,2026-03-15,Shipped
+12036,2026-03-14,East,USB hub,5,39.9,4.5,2026-03-16,Shipped
+12037,2026-03-15,North,Desk lamp,1,49.5,9.95,,Pending
+12038,2026-03-16,West,Laptop stand,6,65,,2026-03-18,Shipped
+12039,2026-03-17,South,Keyboard,2,84,5.75,2026-03-19,Shipped
+12040,2026-03-18,East,Monitor,7,219,7.99,2026-03-20,Shipped
+12041,2026-03-19,North,Travel case,3,28.5,4.5,2026-03-21,Shipped
+12042,2026-03-20,West,Mouse,8,22,9.95,2026-03-22,Shipped
+12043,2026-03-21,South,USB hub,4,39.9,,,Pending
+12044,2026-03-22,East,Desk lamp,9,49.5,5.75,2026-03-24,Shipped
+12045,2026-03-01,North,Laptop stand,5,65,7.99,2026-03-03,Shipped
+12046,2026-03-02,West,Keyboard,1,84,4.5,2026-03-04,Shipped
+12047,2026-03-03,South,Monitor,6,219,9.95,2026-03-05,Shipped
+12048,2026-03-04,East,Travel case,2,28.5,,2026-03-06,Shipped
