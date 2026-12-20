@@ -585,6 +585,115 @@ impl Driver {
     }
 }
 
+impl Driver {
+    fn frame(&mut self, app: &App) -> Vec<u8> {
+        let size = Size::new(1280.0, 820.0);
+        let bounds = Rectangle::with_size(size);
+        let mut view = app.view();
+        self.tree.diff(view.as_widget());
+        let root = view.as_widget_mut();
+        let node = root.layout(
+            &mut self.tree,
+            &self.renderer,
+            &layout::Limits::new(Size::ZERO, size),
+        );
+        let renderer = &mut self.renderer;
+        renderer.reset(bounds);
+        root.draw(
+            &self.tree,
+            renderer,
+            &ui::theme(),
+            &renderer::Style { text_color: ui::TEXT },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &bounds,
+        );
+        renderer.screenshot(Size::new(1280, 820), 1.0, ui::BASE)
+    }
+}
+
+async fn sample_diagram(backend: &str) -> Result<(App, Driver, tempfile::TempDir)> {
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some(backend))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?;
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::Diagram(diagram::Action::Open));
+    receive(&mut app, &mut events).await?;
+    let driver = Driver::new(&app, renderer);
+    Ok((app, driver, temp))
+}
+
+#[tokio::test]
+async fn diagram_motion_stays_local_until_release() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    for (x, is_table) in [(460.0, true), (250.0, false)] {
+        let start = iced::Point::new(x, 155.0);
+        assert!(driver.moved(&mut app, start).is_empty());
+        let press = driver.press(&mut app, mouse::Button::Left);
+        assert!(
+            matches!(press.as_slice(), [Message::Diagram(diagram::Action::Select(id))] if id.is_some() == is_table)
+        );
+        let before = driver.frame(&app);
+        for i in 1..=12 {
+            let at = start + iced::Vector::new(i as f32 * 4.0, i as f32 * 2.0);
+            assert!(driver.moved(&mut app, at).is_empty());
+        }
+        let preview = driver.frame(&app);
+        assert!(preview != before);
+        let release = driver.release(&mut app, mouse::Button::Left);
+        assert!(
+            matches!(release.as_slice(), [Message::Diagram(diagram::Action::Dragged(id, _))] if id.is_some() == is_table)
+        );
+        assert!(preview == driver.frame(&app), "The diagram jumped on release");
+    }
+    // A lost release outside the window must not leave the pointer attached.
+    driver.press(&mut app, mouse::Button::Left);
+    let lost = driver.send(&mut app, iced::Event::Window(iced::window::Event::Unfocused));
+    assert!(matches!(
+        lost.as_slice(),
+        [Message::Diagram(diagram::Action::Dragged(..))]
+    ));
+    assert!(driver.release(&mut app, mouse::Button::Left).is_empty());
+    Ok(())
+}
+
+/// Repeatable benchmark. Include layout, rasterization and readback but
+/// exclude PNG encoding, OS presentation and the first few warm-up frames.
+#[tokio::test]
+#[ignore = "measure diagram drag and pan with --ignored --nocapture"]
+async fn measure_diagram_motion() -> Result<()> {
+    let backend = std::env::var("CASTORDB_DIAGRAM_RENDERER").unwrap_or_else(|_| "tiny-skia".into());
+    let (mut app, mut driver, _temp) = sample_diagram(&backend).await?;
+    for (name, x) in [("table", 460.0), ("pan", 250.0)] {
+        let start = iced::Point::new(x, 155.0);
+        driver.moved(&mut app, start);
+        let messages = driver.press(&mut app, mouse::Button::Left);
+        assert!(messages.iter().any(|m| matches!(m, Message::Diagram(diagram::Action::Select(id)) if id.is_some() == (name == "table"))));
+        let mut times = Vec::new();
+        for i in 0..28 {
+            let now = std::time::Instant::now();
+            let to = start + iced::Vector::new(i as f32 * 2.0, i as f32 * 3.0);
+            driver.moved(&mut app, to);
+            std::hint::black_box(driver.frame(&app));
+            if i >= 4 {
+                times.push(now.elapsed());
+            }
+        }
+        driver.release(&mut app, mouse::Button::Left);
+        times.sort();
+        println!("{backend} {name}: median {:?}, p95 {:?}", times[12], times[22]);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn drive_grid_with_window_events() -> Result<()> {
     let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))

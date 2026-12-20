@@ -48,6 +48,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Drag tables and pan the schema diagram with cached native drawing. Moving
+  the pointer no longer rebuilds the entire diagram as an SVG.
 - Row numbers stay visible while results scroll horizontally. Clicking a header
   sorts on release, so a header can also be dragged.
 - Copying a whole row follows the displayed column order and skips hidden

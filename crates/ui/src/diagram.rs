@@ -1,11 +1,10 @@
 //! Interactive schema map. Only metadata crosses the engine boundary.
 mod drawing;
+mod viewport;
 
 use castordb_core::schema::Schema;
-use iced::widget::{
-    button, column, container, mouse_area, responsive, row, scrollable, space, svg, text, text_input, Column,
-};
-use iced::{mouse, Center, Element, Fill, Point, Size, Task, Vector};
+use iced::widget::{button, canvas, column, container, row, scrollable, space, text, text_input, Column};
+use iced::{Center, Element, Fill, Point, Size, Task, Vector};
 use std::sync::Arc;
 
 use crate::app::Message;
@@ -22,12 +21,11 @@ pub enum Action {
     Search(String),
     Focus(usize),
     Zoom(f32),
-    Wheel(f32, Size),
+    Wheel(f32, Vector),
     Fit,
     Arrange,
-    Move(Point),
-    Start(Size),
-    End,
+    Select(Option<usize>),
+    Dragged(Option<usize>, Vector),
     Export,
     Saved(u64, Result<Option<String>, String>),
 }
@@ -53,8 +51,10 @@ struct Scene {
     extent: Size,
     zoom: f32,
     pan: Vector,
-    cursor: Point,
-    drag: Option<f32>,
+    backdrop: canvas::Cache,
+    cards: Vec<canvas::Cache>,
+    linked: Vec<bool>,
+    foreign: Vec<Vec<bool>>,
 }
 
 fn height(columns: usize) -> f32 {
@@ -63,7 +63,24 @@ fn height(columns: usize) -> f32 {
 
 impl Scene {
     fn new(schema: Arc<Schema>) -> Self {
+        let group = canvas::Group::unique();
+        let mut foreign: Vec<_> = schema
+            .tables
+            .iter()
+            .map(|t| vec![false; t.columns.len()])
+            .collect();
+        for link in &schema.links {
+            foreign[link.from.table][link.from.column] = true;
+        }
         let mut scene = Self {
+            cards: schema
+                .tables
+                .iter()
+                .map(|_| canvas::Cache::with_group(group))
+                .collect(),
+            linked: vec![false; schema.tables.len()],
+            foreign,
+            backdrop: canvas::Cache::new(),
             schema,
             positions: vec![],
             selected: None,
@@ -71,8 +88,6 @@ impl Scene {
             extent: Size::ZERO,
             zoom: 1.0,
             pan: Vector::ZERO,
-            cursor: Point::ORIGIN,
-            drag: None,
         };
         scene.arrange();
         scene
@@ -145,10 +160,10 @@ impl Scene {
     }
 
     fn focus(&mut self, i: usize) {
-        if let Some(p) = self.positions.get(i) {
-            self.selected = Some(i);
+        if let Some(&p) = self.positions.get(i) {
+            self.select(Some(i));
             self.pan = Vector::ZERO;
-            self.center = *p + Vector::new(WIDTH / 2.0, height(self.schema.tables[i].columns.len()) / 2.0);
+            self.center = p + Vector::new(WIDTH / 2.0, height(self.schema.tables[i].columns.len()) / 2.0);
             self.zoom = (self.extent.width / 880.0)
                 .max(self.extent.height / 640.0)
                 .max(1.0);
@@ -161,29 +176,44 @@ impl Scene {
         self.pan = anchor + (self.pan - anchor) * (self.zoom / old);
     }
 
-    fn press(&mut self, size: Size) {
-        let scale = self.scale(size);
-        let world = self.center
-            + (self.cursor - Point::new(size.width / 2.0, size.height / 2.0) - self.pan) * (1.0 / scale);
-        self.selected = self.positions.iter().enumerate().rev().find_map(|(i, p)| {
-            let d = world - *p;
-            ((0.0..=WIDTH).contains(&d.x)
-                && (0.0..=height(self.schema.tables[i].columns.len())).contains(&d.y))
-            .then_some(i)
-        });
-        self.drag = Some(scale);
-    }
-
-    fn motion(&mut self, p: Point) {
-        if let Some(scale) = self.drag {
-            let delta = p - self.cursor;
-            if let Some(i) = self.selected {
-                self.positions[i] += delta * (1.0 / scale);
-            } else {
-                self.pan += delta;
+    fn select(&mut self, selected: Option<usize>) {
+        if self.selected == selected {
+            return;
+        }
+        self.selected = selected;
+        self.linked.fill(false);
+        for link in &self.schema.links {
+            if Some(link.from.table) == selected || Some(link.to.table) == selected {
+                self.linked[link.from.table] = true;
+                self.linked[link.to.table] = true;
             }
         }
-        self.cursor = p;
+        for card in &self.cards {
+            card.clear();
+        }
+    }
+
+    fn hit(&self, size: Size, cursor: Point) -> Option<usize> {
+        let world = self.center
+            + (cursor - Point::new(size.width / 2.0, size.height / 2.0) - self.pan)
+                * (1.0 / self.scale(size));
+        // Hit-test in reverse painting order, including a raised selection.
+        self.selected
+            .into_iter()
+            .chain((0..self.positions.len()).rev())
+            .find(|&i| {
+                let d = world - self.positions[i];
+                (0.0..=WIDTH).contains(&d.x)
+                    && (0.0..=height(self.schema.tables[i].columns.len())).contains(&d.y)
+            })
+    }
+
+    fn drag_by(&mut self, table: Option<usize>, delta: Vector) {
+        if let Some(i) = table {
+            self.positions[i] += delta;
+        } else {
+            self.pan += delta;
+        }
     }
 }
 
@@ -218,7 +248,7 @@ impl Diagram {
                 self.search = s;
                 let needle = self.search.trim().to_lowercase();
                 if needle.is_empty() {
-                    scene.selected = None;
+                    scene.select(None);
                     scene.fit();
                 } else if let Some(i) = scene
                     .schema
@@ -228,19 +258,16 @@ impl Diagram {
                 {
                     scene.focus(i);
                 } else {
-                    scene.selected = None;
+                    scene.select(None);
                 }
             }
             Action::Focus(i) => scene.focus(i),
             Action::Zoom(z) => scene.zoom(z, Vector::ZERO),
-            Action::Wheel(z, size) => {
-                scene.zoom(z, scene.cursor - Point::new(size.width / 2.0, size.height / 2.0))
-            }
+            Action::Wheel(z, anchor) => scene.zoom(z, anchor),
             Action::Fit => scene.fit(),
             Action::Arrange => scene.arrange(),
-            Action::Move(p) => scene.motion(p),
-            Action::Start(size) => scene.press(size),
-            Action::End => scene.drag = None,
+            Action::Select(table) => scene.select(table),
+            Action::Dragged(table, delta) => scene.drag_by(table, delta),
             Action::Export if !self.exporting => {
                 self.exporting = true;
                 self.notice = None;
@@ -367,29 +394,7 @@ impl Diagram {
             .width(229)
             .height(Fill)
             .style(ui::surface(ui::PANEL));
-            let canvas = responsive(move |size| {
-                let art = svg(svg::Handle::from_memory(scene.render(size).into_bytes()))
-                    .width(Fill)
-                    .height(Fill);
-                mouse_area(art)
-                    .on_move(|p| msg(Action::Move(p)))
-                    .on_press(msg(Action::Start(size)))
-                    .on_exit(msg(Action::End))
-                    .on_release(msg(Action::End))
-                    .on_scroll(move |delta| {
-                        let n = match delta {
-                            mouse::ScrollDelta::Lines { y, .. } => y,
-                            mouse::ScrollDelta::Pixels { y, .. } => y / 60.0,
-                        };
-                        msg(Action::Wheel(1.14_f32.powf(n.clamp(-4.0, 4.0)), size))
-                    })
-                    .interaction(if scene.drag.is_some() {
-                        mouse::Interaction::Grabbing
-                    } else {
-                        mouse::Interaction::Grab
-                    })
-                    .into()
-            });
+            let canvas = Element::new(scene);
             let note = self
                 .notice
                 .as_deref()
