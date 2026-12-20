@@ -66,6 +66,37 @@ async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbEr
 }
 
 #[tokio::test]
+async fn compare_detects_changed_columns_and_foreign_key_targets() -> Result<(), DbError> {
+    use castordb_core::schema::compare::{compare, Kind};
+    let Some(url) = pg_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_compare").await;
+    let before = driver.schema().await?;
+    run_all(
+        &driver,
+        "ALTER TABLE castor_compare.people
+        ADD COLUMN manager_id INTEGER REFERENCES castor_compare.people(id),
+        ALTER COLUMN name DROP NOT NULL",
+        10,
+    )
+    .await?;
+    let after = driver.schema().await?;
+    let changes = compare((&before, driver.kind()), (&after, driver.kind()));
+    // Other tests may create unrelated schemas on the same server.
+    let local: Vec<_> = changes
+        .iter()
+        .filter(|d| d.table == "castor_compare.people")
+        .collect();
+    assert_eq!(local.len(), 2);
+    assert_eq!(local[0].kind(), Kind::Added);
+    assert!(local[0]
+        .after
+        .as_deref()
+        .is_some_and(|s| s.contains("castor_compare.people.id")));
+    assert_eq!(local[1].kind(), Kind::Changed);
+    Ok(())
+}
+
+#[tokio::test]
 async fn diagram_distinguishes_cross_schema_and_self_references() {
     let url = require_pg!();
     let driver = fixture(&url, "castor_diagram").await;

@@ -3,6 +3,9 @@ use super::*;
 use iced::futures::StreamExt;
 use iced::widget::column;
 
+mod compare;
+pub(super) use compare::Command;
+
 #[cfg(test)]
 mod tests;
 
@@ -40,10 +43,12 @@ pub struct Desktop {
     workspaces: Vec<Workspace>,
     active: usize,
     next_id: Id,
+    comparison: Option<compare::Comparison>,
 }
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    Compare(Command),
     Current(Message),
     Scoped(Id, Message),
     New,
@@ -62,6 +67,7 @@ impl Desktop {
             workspaces: vec![Workspace { id: 1, app }],
             active: 0,
             next_id: 2,
+            comparison: None,
         }
     }
 
@@ -128,8 +134,17 @@ impl Desktop {
     }
 
     pub fn update(&mut self, action: Action) -> Task<Action> {
+        if self.comparison.is_some() {
+            match &action {
+                Action::Current(Message::Cancel) => return self.compare(Command::Close),
+                Action::Current(Message::CloseWindow(_)) => self.comparison = None,
+                Action::Compare(_) | Action::Scoped(..) => {}
+                _ => return Task::none(),
+            }
+        }
         let current = self.current();
         match action {
+            Action::Compare(command) => self.compare(command),
             Action::Current(Message::CloseWindow(_)) if current.app.import.is_some() => Task::none(),
             Action::Current(message) => self.deliver(current.id, message),
             Action::Scoped(id, Message::NewProfile) if id == current.id => {
@@ -164,6 +179,21 @@ impl Desktop {
     }
 
     fn deliver(&mut self, id: Id, message: Message) -> Task<Action> {
+        if let (Some(comparison), Message::Engine(event)) = (&mut self.comparison, &message) {
+            if comparison.includes(id) {
+                match event {
+                    Event::SchemaLoaded { id: request, result } => {
+                        if let Some(task) = comparison.receive(id, *request, result.clone()) {
+                            return task;
+                        }
+                    }
+                    Event::Connected { .. } | Event::Disconnected | Event::ConnectFailed(_) => {
+                        self.comparison = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let index = match self.workspaces.iter().position(|w| w.id == id) {
             Some(index) => index,
             // Startup and persistence can outlive the workspace that initiated them.
@@ -224,6 +254,9 @@ impl Desktop {
     }
 
     pub fn view(&self) -> Element<'_, Action> {
+        if let Some(comparison) = &self.comparison {
+            return comparison.view(self.sources());
+        }
         let workspace = self.current();
         let id = workspace.id;
         let body = workspace.app.view().map(move |m| Action::Scoped(id, m));
@@ -276,8 +309,19 @@ impl Desktop {
         .style(ui::secondary)
         .padding([6, 10])
         .on_press_maybe(enabled.then_some(Action::New));
+        let compare = button(
+            row![
+                Icon::Columns.draw(15.0, ui::SOFT),
+                text("Compare schemas").size(13)
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
+        )
+        .style(ui::secondary)
+        .padding([6, 10])
+        .on_press_maybe((enabled && self.sources().len() >= 2).then_some(Action::Compare(Command::Open)));
         let header = container(
-            row![ui::heading("WORKSPACES"), strip, add]
+            row![ui::heading("WORKSPACES"), strip, compare, add]
                 .align_y(iced::Center)
                 .spacing(14),
         )

@@ -194,6 +194,26 @@ unsaved SQL. CastorDB asks about those tabs before closing a workspace or the wi
 
 ![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
 
+### Compare schemas (unreleased)
+
+Connect two workspaces and choose **Compare schemas** in the top bar. Pick a
+**Baseline** and a **Target**. Green additions exist only in the target. Red
+removals exist only in the baseline. Orange changes show both definitions.
+Use **Swap** to reverse the comparison and **Refresh** to read both schemas again.
+
+Search by table or column name, or select a change category. **Export JSON**
+saves all differences, including those hidden by filters. The report includes
+database names and schema metadata. Review it before sharing.
+
+The comparison only reads metadata visible to each connection. Permissions
+can affect the results. It checks tables, columns, declared types, nullability,
+primary key membership and visible foreign key column pairs. It skips data,
+views, indexes, defaults, constraint names and key order. A whole table added
+or removed counts once. When comparing engines, SQLite `main` maps to PostgreSQL
+`public` and types keep their native names.
+
+![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
+
 ### Schema diagram (unreleased)
 
 Open **Schema diagram** in Explorer with a SQLite or PostgreSQL connection.
