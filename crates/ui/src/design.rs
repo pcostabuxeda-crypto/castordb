@@ -162,6 +162,7 @@ pub enum Icon {
     Expand,
     Shrink,
     Star,
+    Format,
 }
 
 impl Icon {
@@ -204,6 +205,7 @@ impl Icon {
             Self::Expand => "M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15",
             Self::Shrink => "M9 3V9H3M21 9H15V3M15 21V15H21M3 15H9V21",
             Self::Star => "M12 3L14.8 8.7L21 9.6L16.5 14L17.6 20.2L12 17.3L6.4 20.2L7.5 14L3 9.6L9.2 8.7Z",
+            Self::Format => "M4 5H20M8 10H20M8 15H16M4 20H14",
         }
     }
 

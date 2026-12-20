@@ -9,6 +9,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Format SQL with **Format**, the command palette or Shift+Alt+F
+  (Shift+Option+F on macOS): the selection, or the whole script without one.
+  Clauses, joins, CTEs, CASE, subqueries and scripts are laid out with 2 or 4
+  space indentation and UPPER or lower case keywords. Literals, comments and
+  identifiers are kept as written, and nothing is sent to the database.
+- Undo and redo editor changes with Ctrl/Cmd+Z and Ctrl+Y or Ctrl/Cmd+Shift+Z.
+  A format is a single step.
 - Arrange result columns: drag headers to reorder, pin columns to the left,
   hide and show them, and restore the original layout from the right-click
   menu. The layout is kept when a query is run again with the same columns.
