@@ -369,6 +369,37 @@ ORDER BY o.id;",
 
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
+async fn render_formatter() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    app.tab_mut().editor = text_editor::Content::with_text(
+        "-- Best customers per country, with their order size
+with totals as (select o.customer_id, count(*) as orders, sum(t.total) as spent from orders o \
+join order_totals t on t.order_id = o.id where o.status in ('paid', 'shipped', 'delivered') group by o.customer_id) \
+select c.country, c.name, t.orders, case when t.spent > 2000 then 'gold' when t.spent > 500 then 'silver' \
+else 'bronze' end as tier from customers c join totals t on t.customer_id = c.id where c.country = 'Ireland' \
+order by t.spent desc limit 10;",
+    );
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::ToggleEditor);
+    let _ = app.update(Message::Format(crate::formatting::Action::ToggleOptions));
+    let _ = app.update(Message::Format(crate::formatting::Action::Run));
+    assert!(app.tab().query.is_none(), "formatting must not run SQL");
+    capture(&app, &mut renderer, "formatter")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
 async fn render_comparison() -> Result<()> {
     use castordb_core::{schema::compare::compare, DriverKind::Sqlite};
     use workspaces::{Action as Workspace, Command};

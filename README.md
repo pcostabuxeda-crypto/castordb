@@ -139,6 +139,23 @@ Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the stateme
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
+### SQL formatter (unreleased)
+
+Choose **Format** in the editor toolbar, run **Format SQL** from the command
+palette or press **Shift+Alt+F** (**Shift+Option+F** on macOS). With text
+selected, only the selection is formatted. Otherwise the whole script is.
+Clauses, joins, CTEs, `CASE` branches, subqueries and column lists move onto
+indented lines, and each statement of a script gets its own block. The
+options button next to **Format** sets the indentation to 2 or 4 spaces and
+reserved words to UPPER or lower case. CastorDB remembers the choice.
+
+The formatter only changes whitespace and the case of keywords. Strings,
+comments, quoted and bracketed names, PostgreSQL dollar quotes, casts and
+JSON operators are kept exactly as written. Formatting is a single
+**Ctrl+Z** step, and nothing is sent to the database.
+
+![A query with a CTE, joins and a CASE expression after formatting, with the formatter options open](docs/assets/workspace-formatter.png)
+
 ### Result grid layout and selection (unreleased)
 
 Drag a column header onto another to move it, or click it to sort. Right-click a
@@ -273,6 +290,8 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 | Save the tab / save it under a new name | **Ctrl+S** / **Ctrl+Shift+S** |
 | Run the selection or the statement at the cursor | **Ctrl+Enter** |
 | Run the entire script | **F5** or **Ctrl+Shift+Enter** |
+| Format the selection or the whole script | **Shift+Alt+F** (**Shift+Option+F** on macOS) |
+| Undo / redo in the editor | **Ctrl+Z** / **Ctrl+Y** or **Ctrl+Shift+Z** |
 | Cancel a running query | **Esc** |
 | Copy the selected cells, rows or ranges | **Ctrl+C** |
 | Extend or add to the result selection | **Shift+click** / **Ctrl+click** |

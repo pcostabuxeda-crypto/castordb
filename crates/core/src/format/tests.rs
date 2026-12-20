@@ -266,4 +266,9 @@ fn fragments_and_blank_input() {
     check("where (a or b", upper(), "WHERE\n  (a OR b");
     check("select 'unterminated", upper(), "SELECT\n  'unterminated");
     assert_eq!(format("select 1\n", upper()), "SELECT\n  1\n");
+    // Windows line endings: no stray `\r` is left after a line comment.
+    assert_eq!(
+        format("select 1 -- one\r\nfrom t\r\n", upper()),
+        "SELECT\n  1 -- one\nFROM\n  t\n"
+    );
 }

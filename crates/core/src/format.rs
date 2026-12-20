@@ -125,7 +125,11 @@ fn prepare(sql: &str) -> Vec<Token<'_>> {
                 kind = TokenKind::Identifier;
             }
         }
-        let text = &sql[range.clone()];
+        let mut text = &sql[range.clone()];
+        if kind == TokenKind::Comment && text.starts_with("--") {
+            // A CRLF line comment ends in `\r`: that is line break, not comment.
+            text = text.trim_end_matches('\r');
+        }
         let upper = if kind == TokenKind::Keyword {
             text.to_ascii_uppercase()
         } else {
