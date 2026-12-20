@@ -120,3 +120,13 @@ fn closing_only_one_workspace_preserves_profiles_and_ignores_late_results() {
     let _ = d.update(Action::Select(2));
     assert_eq!(d.current().app.profiles, [profile]);
 }
+
+#[test]
+fn finishing_close_on_only_workspace_does_not_panic() {
+    let mut d = desktop();
+    assert_eq!(d.workspaces.len(), 1);
+    d.active_app().closing = Some(CloseTarget::Workspace);
+    let _ = d.finish(Task::none());
+    assert_eq!(d.workspaces.len(), 1);
+    assert_eq!(d.active, 0);
+}

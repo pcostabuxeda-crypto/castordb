@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Guard closing a workspace when only one workspace remains so `Desktop::finish` cannot index out of bounds.
+- Reopening a table from the explorer no longer overwrites a tab marked dirty; it opens a fresh preview tab instead.
+- Filtering a numeric column with the `!=` (`Different`) operator and non-numeric input now keeps non-null numeric rows instead of hiding all of them.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added
