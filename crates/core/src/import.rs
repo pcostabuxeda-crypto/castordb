@@ -419,6 +419,9 @@ pub async fn import_csv(
     cancel: CancellationToken,
     progress: impl Fn(ImportProgress) + Send + 'static,
 ) -> Result<u64, DbError> {
+    if driver.is_read_only() {
+        return Err(DbError::ReadOnly);
+    }
     if plan.columns.is_empty() {
         return Err(DbError::Import(String::from(
             "choose at least one column to import",

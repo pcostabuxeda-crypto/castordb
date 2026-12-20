@@ -22,6 +22,24 @@ const ROWS: i64 = 1234;
 
 mod common;
 
+#[tokio::test]
+async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
+    let Some(url) = pg_url() else { return Ok(()) };
+    let _writer = fixture(&url, "castor_safe").await;
+    let config = ConnectionConfig::Postgres(config(&url));
+    let driver = castordb_core::driver::connect_with_access(&config, true).await?;
+    let pages = run_all(&driver, "SHOW transaction_read_only", 10).await?;
+    assert_eq!(pages[0].rows[0][0], Value::Text("on".into()));
+    assert!(run_all(
+        &driver,
+        "WITH gone AS (DELETE FROM castor_safe.people RETURNING id) SELECT * FROM gone",
+        10
+    )
+    .await
+    .is_err());
+    common::exercise_read_only(driver.as_ref(), Some("castor_safe".into())).await
+}
+
 fn pg_url() -> Option<String> {
     std::env::var("CASTORDB_PG_URL")
         .ok()

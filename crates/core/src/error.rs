@@ -9,6 +9,9 @@ pub enum DbError {
     #[error("database file not found: {}", .0.display())]
     FileNotFound(PathBuf),
 
+    #[error("Read-only connection. Run one SELECT, WITH or VALUES statement at a time.")]
+    ReadOnly,
+
     #[error("not connected to a database")]
     NotConnected,
 

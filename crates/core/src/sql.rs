@@ -6,7 +6,89 @@
 //! It works line by line, carrying a [`LexState`] across line breaks, which is
 //! what an editor highlighter needs.
 
+use crate::{DbError, DriverKind};
 use std::ops::Range;
+
+/// Shared boundary for plans and protected queries. Execute only the returned text.
+pub(crate) fn single_statement(kind: DriverKind, sql: &str) -> Result<&str, DbError> {
+    // Check before trimming comments. SQLite ends a block at the first */
+    // while the editor's cross-dialect lexer treats nested blocks as one.
+    if kind == DriverKind::Sqlite
+        && sql.contains("/*")
+        && tokenize(sql, &mut LexState::Normal).iter().any(|token| {
+            token.kind == TokenKind::Comment
+                && sql[token.range.clone()]
+                    .strip_prefix("/*")
+                    .is_some_and(|body| body.contains("/*"))
+        })
+    {
+        return Err(DbError::InvalidConfig(
+            "Remove nested block comments from SQLite queries.".into(),
+        ));
+    }
+    let ranges = split_statements(sql);
+    let [range] = ranges.as_slice() else {
+        return Err(DbError::InvalidConfig("Select exactly one SQL statement.".into()));
+    };
+    let statement = &sql[range.clone()];
+    if kind == DriverKind::Sqlite {
+        // SQLite can run a batch even through a prepared query. The shared
+        // lexer also accepts PostgreSQL dollar quotes.
+        // Only allow embedded semicolons when the quoting rules agree.
+        if statement.contains(';')
+            && (statement.contains(['$', '[', '`', '@', ':']) || statement.contains("/*"))
+        {
+            return Err(DbError::InvalidConfig(
+                "Cannot verify a single SQLite statement with this quoting and embedded semicolons.".into(),
+            ));
+        }
+    }
+    Ok(statement)
+}
+
+pub(crate) fn read_only_statement(kind: DriverKind, sql: &str) -> Result<&str, DbError> {
+    let statement = single_statement(kind, sql)?;
+    let first = statement
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
+    match first.to_ascii_uppercase().as_str() {
+        "SELECT" | "WITH" | "VALUES" => Ok(statement),
+        "SHOW" | "TABLE" if kind == DriverKind::Postgres => Ok(statement),
+        _ => Err(DbError::ReadOnly),
+    }
+}
+
+/// A warning for editor submissions, independent of driver access control.
+/// Look through CTEs and entire scripts, ignoring comments and quoted text.
+pub fn destructive_operation(sql: &str) -> Option<&'static str> {
+    let mut at_start = true;
+    tokenize(sql, &mut LexState::Normal)
+        .into_iter()
+        .find_map(|token| {
+            if token.kind == TokenKind::Comment {
+                return None;
+            }
+            let first = at_start;
+            at_start = token.kind == TokenKind::Semicolon;
+            if !matches!(token.kind, TokenKind::Keyword | TokenKind::Identifier) {
+                return None;
+            }
+            let word = &sql[token.range.clone()];
+            if first && word.eq_ignore_ascii_case("DO") {
+                return Some("DO");
+            }
+            if word.eq_ignore_ascii_case("replace") && sql[token.range.end..].trim_start().starts_with('(') {
+                return None;
+            }
+            [
+                "DELETE", "UPDATE", "DROP", "TRUNCATE", "ALTER", "REPLACE", "MERGE", "VACUUM", "REINDEX",
+                "GRANT", "REVOKE", "CALL", "EXECUTE",
+            ]
+            .into_iter()
+            .find(|action| word.eq_ignore_ascii_case(action))
+        })
+}
 
 /// Lexer state at a line boundary: what construct is still open.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -518,6 +600,26 @@ fn pieces(sql: &str) -> Vec<Piece> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn warnings_scan_scripts_and_ctes_but_ignore_quoted_text() {
+        use super::destructive_operation as warning;
+        assert_eq!(
+            warning(
+                "SELECT 'delete', $$DROP$$, \"alter\", replace('update', 'a', 'b') /* MERGE */ -- truncate"
+            ),
+            None
+        );
+        assert_eq!(warning("SELECT 1; /* ok */ DrOp TABLE test"), Some("DROP"));
+        assert_eq!(
+            warning("WITH old AS (DELETE FROM test RETURNING *) SELECT * FROM old"),
+            Some("DELETE")
+        );
+        assert_eq!(warning("UPDATE test SET price=1"), Some("UPDATE"));
+        assert_eq!(warning("DO $$ BEGIN DELETE FROM test; END $$;"), Some("DO"));
+        assert_eq!(warning("INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING"), None);
+        assert_eq!(warning("INSERT OR REPLACE INTO test VALUES(1)"), Some("REPLACE"));
+    }
+
     use super::*;
 
     fn is_sorted(list: &[&str]) -> bool {

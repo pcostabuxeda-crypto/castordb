@@ -242,6 +242,7 @@ impl QueryTab {
         &self,
         connected: bool,
         expanded: bool,
+        read_only: bool,
         format: Option<castordb_core::format::FormatOptions>,
     ) -> Element<'_, Message> {
         if let Some(chart) = &self.chart {
@@ -304,6 +305,7 @@ impl QueryTab {
             toolbar = toolbar.push(explain);
         }
         if connected
+            && !read_only
             && self.plan.is_none()
             && self.preview_of.is_some()
             && self.exporting.is_none()

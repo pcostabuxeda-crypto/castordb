@@ -1,6 +1,55 @@
 use castordb_core::edits::{Change, EditPlan, Fields};
 use castordb_core::{DatabaseDriver, QueryOptions, Row, TableRef, Value};
 
+pub async fn exercise_read_only(
+    driver: &dyn DatabaseDriver,
+    schema: Option<String>,
+) -> Result<(), castordb_core::DbError> {
+    use castordb_core::DbError;
+    assert!(driver.is_read_only());
+    let table = TableRef {
+        name: "people".into(),
+        schema,
+    };
+    let columns = driver.list_columns(&table).await?;
+    let name = table.sql_name();
+    let mut cursor = driver.execute(
+        format!("/* test */ WITH t AS (SELECT * FROM {name}) SELECT * FROM t ORDER BY id LIMIT 2;"),
+        QueryOptions::new(1),
+    );
+    let first = cursor.next_page().await?.ok_or(DbError::NotConnected)?;
+    assert_eq!(first.rows.len(), 1);
+    assert_eq!(
+        cursor.next_page().await?.ok_or(DbError::NotConnected)?.rows.len(),
+        1
+    );
+    let plan = EditPlan::new(driver.kind(), &table, &columns, [Change::Delete(&first.rows[0])])?;
+    assert!(matches!(driver.apply_edits(&plan).await, Err(DbError::ReadOnly)));
+    let (_, rows) = tokio::sync::mpsc::channel(1);
+    assert!(matches!(
+        driver
+            .import(None, &table, &["name".into()], rows, &Default::default())
+            .await,
+        Err(DbError::ReadOnly)
+    ));
+    for sql in [
+        format!("DELETE FROM {name}"),
+        format!("WITH ids AS (SELECT 1) DELETE FROM {name} WHERE id IN (SELECT * FROM ids)"),
+        format!("SELECT 1; DELETE FROM {name}"),
+        "PRAGMA query_only=OFF".into(),
+        "SET TRANSACTION READ WRITE".into(),
+    ] {
+        let mut cursor = driver.execute(sql, QueryOptions::new(10));
+        assert!(cursor.next_page().await.is_err());
+    }
+    let mut cursor = driver.execute(format!("SELECT COUNT(*) FROM {name}"), QueryOptions::new(10));
+    assert_eq!(
+        cursor.next_page().await?.ok_or(DbError::NotConnected)?.rows[0][0],
+        Value::Int(super::ROWS)
+    );
+    Ok(())
+}
+
 async fn read(driver: &dyn DatabaseDriver, table: &TableRef) -> Vec<Row> {
     let sql = format!("{} ORDER BY id LIMIT 2", table.preview_sql());
     let mut cursor = driver.execute(sql, QueryOptions::new(10));

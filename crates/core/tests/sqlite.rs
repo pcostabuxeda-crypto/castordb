@@ -18,6 +18,37 @@ const ROWS: i64 = 1234;
 mod common;
 
 #[tokio::test]
+async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
+    let fx = fixture().await;
+    let config = ConnectionConfig::Sqlite {
+        path: fx.path.clone(),
+    };
+    let driver = castordb_core::driver::connect_with_access(&config, true).await?;
+    // Permission takes precedence over CSV validation and opening the path.
+    let plan = castordb_core::import::ImportPlan {
+        path: fx.path.with_extension("missing.csv"),
+        delimiter: b',',
+        has_header: true,
+        table: TableRef {
+            name: "people".into(),
+            schema: None,
+        },
+        create: false,
+        columns: vec![],
+    };
+    assert!(matches!(
+        castordb_core::import::import_csv(driver.clone(), plan, Default::default(), |_| {}).await,
+        Err(DbError::ReadOnly)
+    ));
+    let mut cursor = driver.execute("SELECT * FROM pragma_query_only".into(), QueryOptions::new(10));
+    assert_eq!(
+        cursor.next_page().await?.ok_or(DbError::NotConnected)?.rows[0][0],
+        Value::Int(1)
+    );
+    common::exercise_read_only(driver.as_ref(), None).await
+}
+
+#[tokio::test]
 async fn explain_preserves_rows_and_finds_indexes_and_subqueries() -> Result<(), DbError> {
     use castordb_core::plan::Access;
     let fx = fixture().await;

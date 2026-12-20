@@ -232,6 +232,29 @@ unsaved SQL. CastorDB asks about those tabs before closing a workspace or the wi
 
 ![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
 
+### Connection safety (unreleased)
+
+Open **Connection settings** in the sidebar. Choose **Development**, **Staging**
+or **Production** and optionally enter a hex color such as `#87BBFF`. Selecting
+**Production** checks **Read only** automatically. Save the profile to reuse the
+settings. Click **Connect** to apply them. The sidebar and status bar show the
+live environment and access mode even while you edit the form.
+
+In read-only mode, run one `SELECT`, `WITH` or `VALUES` statement at a time.
+PostgreSQL also accepts `SHOW` and `TABLE`. Browsing and exports stay available.
+CastorDB disables grid edits and CSV imports, opens SQLite files read-only with
+[`query_only`](https://www.sqlite.org/pragma.html#pragma_query_only) enabled and
+runs PostgreSQL queries in [read-only transactions](https://www.postgresql.org/docs/17/sql-set-transaction.html).
+
+On writable connections, the editor asks before running SQL containing operations
+such as `DELETE`, `UPDATE`, `DROP` or `TRUNCATE`. Cancel with **Esc**. This warning
+checks the submitted SQL and cannot predict side effects inside database functions.
+Use a restricted database role for production access. Opening a file or URL directly
+uses the default Development settings, so connect through the saved profile to
+reuse its protections.
+
+![Production connection in read-only mode with sample products](docs/assets/workspace-safety.png)
+
 ### Compare schemas (unreleased)
 
 Connect two workspaces and choose **Compare schemas** in the top bar. Pick a

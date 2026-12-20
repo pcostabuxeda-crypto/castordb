@@ -30,6 +30,8 @@ pub type QueryId = u64;
 pub enum Request {
     /// Connects, replacing (and closing) any current connection.
     Connect(ConnectionConfig),
+    /// Replace the current connection with a read-only pool.
+    ConnectReadOnly(ConnectionConfig),
     /// Creates the sample SQLite database at `path` if it does not exist yet
     /// (see [`crate::sample`]), then connects to it like [`Request::Connect`].
     OpenSample {
@@ -261,7 +263,8 @@ impl Engine {
 
     fn handle(&mut self, request: Request, internal: &mpsc::UnboundedSender<Internal>) {
         match request {
-            Request::Connect(config) => self.connect(config, internal.clone()),
+            Request::Connect(config) => self.connect(config, false, internal.clone()),
+            Request::ConnectReadOnly(config) => self.connect(config, true, internal.clone()),
             Request::OpenSample { path } => self.open_sample(path, internal.clone()),
             Request::Disconnect => {
                 self.drop_connection();
@@ -437,12 +440,17 @@ impl Engine {
         });
     }
 
-    fn connect(&mut self, config: ConnectionConfig, internal: mpsc::UnboundedSender<Internal>) {
+    fn connect(
+        &mut self,
+        config: ConnectionConfig,
+        read_only: bool,
+        internal: mpsc::UnboundedSender<Internal>,
+    ) {
         self.drop_connection();
         let generation = self.generation;
         tokio::spawn(async move {
             let result = async {
-                let driver = driver::connect(&config).await?;
+                let driver = driver::connect_with_access(&config, read_only).await?;
                 let tables = driver.list_tables().await?;
                 Ok::<_, DbError>((driver, tables))
             }

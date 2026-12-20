@@ -106,6 +106,7 @@ fn closing_only_one_workspace_preserves_profiles_and_ignores_late_results() {
     assert!(d.current().app.notice.is_none());
     let profile = Profile {
         name: "Shop".into(),
+        safety: Default::default(),
         id: "shop".into(),
         save_password: false,
         target: profiles::Target::Sqlite {

@@ -75,6 +75,37 @@ async fn receive(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceive
 
 #[tokio::test]
 #[ignore = "generates README images in target/readme"]
+async fn render_safety() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("store.db");
+    castordb_core::sample::ensure_sample_db(&path).await?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    app.form = ConnectionForm::from_sqlite_path(path);
+    let _ = app.update(Message::Form(FormMessage::Environment(
+        crate::safety::Environment::Production,
+    )));
+    let _ = app.update(Message::Connect);
+    receive(&mut app, &mut events).await?;
+    let products = app
+        .tables
+        .iter()
+        .position(|node| node.info.table.name == "products")
+        .ok_or("Missing products table")?;
+    let _ = app.update(Message::ToggleTable(products));
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::OpenTable(products));
+    receive(&mut app, &mut events).await?;
+    assert!(app.safety.read_only);
+    capture(&app, &mut renderer, "safety")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
 async fn render_readme() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await

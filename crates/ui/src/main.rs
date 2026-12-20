@@ -20,6 +20,7 @@ mod plan;
 mod profiles;
 mod profiling;
 mod query_tab;
+mod safety;
 mod sidebar;
 mod welcome;
 
