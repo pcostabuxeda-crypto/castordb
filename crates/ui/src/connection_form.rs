@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use castordb_core::{ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SslMode};
+use castordb_core::{ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SslMode};
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input, TextInput};
 use iced::{Element, Fill};
 
@@ -111,6 +111,20 @@ impl ConnectionForm {
         }
     }
 
+    /// A form filled from a SQL Server configuration (e.g. a command-line URL).
+    pub fn from_sql_server(config: SqlServerConfig) -> Self {
+        Self {
+            kind: DriverKind::SqlServer,
+            host: config.host,
+            port: config.port.to_string(),
+            database: config.database,
+            user: config.user,
+            password: config.password.unwrap_or_default(),
+            ssl_mode: config.ssl_mode,
+            ..Self::default()
+        }
+    }
+
     pub fn from_profile(profile: &Profile) -> Self {
         let mut form = Self {
             profile_id: Some(profile.id.clone()),
@@ -130,6 +144,13 @@ impl ConnectionForm {
                 ssl_mode,
             }
             | Target::Mysql {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+            }
+            | Target::Sqlserver {
                 host,
                 port,
                 database,
@@ -160,9 +181,10 @@ impl ConnectionForm {
             FormMessage::Color(value) => self.safety.color = value,
             FormMessage::Kind(kind) => {
                 // Swap the other server's defaults, but keep anything typed.
-                // Port, user and database; MySQL has no default database.
+                // Port, user and database; MySQL and SQL Server have no default database.
                 let defaults = |kind| match kind {
                     DriverKind::MySql => Some((MySqlConfig::DEFAULT_PORT, "root", "")),
+                    DriverKind::SqlServer => Some((SqlServerConfig::DEFAULT_PORT, "sa", "")),
                     DriverKind::Postgres => Some((PostgresConfig::default().port, "postgres", "postgres")),
                     DriverKind::Sqlite => None,
                 };
@@ -202,10 +224,23 @@ impl ConnectionForm {
         None
     }
 
-    /// Fills the server fields from a pasted `postgres://`, `mysql://` or `mariadb://` URL.
+    /// Fills the server fields from a pasted `postgres://`, `mysql://`,
+    /// `mariadb://`, `sqlserver://` or `mssql://` URL.
     fn apply_url(&mut self) -> String {
         let url = self.url.trim();
-        let parsed = if url.starts_with("mysql://") || url.starts_with("mariadb://") {
+        let parsed = if url.starts_with("sqlserver://") || url.starts_with("mssql://") {
+            SqlServerConfig::from_url(url).map(|c| {
+                (
+                    DriverKind::SqlServer,
+                    c.host,
+                    c.port,
+                    c.database,
+                    c.user,
+                    c.password,
+                    c.ssl_mode,
+                )
+            })
+        } else if url.starts_with("mysql://") || url.starts_with("mariadb://") {
             MySqlConfig::from_url(url).map(|c| {
                 (
                     DriverKind::MySql,
@@ -298,6 +333,19 @@ impl ConnectionForm {
                     ssl_mode: self.ssl_mode,
                 })
             }
+            DriverKind::SqlServer => {
+                let host = self.host.trim();
+                if host.is_empty() {
+                    return Err(String::from("Host is required"));
+                }
+                Ok(Target::Sqlserver {
+                    host: host.to_owned(),
+                    port: self.port()?,
+                    database: non_empty_or(&self.database, "master"),
+                    user: non_empty_or(&self.user, "sa"),
+                    ssl_mode: self.ssl_mode,
+                })
+            }
         }
     }
 
@@ -338,20 +386,27 @@ impl ConnectionForm {
 
     pub fn view(&self, busy: bool) -> Element<'_, Message> {
         let option = |kind, label: &'static str| {
-            button(text(label).size(13).center().width(Fill))
-                .style(if self.kind == kind {
-                    ui::selected
-                } else {
-                    ui::secondary
-                })
-                .on_press_maybe((!busy).then_some(Message::Form(FormMessage::Kind(kind))))
-                .padding([8, 0])
-                .width(Fill)
+            button(
+                text(label)
+                    .size(12)
+                    .center()
+                    .width(Fill)
+                    .wrapping(text::Wrapping::None),
+            )
+            .style(if self.kind == kind {
+                ui::selected
+            } else {
+                ui::secondary
+            })
+            .on_press_maybe((!busy).then_some(Message::Form(FormMessage::Kind(kind))))
+            .padding([8, 0])
+            .width(Fill)
         };
         let kind_picker = row![
             option(DriverKind::Sqlite, "SQLite"),
             option(DriverKind::Postgres, "PostgreSQL"),
-            option(DriverKind::MySql, "MySQL")
+            option(DriverKind::MySql, "MySQL"),
+            option(DriverKind::SqlServer, "SQL Server")
         ]
         .spacing(4);
         let target: Element<'_, Message> = match self.kind {
@@ -366,12 +421,11 @@ impl ConnectionForm {
                 ]
                 .spacing(4),
             ),
-            DriverKind::Postgres | DriverKind::MySql => {
-                let mysql = self.kind == DriverKind::MySql;
-                let (port, database, user, url) = if mysql {
-                    ("3306", "database", "root", "mysql://host/db")
-                } else {
-                    ("5432", "postgres", "postgres", "postgres://host/db")
+            DriverKind::Postgres | DriverKind::MySql | DriverKind::SqlServer => {
+                let (port, database, user, url) = match self.kind {
+                    DriverKind::MySql => ("3306", "database", "root", "mysql://host/db"),
+                    DriverKind::SqlServer => ("1433", "master", "sa", "sqlserver://host/db"),
+                    _ => ("5432", "postgres", "postgres", "postgres://host/db"),
                 };
                 let remember = checkbox(self.save_password)
                     .label("Remember password in the OS keychain")

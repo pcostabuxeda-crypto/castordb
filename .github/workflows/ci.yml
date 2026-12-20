@@ -69,7 +69,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # PostgreSQL and MySQL tests skip themselves here; the next jobs run them against real servers.
+      # Server tests skip themselves here; the next jobs run them against real servers.
       - run: cargo test --workspace --locked
 
   postgres:
@@ -119,6 +119,30 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p castordb-core --test mysql --locked
+
+  sqlserver:
+    name: SQL Server
+    runs-on: ubuntu-latest
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Castor_db1
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Castor_db1 -Q 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      CASTORDB_MSSQL_URL: sqlserver://sa:Castor_db1@127.0.0.1:1433/master
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p castordb-core --test sqlserver --locked
 
   msrv:
     name: MSRV (Rust 1.94)

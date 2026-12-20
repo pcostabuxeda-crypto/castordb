@@ -1,0 +1,791 @@
+//! SQL Server driver (SQL Server 2008 and later, Azure SQL Database).
+//!
+//! Tables carry their schema (`dbo` by default), like PostgreSQL. sqlx has no
+//! SQL Server driver, so this one speaks TDS through `tiberius` and keeps its
+//! own small pool. SQL Server has no read-only session mode: protected pools
+//! check with `SHOWPLAN_ALL` that the server sees exactly one SELECT, then run
+//! it in a transaction that is always rolled back. Cancelling sends a TDS
+//! attention, which stops the statement on the server.
+
+use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use futures_util::TryStreamExt;
+use tiberius::numeric::Numeric;
+use tiberius::time::{Date, DateTime2, Time};
+use tiberius::{AuthMethod, Client, ColumnData, ColumnType, Config, EncryptionLevel, QueryItem, ToSql};
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
+use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
+use tokio_util::sync::CancellationToken;
+
+use super::DatabaseDriver;
+use crate::config::{DriverKind, SqlServerConfig, SslMode};
+use crate::error::DbError;
+use crate::import::{self, ImportBatch, Next};
+use crate::plan::ShowplanRow;
+use crate::query::{self, PageSender, QueryCursor, QueryOptions};
+use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
+
+/// One per open query tab plus headroom for introspection.
+const MAX_CONNECTIONS: usize = 8;
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Idle connections older than this are replaced: firewalls drop quiet TCP sessions.
+const MAX_IDLE: Duration = Duration::from_secs(600);
+/// Column name of the row count appended to editor scripts.
+const ROW_COUNT: &str = "__castordb_row_count";
+
+type Connection = Client<Compat<TcpStream>>;
+
+/// Driver for SQL Server and Azure SQL Database.
+pub struct SqlServerDriver {
+    pool: Arc<Pool>,
+    label: String,
+    read_only: bool,
+}
+
+impl SqlServerDriver {
+    pub async fn connect(config: &SqlServerConfig) -> Result<Self, DbError> {
+        Self::connect_with_access(config, false).await
+    }
+
+    pub(super) async fn connect_with_access(
+        config: &SqlServerConfig,
+        read_only: bool,
+    ) -> Result<Self, DbError> {
+        let mut options = Config::new();
+        options.host(&config.host);
+        options.port(config.port);
+        options.database(&config.database);
+        options.application_name("CastorDB");
+        options.authentication(AuthMethod::sql_server(
+            &config.user,
+            config.password.as_deref().unwrap_or_default(),
+        ));
+        // Like libpq's prefer and require: encrypt, but do not verify the
+        // certificate, which is self-signed on most installations.
+        match config.ssl_mode {
+            SslMode::Disable => options.encryption(EncryptionLevel::NotSupported),
+            SslMode::Prefer => {
+                options.encryption(EncryptionLevel::On);
+                options.trust_cert();
+            }
+            SslMode::Require => {
+                options.encryption(EncryptionLevel::Required);
+                options.trust_cert();
+            }
+        }
+        let pool = Pool {
+            config: options,
+            idle: Mutex::new(Vec::new()),
+            permits: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+        };
+        // Report "login failed" or "unknown database" now, not on first use.
+        let probe = pool.get().await?;
+        pool.put(probe);
+        Ok(Self {
+            pool: Arc::new(pool),
+            label: config.label(),
+            read_only,
+        })
+    }
+}
+
+/// A handful of logged-in connections. A connection goes back only after a
+/// clean finish; on any error or cancellation it is dropped, closing the socket.
+struct Pool {
+    config: Config,
+    idle: Mutex<Vec<(Connection, Instant)>>,
+    permits: Arc<Semaphore>,
+}
+
+struct Pooled {
+    client: Connection,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Pool {
+    async fn get(&self) -> Result<Pooled, DbError> {
+        let permit = tokio::time::timeout(ACQUIRE_TIMEOUT, Arc::clone(&self.permits).acquire_owned())
+            .await
+            .map_err(|_| DbError::Internal("all SQL Server connections are busy".into()))?
+            .map_err(|_| DbError::NotConnected)?;
+        let reusable = match self.idle.lock() {
+            Ok(mut idle) => {
+                idle.retain(|(_, since)| since.elapsed() < MAX_IDLE);
+                idle.pop().map(|(client, _)| client)
+            }
+            Err(_) => None,
+        };
+        let client = match reusable {
+            Some(client) => client,
+            None => tokio::time::timeout(CONNECT_TIMEOUT, open(&self.config))
+                .await
+                .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??,
+        };
+        Ok(Pooled {
+            client,
+            _permit: permit,
+        })
+    }
+
+    fn put(&self, conn: Pooled) {
+        if let Ok(mut idle) = self.idle.lock() {
+            idle.push((conn.client, Instant::now()));
+        }
+    }
+}
+
+async fn open(config: &Config) -> Result<Connection, DbError> {
+    let tcp = TcpStream::connect(config.get_addr()).await?;
+    tcp.set_nodelay(true)?;
+    Ok(Client::connect(config.clone(), tcp.compat_write()).await?)
+}
+
+#[async_trait]
+impl DatabaseDriver for SqlServerDriver {
+    fn kind(&self) -> DriverKind {
+        DriverKind::SqlServer
+    }
+
+    fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    fn label(&self) -> &str {
+        &self.label
+    }
+
+    async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {
+        let rows = self
+            .rows(
+                "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES \
+                 ORDER BY TABLE_SCHEMA, TABLE_NAME",
+                &[],
+            )
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(TableInfo {
+                    table: TableRef {
+                        schema: Some(text(row, 0)?),
+                        name: text(row, 1)?,
+                    },
+                    kind: if text(row, 2)? == "VIEW" {
+                        TableKind::View
+                    } else {
+                        TableKind::Table
+                    },
+                })
+            })
+            .collect()
+    }
+
+    async fn list_columns(&self, table: &TableRef) -> Result<Vec<ColumnInfo>, DbError> {
+        let schema = table.schema.as_deref().unwrap_or("dbo");
+        let sql = format!(
+            "SELECT {COLUMNS} FROM INFORMATION_SCHEMA.COLUMNS c \
+             WHERE c.TABLE_SCHEMA = @P1 AND c.TABLE_NAME = @P2 ORDER BY c.ORDINAL_POSITION"
+        );
+        let rows = self.rows(&sql, &[&schema, &table.name.as_str()]).await?;
+        rows.iter().map(|row| column_info(row, 0)).collect()
+    }
+
+    async fn explain(&self, sql: &str) -> Result<Vec<crate::plan::Step>, DbError> {
+        let statement = crate::plan::command(self.kind(), sql)?;
+        let mut conn = self.pool.get().await?;
+        let rows = showplan(&mut conn.client, &statement).await?;
+        self.pool.put(conn);
+        Ok(crate::plan::sql_server(rows))
+    }
+
+    async fn schema(&self) -> Result<crate::schema::Schema, DbError> {
+        let mut builder = crate::schema::Builder::new(self.kind());
+        let table = |schema, name| TableRef {
+            schema: Some(schema),
+            name,
+        };
+        let columns = self
+            .rows(
+                &format!(
+                    "SELECT c.TABLE_SCHEMA, c.TABLE_NAME, {COLUMNS} \
+                     FROM INFORMATION_SCHEMA.COLUMNS c \
+                     JOIN INFORMATION_SCHEMA.TABLES t \
+                       ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME \
+                     WHERE t.TABLE_TYPE = 'BASE TABLE' \
+                     ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION"
+                ),
+                &[],
+            )
+            .await?;
+        for row in &columns {
+            builder.column(table(text(row, 0)?, text(row, 1)?), column_info(row, 2)?);
+        }
+        let links = self
+            .rows(
+                "SELECT OBJECT_SCHEMA_NAME(k.parent_object_id), OBJECT_NAME(k.parent_object_id), \
+                        COL_NAME(k.parent_object_id, k.parent_column_id), \
+                        OBJECT_SCHEMA_NAME(k.referenced_object_id), OBJECT_NAME(k.referenced_object_id), \
+                        COL_NAME(k.referenced_object_id, k.referenced_column_id) \
+                 FROM sys.foreign_key_columns k \
+                 ORDER BY k.constraint_object_id, k.constraint_column_id",
+                &[],
+            )
+            .await?;
+        for row in &links {
+            builder.link(
+                table(text(row, 0)?, text(row, 1)?),
+                text(row, 2)?,
+                table(text(row, 3)?, text(row, 4)?),
+                text(row, 5)?,
+            );
+        }
+        Ok(builder.finish())
+    }
+
+    async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        plan.validate(self).await?;
+        let mut conn = self.pool.get().await?;
+        let client = &mut conn.client;
+        client.begin_transaction().await?;
+        for statement in plan.statements() {
+            // Only EditPlan can construct these quoted, single-statement queries.
+            // On failure the dropped connection rolls the transaction back.
+            let result = client.execute(statement.as_str(), &[]).await?;
+            crate::edits::check_count(result.total())?;
+        }
+        client.commit_transaction().await?;
+        self.pool.put(conn);
+        Ok(())
+    }
+
+    fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor {
+        let (tx, cursor) = QueryCursor::channel(options.cancel.clone());
+        let pool = Arc::clone(&self.pool);
+        let read_only = self.read_only;
+        tokio::spawn(async move {
+            let QueryOptions { page_size, cancel } = options;
+            let result = run(&pool, &sql, read_only, page_size, &tx, &cancel).await;
+            query::report_failure(&tx, result).await;
+        });
+        cursor
+    }
+
+    async fn import(
+        &self,
+        setup: Option<String>,
+        table: &TableRef,
+        columns: &[String],
+        mut rows: mpsc::Receiver<ImportBatch>,
+        cancel: &CancellationToken,
+    ) -> Result<u64, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        let mut conn = self.pool.get().await?;
+        let client = &mut conn.client;
+        // DDL is transactional here: a failed import also removes a new table,
+        // because the dropped connection rolls everything back.
+        client.begin_transaction().await?;
+        if let Some(setup) = setup {
+            // Names in `setup` are quoted with `DriverKind::quote`.
+            client.execute(setup, &[]).await?;
+        }
+        let written = insert_all(client, table, columns, &mut rows, cancel).await?;
+        client.commit_transaction().await?;
+        self.pool.put(conn);
+        Ok(written)
+    }
+
+    async fn close(&self) {
+        self.pool.permits.close();
+        let idle = match self.pool.idle.lock() {
+            Ok(mut idle) => std::mem::take(&mut *idle),
+            Err(_) => Vec::new(),
+        };
+        for (client, _) in idle {
+            let _ = client.close().await;
+        }
+    }
+}
+
+impl SqlServerDriver {
+    /// Runs one parameterized introspection query and returns its first result set.
+    async fn rows(&self, sql: &str, params: &[&dyn ToSql]) -> Result<Vec<tiberius::Row>, DbError> {
+        let mut conn = self.pool.get().await?;
+        let rows = conn.client.query(sql, params).await?.into_first_result().await?;
+        self.pool.put(conn);
+        Ok(rows)
+    }
+}
+
+/// Name, formatted type, nullability and primary key membership of a column
+/// of `INFORMATION_SCHEMA.COLUMNS c`.
+const COLUMNS: &str = "c.COLUMN_NAME, \
+    c.DATA_TYPE + CASE \
+      WHEN c.CHARACTER_MAXIMUM_LENGTH = -1 THEN '(max)' \
+      WHEN c.CHARACTER_MAXIMUM_LENGTH IS NOT NULL AND c.DATA_TYPE NOT IN ('text', 'ntext', 'image', 'xml') \
+        THEN '(' + CAST(c.CHARACTER_MAXIMUM_LENGTH AS varchar(10)) + ')' \
+      WHEN c.DATA_TYPE IN ('decimal', 'numeric') \
+        THEN '(' + CAST(c.NUMERIC_PRECISION AS varchar(10)) + ',' + CAST(c.NUMERIC_SCALE AS varchar(10)) + ')' \
+      ELSE '' END, \
+    CAST(CASE WHEN c.IS_NULLABLE = 'YES' THEN 1 ELSE 0 END AS int), \
+    CAST(CASE WHEN EXISTS ( \
+      SELECT 1 FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc \
+      JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k \
+        ON k.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME = tc.CONSTRAINT_NAME \
+      WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY' AND tc.TABLE_SCHEMA = c.TABLE_SCHEMA \
+        AND tc.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME) THEN 1 ELSE 0 END AS int)";
+
+fn column_info(row: &tiberius::Row, first: usize) -> Result<ColumnInfo, DbError> {
+    let flag = |index| -> Result<bool, DbError> { Ok(row.try_get::<i32, _>(index)? == Some(1)) };
+    Ok(ColumnInfo {
+        name: text(row, first)?,
+        data_type: text(row, first + 1)?,
+        nullable: flag(first + 2)?,
+        primary_key: flag(first + 3)?,
+    })
+}
+
+fn text(row: &tiberius::Row, index: usize) -> Result<String, DbError> {
+    row.try_get::<&str, _>(index)?
+        .map(str::to_owned)
+        .ok_or_else(|| DbError::Internal("unexpected NULL in SQL Server catalog".into()))
+}
+
+/// Compiles `sql` without running it and returns the estimated plan rows.
+async fn showplan(client: &mut Connection, sql: &str) -> Result<Vec<ShowplanRow>, DbError> {
+    // SET SHOWPLAN_ALL must be alone in its batch.
+    client
+        .simple_query("SET SHOWPLAN_ALL ON")
+        .await?
+        .into_results()
+        .await?;
+    let rows = client.simple_query(sql).await?.into_results().await;
+    client
+        .simple_query("SET SHOWPLAN_ALL OFF")
+        .await?
+        .into_results()
+        .await?;
+    let number = |row: &tiberius::Row, name: &str| -> Option<f64> {
+        match row.get_column_data(name).ok()? {
+            ColumnData::F32(value) => value.map(f64::from),
+            ColumnData::F64(value) => *value,
+            ColumnData::I32(value) => value.map(f64::from),
+            ColumnData::I64(value) => value.map(|v| v as f64),
+            _ => None,
+        }
+    };
+    let string = |row: &tiberius::Row, name: &str| row.get::<&str, _>(name).unwrap_or_default().to_owned();
+    Ok(rows?
+        .iter()
+        .flatten()
+        .map(|row| {
+            let operation = row
+                .get::<&str, _>("PhysicalOp")
+                .map_or_else(|| string(row, "Type"), str::to_owned);
+            ShowplanRow {
+                node: number(row, "NodeId").unwrap_or_default() as i64,
+                parent: number(row, "Parent").unwrap_or_default() as i64,
+                operation,
+                detail: string(row, "StmtText"),
+                rows: number(row, "EstimateRows"),
+                cost: number(row, "TotalSubtreeCost"),
+            }
+        })
+        .collect())
+}
+
+async fn run(
+    pool: &Pool,
+    sql: &str,
+    read_only: bool,
+    page_size: usize,
+    tx: &PageSender,
+    cancel: &CancellationToken,
+) -> Result<(), DbError> {
+    let mut conn = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(DbError::Cancelled),
+        conn = pool.get() => conn?,
+    };
+    let client = &mut conn.client;
+    let result = async {
+        if read_only {
+            let statement = crate::sql::read_only_statement(DriverKind::SqlServer, sql)?;
+            // The server's parser decides what the batch contains, not ours:
+            // `SELECT 1 COMMIT` is two statements even without a semicolon.
+            let plan = showplan(client, statement).await?;
+            let statements: Vec<_> = plan.iter().filter(|row| row.parent == 0).collect();
+            if !matches!(statements.as_slice(), [only] if only.operation == "SELECT" || only.operation == "SELECT WITHOUT QUERY")
+            {
+                return Err(DbError::ReadOnly);
+            }
+            client.begin_transaction().await?;
+            stream(client, Cow::Borrowed(statement), false, page_size, tx, cancel).await?;
+            client.rollback_transaction().await?;
+            Ok(())
+        } else {
+            let counted = counts_rows(sql);
+            let batch = if counted {
+                // A trailing result set reports the last statement's row count:
+                // TDS sends counts in DONE tokens, which tiberius does not expose.
+                Cow::Owned(format!("{sql}\n;SELECT @@ROWCOUNT AS [{ROW_COUNT}]"))
+            } else {
+                Cow::Borrowed(sql)
+            };
+            stream(client, batch, counted, page_size, tx, cancel).await
+        }
+    };
+    let result = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(DbError::Cancelled),
+        result = result => result,
+    };
+    match result {
+        Ok(()) => pool.put(conn),
+        Err(DbError::Cancelled) => {
+            // Dropping the stream only stops reading: an attention also stops
+            // the statement on the server. The connection is not reused.
+            let _ = tokio::time::timeout(Duration::from_secs(5), conn.client.cancel_query()).await;
+        }
+        // The connection may hold an open transaction or unread results.
+        Err(_) => {}
+    }
+    result
+}
+
+/// CREATE PROCEDURE, FUNCTION, TRIGGER and VIEW must be alone in their batch,
+/// and a trailing statement would become part of the procedure's body.
+fn counts_rows(sql: &str) -> bool {
+    use crate::sql::{tokenize, LexState, TokenKind};
+    !tokenize(sql, &mut LexState::Normal).iter().any(|token| {
+        matches!(token.kind, TokenKind::Keyword | TokenKind::Identifier)
+            && ["PROCEDURE", "PROC", "FUNCTION", "TRIGGER", "VIEW", "SCHEMA"]
+                .iter()
+                .any(|word| sql[token.range.clone()].eq_ignore_ascii_case(word))
+    })
+}
+
+/// Sends the first result set as pages. Later result sets are read but not
+/// shown, except the row count appended by [`run`].
+async fn stream(
+    client: &mut Connection,
+    batch: Cow<'_, str>,
+    counted: bool,
+    page_size: usize,
+    tx: &PageSender,
+    cancel: &CancellationToken,
+) -> Result<(), DbError> {
+    #[derive(PartialEq)]
+    enum Set {
+        Shown,
+        Count,
+        Hidden,
+    }
+    let page_size = page_size.max(1);
+    let mut items = client.simple_query(batch.into_owned()).await?;
+    let mut columns: Option<Arc<[ColumnMeta]>> = None;
+    let mut current = Set::Hidden;
+    let mut buffer: Vec<Row> = Vec::with_capacity(page_size);
+    let mut rows_affected = None;
+    while let Some(item) = items.try_next().await? {
+        match item {
+            QueryItem::Metadata(meta) => {
+                let names = meta.columns();
+                current = if counted && names.len() == 1 && names[0].name() == ROW_COUNT {
+                    Set::Count
+                } else if columns.is_none() {
+                    columns = Some(names.iter().map(column_meta).collect());
+                    Set::Shown
+                } else {
+                    Set::Hidden
+                };
+            }
+            QueryItem::Row(row) => match current {
+                Set::Count => {
+                    rows_affected = row
+                        .get::<i32, _>(0)
+                        .map(|count| u64::try_from(count).unwrap_or(0));
+                }
+                Set::Hidden => {}
+                Set::Shown => {
+                    buffer.push(row.cells().map(|(_, data)| decode(data)).collect());
+                    if buffer.len() >= page_size {
+                        let page = Page {
+                            columns: columns.clone().unwrap_or_else(|| Arc::from(Vec::new())),
+                            rows: std::mem::replace(&mut buffer, Vec::with_capacity(page_size)),
+                            done: false,
+                            rows_affected: None,
+                        };
+                        query::send_page(tx, cancel, page).await?;
+                    }
+                }
+            },
+        }
+    }
+    let shown = columns.is_some();
+    let last = Page {
+        columns: columns.unwrap_or_else(|| Arc::from(Vec::new())),
+        rows: buffer,
+        done: true,
+        // A count after a result set is the SELECT's own row count.
+        rows_affected: if shown { Some(0) } else { rows_affected },
+    };
+    query::send_page(tx, cancel, last).await
+}
+
+/// One parameterized `INSERT` per row inside the transaction.
+async fn insert_all(
+    client: &mut Connection,
+    table: &TableRef,
+    columns: &[String],
+    rows: &mut mpsc::Receiver<ImportBatch>,
+    cancel: &CancellationToken,
+) -> Result<u64, DbError> {
+    let names: Vec<String> = columns
+        .iter()
+        .map(|name| DriverKind::SqlServer.quote(name))
+        .collect();
+    let placeholders: Vec<String> = (1..=columns.len()).map(|i| format!("@P{i}")).collect();
+    let sql = format!(
+        "INSERT INTO {} ({}) VALUES ({})",
+        table.sql_name_for(DriverKind::SqlServer),
+        names.join(", "),
+        placeholders.join(", ")
+    );
+    let mut written = 0;
+    loop {
+        match import::recv_batch(rows, cancel).await? {
+            Next::Rows(batch) => {
+                for row in batch {
+                    let params: Vec<Param> = row.into_iter().map(Param).collect();
+                    let refs: Vec<&dyn ToSql> = params.iter().map(|p| p as &dyn ToSql).collect();
+                    client.execute(sql.as_str(), &refs).await?;
+                    written += 1;
+                }
+            }
+            Next::Commit => return Ok(written),
+        }
+    }
+}
+
+struct Param(Value);
+
+impl ToSql for Param {
+    fn to_sql(&self) -> ColumnData<'_> {
+        match &self.0 {
+            // An untyped NULL converts to any column type.
+            Value::Null => ColumnData::String(None),
+            Value::Bool(v) => ColumnData::Bit(Some(*v)),
+            Value::Int(v) => ColumnData::I64(Some(*v)),
+            Value::Float(v) => ColumnData::F64(Some(*v)),
+            Value::Text(v) => ColumnData::String(Some(Cow::Borrowed(v.as_str()))),
+            Value::Bytes(v) => ColumnData::Binary(Some(Cow::Borrowed(v.as_slice()))),
+        }
+    }
+}
+
+fn column_meta(column: &tiberius::Column) -> ColumnMeta {
+    ColumnMeta {
+        name: column.name().to_owned(),
+        type_name: type_name(column.column_type()).to_owned(),
+    }
+}
+
+fn type_name(kind: ColumnType) -> &'static str {
+    match kind {
+        ColumnType::Null => "null",
+        ColumnType::Bit | ColumnType::Bitn => "bit",
+        ColumnType::Int1 => "tinyint",
+        ColumnType::Int2 => "smallint",
+        ColumnType::Int4 | ColumnType::Intn => "int",
+        ColumnType::Int8 => "bigint",
+        ColumnType::Float4 => "real",
+        ColumnType::Float8 | ColumnType::Floatn => "float",
+        ColumnType::Money | ColumnType::Money4 => "money",
+        ColumnType::Decimaln | ColumnType::Numericn => "decimal",
+        ColumnType::Guid => "uniqueidentifier",
+        ColumnType::Datetime | ColumnType::Datetimen => "datetime",
+        ColumnType::Datetime4 => "smalldatetime",
+        ColumnType::Daten => "date",
+        ColumnType::Timen => "time",
+        ColumnType::Datetime2 => "datetime2",
+        ColumnType::DatetimeOffsetn => "datetimeoffset",
+        ColumnType::BigVarBin => "varbinary",
+        ColumnType::BigBinary => "binary",
+        ColumnType::Image => "image",
+        ColumnType::BigVarChar => "varchar",
+        ColumnType::BigChar => "char",
+        ColumnType::NVarchar => "nvarchar",
+        ColumnType::NChar => "nchar",
+        ColumnType::Text => "text",
+        ColumnType::NText => "ntext",
+        ColumnType::Xml => "xml",
+        ColumnType::Udt => "udt",
+        ColumnType::SSVariant => "sql_variant",
+    }
+}
+
+/// Integers, floats and bits keep their types; DECIMAL and MONEY stay text to
+/// keep their exact digits, dates are written as ISO 8601.
+fn decode(data: &ColumnData<'static>) -> Value {
+    let or_null = |value: Option<Value>| value.unwrap_or(Value::Null);
+    or_null(match data {
+        ColumnData::U8(v) => v.map(|v| Value::Int(v.into())),
+        ColumnData::I16(v) => v.map(|v| Value::Int(v.into())),
+        ColumnData::I32(v) => v.map(|v| Value::Int(v.into())),
+        ColumnData::I64(v) => v.map(Value::Int),
+        ColumnData::F32(v) => v.map(|v| Value::Float(v.into())),
+        ColumnData::F64(v) => v.map(Value::Float),
+        ColumnData::Bit(v) => v.map(Value::Bool),
+        ColumnData::String(v) => v.as_ref().map(|v| Value::Text(v.to_string())),
+        ColumnData::Guid(v) => v.map(|v| Value::Text(v.to_string().to_uppercase())),
+        ColumnData::Binary(v) => v.as_ref().map(|v| Value::Bytes(v.to_vec())),
+        ColumnData::Numeric(v) => v.map(|v: Numeric| Value::Text(v.to_string())),
+        ColumnData::Xml(v) => v.as_ref().map(|v| Value::Text(v.to_string())),
+        ColumnData::DateTime(v) => v.map(|v| {
+            // Days since 1900-01-01 and 1/300 s ticks.
+            let millis = (u64::from(v.seconds_fragments()) * 10 + 1) / 3;
+            Value::Text(format!(
+                "{} {}.{:03}",
+                date(i64::from(v.days()) + DAYS_TO_1900),
+                clock(millis / 1000),
+                millis % 1000
+            ))
+        }),
+        ColumnData::SmallDateTime(v) => v.map(|v| {
+            Value::Text(format!(
+                "{} {}",
+                date(i64::from(v.days()) + DAYS_TO_1900),
+                clock(u64::from(v.seconds_fragments()) * 60)
+            ))
+        }),
+        ColumnData::Date(v) => v.map(|v: Date| Value::Text(date(i64::from(v.days())))),
+        ColumnData::Time(v) => v.map(|v| Value::Text(time(v))),
+        ColumnData::DateTime2(v) => v.map(|v| Value::Text(datetime2(v))),
+        ColumnData::DateTimeOffset(v) => v.map(|v| {
+            // Stored as UTC; show the local time the offset describes.
+            let utc = v.datetime2();
+            let scale = utc.time().scale();
+            let per_minute = 60 * 10u64.pow(u32::from(scale));
+            let per_day = 1440 * per_minute as i128;
+            let total = i128::from(utc.date().days()) * per_day
+                + i128::from(utc.time().increments())
+                + i128::from(v.offset()) * per_minute as i128;
+            let local = DateTime2::new(
+                Date::new(total.div_euclid(per_day) as u32),
+                Time::new(total.rem_euclid(per_day) as u64, scale),
+            );
+            let offset = v.offset();
+            let sign = if offset < 0 { '-' } else { '+' };
+            let offset = offset.unsigned_abs();
+            Value::Text(format!(
+                "{} {sign}{:02}:{:02}",
+                datetime2(local),
+                offset / 60,
+                offset % 60
+            ))
+        }),
+    })
+}
+
+/// Days from 0001-01-01 to 1900-01-01.
+const DAYS_TO_1900: i64 = 693_595;
+
+/// `YYYY-MM-DD` for a count of days since 0001-01-01 (proleptic Gregorian).
+fn date(days: i64) -> String {
+    // Howard Hinnant's civil_from_days, shifted from 1970-01-01 to 0001-01-01.
+    let z = days - 719_162 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn clock(seconds: u64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
+/// `HH:MM:SS` plus as many fraction digits as the column's scale.
+fn time(time: Time) -> String {
+    let scale = u32::from(time.scale());
+    let unit = 10u64.pow(scale);
+    let seconds = clock(time.increments() / unit);
+    if scale == 0 {
+        seconds
+    } else {
+        format!(
+            "{seconds}.{:0width$}",
+            time.increments() % unit,
+            width = scale as usize
+        )
+    }
+}
+
+fn datetime2(value: DateTime2) -> String {
+    format!("{} {}", date(i64::from(value.date().days())), time(value.time()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_and_times_are_iso_8601() {
+        assert_eq!(date(0), "0001-01-01");
+        assert_eq!(date(DAYS_TO_1900), "1900-01-01");
+        assert_eq!(date(738_885), "2024-01-01");
+        assert_eq!(date(738_885 + 59), "2024-02-29");
+        assert_eq!(time(Time::new(452_961_234_567, 7)), "12:34:56.1234567");
+        assert_eq!(time(Time::new(3_661, 0)), "01:01:01");
+        let datetime = tiberius::time::DateTime::new(45_290, 300 * 3600 + 1);
+        assert_eq!(
+            decode(&ColumnData::DateTime(Some(datetime))),
+            Value::Text("2024-01-01 01:00:00.003".into())
+        );
+        // 2024-01-01 23:30 UTC at +02:00 is 01:30 on the next day.
+        let utc = DateTime2::new(Date::new(738_885), Time::new(84_600, 0));
+        let offset = tiberius::time::DateTimeOffset::new(utc, 120);
+        assert_eq!(
+            decode(&ColumnData::DateTimeOffset(Some(offset))),
+            Value::Text("2024-01-02 01:30:00 +02:00".into())
+        );
+    }
+
+    #[test]
+    fn values_keep_their_types() {
+        assert_eq!(decode(&ColumnData::I16(Some(-3))), Value::Int(-3));
+        assert_eq!(decode(&ColumnData::Bit(Some(true))), Value::Bool(true));
+        assert_eq!(decode(&ColumnData::String(None)), Value::Null);
+        let numeric = Numeric::new_with_scale(-1250, 2);
+        assert_eq!(
+            decode(&ColumnData::Numeric(Some(numeric))),
+            Value::Text("-12.50".into())
+        );
+    }
+
+    #[test]
+    fn row_counts_skip_batches_that_must_stand_alone() {
+        assert!(counts_rows("UPDATE t SET a = 1 -- a view of it"));
+        assert!(counts_rows("SELECT 'CREATE VIEW' FROM t"));
+        assert!(!counts_rows("CREATE OR ALTER PROCEDURE p AS SELECT 1"));
+        assert!(!counts_rows("create view v as select 1"));
+    }
+}

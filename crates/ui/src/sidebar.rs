@@ -189,6 +189,7 @@ impl<'a> SidebarView<'a> {
                     DriverKind::Sqlite => "SQLite",
                     DriverKind::Postgres => "PostgreSQL",
                     DriverKind::MySql => "MySQL",
+                    DriverKind::SqlServer => "SQL Server",
                 };
                 let open = button(
                     column![
