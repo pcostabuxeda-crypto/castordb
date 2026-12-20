@@ -129,6 +129,7 @@ pub enum Message {
     GridScrolled(Viewport),
     LoadMore,
     GridSelect(Selection),
+    Grid(crate::grid::GridAction),
     OpenInspector,
     ToggleInspector,
     InspectorRaw(bool),
@@ -389,7 +390,10 @@ impl App {
                 | Message::ProfilesSaved(_)
                 | Message::HistoryLoaded(_)
                 | Message::HistorySaved(_) => {}
-                Message::GridScrolled(_) | Message::LoadMore if !editing.saving() => {}
+                Message::GridScrolled(_)
+                | Message::Grid(crate::grid::GridAction::PinnedScrolled(_))
+                | Message::LoadMore
+                    if !editing.saving() => {}
                 _ => return Task::none(),
             }
         }
@@ -397,12 +401,23 @@ impl App {
         // and column lookups must not steal it or reopen a dismissed one.
         if !matches!(
             &message,
-            Message::Complete(_) | Message::Engine(_) | Message::GridScrolled(_)
+            Message::Complete(_)
+                | Message::Engine(_)
+                | Message::GridScrolled(_)
+                | Message::Grid(
+                    crate::grid::GridAction::PinnedScrolled(_)
+                        | crate::grid::GridAction::HeaderHover(_)
+                        | crate::grid::GridAction::HeaderLeave
+                )
         ) {
             self.tab_mut().completion = None;
         }
         match message {
             Message::Palette(action) => self.palette_action(action),
+            Message::Cancel if !self.home && self.tab().grid.menu_open() => {
+                self.tab_mut().grid.close_menu();
+                Task::none()
+            }
             Message::Diagram(diagram::Action::Open) => {
                 if matches!(self.connection, ConnectionState::Connected { .. }) && self.import.is_none() {
                     let id = self.next_query_id;
@@ -818,6 +833,7 @@ impl App {
                     Task::none()
                 }
             }
+            Message::Grid(action) => self.grid_action(action),
             Message::OpenInspector => self.tab_mut().grid.inspect(true),
             Message::ToggleInspector => {
                 let grid = &mut self.tab_mut().grid;
@@ -1786,6 +1802,51 @@ impl App {
         self.tab_mut().start(id)
     }
 
+    fn grid_action(&mut self, action: crate::grid::GridAction) -> Task<Message> {
+        use crate::grid::GridAction;
+        let grid = &mut self.tab_mut().grid;
+        match action {
+            GridAction::Choose(message) => {
+                grid.close_menu();
+                self.update(*message)
+            }
+            GridAction::HeaderRelease => match grid.header_release() {
+                Some(column) => self.update(Message::Filter(Action::Sort(column))),
+                None => Task::none(),
+            },
+            GridAction::Copy { headers } => match grid.copy_text(headers) {
+                Some((value, cells)) => {
+                    self.notice = Some(match cells {
+                        1 => "1 cell copied to clipboard".to_owned(),
+                        _ => format!("{cells} cells copied to clipboard"),
+                    });
+                    iced::clipboard::write(value)
+                }
+                None => Task::none(),
+            },
+            GridAction::Profile => {
+                let open = grid.inspect(true);
+                Task::batch([open, grid.profile(true)])
+            }
+            GridAction::Click { .. } => {
+                let _ = grid.apply(action);
+                if grid.inspecting() {
+                    crate::inspector::Inspector::scroll_top()
+                } else {
+                    Task::none()
+                }
+            }
+            GridAction::PinnedScrolled(_) => {
+                let task = grid.apply(action);
+                if grid.begin_fetch_if_needed() {
+                    self.fetch_more();
+                }
+                task
+            }
+            action => grid.apply(action),
+        }
+    }
+
     fn fetch_more(&mut self) {
         if let Some(id) = self.tab().query {
             if !self.send(Request::FetchMore { id }) {
@@ -2301,6 +2362,60 @@ mod tests {
         let _ = app.update(Message::Cancel);
         assert!(app.tab().chart.is_none());
         assert_eq!(app.tab().grid.visible_count(), 1);
+    }
+
+    #[test]
+    fn grid_header_clicks_sort_and_menu_choices_run_then_close() {
+        use crate::grid::{GridAction, MenuTarget};
+        use castordb_core::Value;
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        app.tab_mut().grid.append(castordb_core::Page {
+            columns: ["id", "name"]
+                .map(|name| castordb_core::ColumnMeta {
+                    name: name.into(),
+                    type_name: "text".into(),
+                })
+                .to_vec()
+                .into(),
+            rows: vec![
+                vec![Value::Int(2), Value::Text("b".into())],
+                vec![Value::Int(1), Value::Text("a".into())],
+            ],
+            done: true,
+            rows_affected: None,
+        });
+        app.tab_mut().filters.columns = app.tab().grid.columns().clone();
+        // A press and release on the same header sorts by it.
+        let _ = app.update(Message::Grid(GridAction::HeaderPress(0)));
+        let _ = app.update(Message::Grid(GridAction::HeaderRelease));
+        assert_eq!(app.tab().filters.active.sort.map(|sort| sort.column), Some(0));
+        assert_eq!(app.tab().grid.visible_rows().next().unwrap()[0], Value::Int(1));
+
+        let open_menu = |app: &mut App| {
+            let _ = app.update(Message::Grid(GridAction::Target(MenuTarget::Cell {
+                position: 0,
+                column: 1,
+            })));
+            let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::ORIGIN)));
+            assert!(app.tab().grid.menu_open());
+        };
+        open_menu(&mut app);
+        // Escape closes the menu without cancelling anything else.
+        let _ = app.update(Message::Cancel);
+        assert!(!app.tab().grid.menu_open());
+        open_menu(&mut app);
+        let _ = app.update(Message::Grid(GridAction::Choose(Box::new(Message::Grid(
+            GridAction::Copy { headers: true },
+        )))));
+        assert!(!app.tab().grid.menu_open());
+        assert_eq!(app.notice.as_deref(), Some("1 cell copied to clipboard"));
+        let _ = app.update(Message::Grid(GridAction::Profile));
+        assert!(app.tab().grid.inspecting());
+        assert_eq!(
+            app.tab().grid.column_profile().map(|profile| profile.name),
+            Some("name".to_owned())
+        );
     }
 
     #[test]

@@ -139,6 +139,27 @@ Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the stateme
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
+### Result grid layout and selection (unreleased)
+
+Drag a column header onto another to move it, or click it to sort. Right-click a
+header or cell to **Pin column**, which keeps it on the left beside the row
+numbers while the other columns scroll. Use **Hide** to remove a column from
+view. A **Show hidden column** button appears in the results toolbar, and the
+context menu lists each hidden column. **Restore original layout** brings back
+the query's column order and automatic widths. The layout stays in place when
+you run a query again with the same columns.
+
+Click a cell, then **Shift+click** another to select the rectangle between them.
+**Ctrl+click** (**Cmd+click** on macOS) adds more cells or ranges. Shift and Ctrl also work
+on row numbers to select whole rows. **Ctrl+C** copies the selection as
+tab-separated rows in the displayed column order, ready to paste into Excel,
+LibreOffice or Google Sheets. Cells between separate ranges stay empty so
+values keep their positions. Right-click and choose **Copy with headers** to
+include column names. The same menu offers **Copy row as**, **Inspect** and
+**Profile column**.
+
+![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
+
 ### Visual query plans (unreleased)
 
 Select one statement or put the cursor inside it and choose **Explain** beside
@@ -253,7 +274,9 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 | Run the selection or the statement at the cursor | **Ctrl+Enter** |
 | Run the entire script | **F5** or **Ctrl+Shift+Enter** |
 | Cancel a running query | **Esc** |
-| Copy a selected cell or row | **Ctrl+C** |
+| Copy the selected cells, rows or ranges | **Ctrl+C** |
+| Extend or add to the result selection | **Shift+click** / **Ctrl+click** |
+| Close the result context menu | **Esc** |
 
 ## Result charts (unreleased)
 

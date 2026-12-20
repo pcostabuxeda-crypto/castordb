@@ -9,6 +9,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Arrange result columns: drag headers to reorder, pin columns to the left,
+  hide and show them, and restore the original layout from the right-click
+  menu. The layout is kept when a query is run again with the same columns.
+- Select result cells with Shift+click and Ctrl/Cmd+click, including whole rows,
+  and copy rectangular selections as tab-separated text that pastes into
+  Excel and other spreadsheets, with or without headers.
+- Right-click result cells, row numbers and headers for copy, inspect, profile
+  and column layout actions.
 - Compare visible table and column definitions across two connected workspaces.
   Filter additions, removals and changes, swap sides and export a JSON report.
 - Inspect estimated SQLite and PostgreSQL query plans with **Explain**. Expand
@@ -28,6 +36,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Row numbers stay visible while results scroll horizontally. Clicking a header
+  sorts on release, so a header can also be dragged.
+- Copying a whole row follows the displayed column order and skips hidden
+  columns. **Copy row as** still copies every column.
 - **Breaking (`castordb-core`):** exhaustive engine matches must handle
   `Request::Explain` and `Event::Explained`.
 - **Breaking (`castordb-core`):** exhaustive engine matches must handle

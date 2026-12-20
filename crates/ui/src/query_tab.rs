@@ -378,6 +378,31 @@ impl QueryTab {
             if self.grid.has_more() && !self.grid.is_loading() {
                 results = results.push(ui::action(Icon::More, "Load more", Message::LoadMore));
             }
+            let hidden = self.grid.hidden_columns();
+            if hidden > 0 {
+                let label = if hidden == 1 {
+                    "Show 1 hidden column".to_owned()
+                } else {
+                    format!("Show {hidden} hidden columns")
+                };
+                results = results.push(
+                    iced::widget::button(
+                        iced::widget::row![Icon::Columns.draw(15.0, ui::SOFT), text(label).size(13)]
+                            .spacing(7)
+                            .align_y(Center),
+                    )
+                    .padding([6, 9])
+                    .style(ui::quiet)
+                    .on_press(Message::Grid(crate::grid::GridAction::ShowAll)),
+                );
+            }
+            if self.grid.layout_customized() {
+                results = results.push(ui::tool(
+                    Icon::Refresh,
+                    "Restore original column layout",
+                    Message::Grid(crate::grid::GridAction::ResetLayout),
+                ));
+            }
             results = results
                 .push(ui::tool(Icon::Copy, "Copy selection", Message::CopyCell))
                 .push(
