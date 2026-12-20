@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CastorDB — A desktop SQL client built in Rust</title>
-  <meta name="description" content="Browse SQLite and PostgreSQL, run queries and export results on Windows, macOS and Linux — no JVM, Electron, or WebView.">
+  <meta name="description" content="Browse SQLite, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux — no JVM, Electron, or WebView.">
   <link rel="canonical" href="https://www.castordb.dev/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="CastorDB">
   <meta property="og:url" content="https://www.castordb.dev/">
   <meta property="og:title" content="CastorDB — A desktop SQL client built in Rust">
-  <meta property="og:description" content="Browse SQLite and PostgreSQL, run queries and export results on Windows, macOS and Linux — no JVM, Electron, or WebView.">
+  <meta property="og:description" content="Browse SQLite, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux — no JVM, Electron, or WebView.">
   <meta property="og:image" content="https://www.castordb.dev/assets/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="CastorDB, a desktop SQL client built in Rust, for SQLite and PostgreSQL on Windows, macOS and Linux">
+  <meta property="og:image:alt" content="CastorDB, a desktop SQL client built in Rust, for SQLite, PostgreSQL, MySQL and SQL Server on Windows, macOS and Linux">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -87,14 +87,14 @@
   <img src="assets/readme-banner.svg" width="1200" height="320" alt="CastorDB — A desktop SQL client built in Rust"
        class="mx-auto w-full rounded-3xl shadow-xl shadow-brand/10">
   <p class="mx-auto mt-8 max-w-2xl text-lg leading-relaxed sm:text-xl">
-    Browse SQLite and PostgreSQL, run queries and export results on Windows, macOS and Linux —
+    Browse SQLite, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux —
     no JVM, Electron, or WebView.
   </p>
   <div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-    <a id="hero-download" href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.3.0"
+    <a id="hero-download" href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.4.0"
        class="inline-flex items-center gap-2 rounded-xl bg-brand px-6 py-3.5 text-lg font-semibold text-white shadow-lg shadow-brand/20 hover:bg-brand-dark">
       <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
-      <span id="hero-label">Download CastorDB v0.3.0</span>
+      <span id="hero-label">Download CastorDB v0.4.0</span>
     </a>
     <a href="https://github.com/pcostabuxeda-crypto/castordb"
        class="inline-flex items-center gap-2 rounded-xl border border-line bg-white px-6 py-3.5 text-lg font-semibold hover:border-brand">
@@ -104,7 +104,7 @@
   <p class="mt-4 text-sm text-ink/70">
     <span id="hero-note">Free and open source (MIT).</span>
     <a href="#download" class="font-medium text-brand underline-offset-2 hover:underline">All platforms</a> ·
-    <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.3.0" class="font-medium text-brand underline-offset-2 hover:underline">Release notes</a>
+    <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.4.0" class="font-medium text-brand underline-offset-2 hover:underline">Release notes</a>
   </p>
 </section>
 
@@ -121,12 +121,36 @@
   </video>
 </section>
 
+<!-- 2c. Engines -->
+<section id="engines" class="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
+  <h2 class="text-center text-3xl font-bold tracking-tight text-brand">Four engines, one small app</h2>
+  <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">Query, explain, edit, import, compare and diagram the same way on every engine. New in v0.4.0: MySQL, MariaDB and SQL Server.</p>
+  <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div class="rounded-2xl border border-line bg-white p-5">
+      <h3 class="font-semibold">SQLite</h3>
+      <p class="mt-2 text-sm leading-relaxed text-ink/80">Open a <code>.db</code> file or drop it onto the window. Bundled, nothing to install.</p>
+    </div>
+    <div class="rounded-2xl border border-line bg-white p-5">
+      <h3 class="font-semibold">PostgreSQL</h3>
+      <p class="mt-2 text-sm leading-relaxed text-ink/80">Also Supabase, Neon, TimescaleDB and Amazon Aurora PostgreSQL.</p>
+    </div>
+    <div class="rounded-2xl border border-line bg-white p-5">
+      <h3 class="font-semibold">MySQL &amp; MariaDB <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">New</span></h3>
+      <p class="mt-2 text-sm leading-relaxed text-ink/80">MySQL 8 and MariaDB 10.6 or later. Also PlanetScale, TiDB and Amazon Aurora MySQL.</p>
+    </div>
+    <div class="rounded-2xl border border-line bg-white p-5">
+      <h3 class="font-semibold">SQL Server <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">New</span></h3>
+      <p class="mt-2 text-sm leading-relaxed text-ink/80">SQL Server 2008 or later and Azure SQL Database, with a SQL Server login.</p>
+    </div>
+  </div>
+</section>
+
 <!-- 3. Download & Try it -->
 <section id="download" class="border-y border-line bg-white/60 py-16">
   <div class="mx-auto max-w-6xl px-4 sm:px-6">
     <h2 class="text-3xl font-bold tracking-tight text-brand">Download &amp; Try it in 30 seconds</h2>
     <p class="mt-3 max-w-3xl text-ink/80">
-      <strong>CastorDB v0.3.0</strong> is an early desktop release. Try the sample database first.
+      <strong>CastorDB v0.4.0</strong> is an early desktop release. Try the sample database first.
       SQL runs against the connected database and can change or delete data.
     </p>
 
@@ -134,25 +158,25 @@
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">Windows x64</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">Extract the ZIP and open <code class="rounded bg-page px-1">castordb.exe</code>.</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-windows-x86_64.zip"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-windows-x86_64.zip"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">Download .zip</a>
       </div>
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">macOS Apple Silicon</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">Extract the ZIP and move <code class="rounded bg-page px-1">CastorDB.app</code> to Applications.</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-macos-arm64.zip"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-macos-arm64.zip"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">Download .zip</a>
       </div>
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">macOS Intel</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">Extract the ZIP and move <code class="rounded bg-page px-1">CastorDB.app</code> to Applications.</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-macos-x86_64.zip"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-macos-x86_64.zip"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">Download .zip</a>
       </div>
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">Linux x64</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">Extract the archive and run <code class="rounded bg-page px-1">./castordb</code> inside the folder. Built on Ubuntu 22.04.</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/castordb-v0.3.0-linux-x86_64.tar.gz"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-linux-x86_64.tar.gz"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">Download .tar.gz</a>
       </div>
     </div>
@@ -160,7 +184,7 @@
     <div class="mt-6 rounded-2xl border border-line bg-page p-5 text-sm leading-relaxed text-ink/80">
       <p><span class="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-white">Verify</span>
         Compare the archive's SHA-256 with
-        <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/SHA256SUMS">SHA256SUMS</a>.
+        <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/SHA256SUMS">SHA256SUMS</a>.
         Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
         If your system blocks the app, <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb#build">build from source</a>.
         On X11, install <code class="rounded bg-white px-1">libxkbcommon-x11-0</code> on Ubuntu or Debian if your desktop lacks it.</p>
@@ -216,7 +240,7 @@
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
       <figcaption class="lg:order-1 lg:col-span-2">
         <h3 class="text-xl font-bold">Interactive schema diagrams</h3>
-        <p class="mt-3 leading-relaxed text-ink/80">Explore SQLite and PostgreSQL foreign keys in a searchable diagram. Click a table to highlight its links,
+        <p class="mt-3 leading-relaxed text-ink/80">Explore the foreign keys of any connection in a searchable diagram. Click a table to highlight its links,
           drag cards, pan and zoom, and <strong>Export SVG</strong> to save the full layout.</p>
       </figcaption>
     </figure>
@@ -250,7 +274,7 @@
       <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">Connection safety</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Label each connection <strong>Development</strong>, <strong>Staging</strong> or <strong>Production</strong> and give it a color. Production turns on read-only mode:
-          grid edits and CSV imports are disabled, SQLite opens with <code>query_only</code> and PostgreSQL runs read-only transactions.
+          grid edits and CSV imports are disabled, SQLite opens with <code>query_only</code>, PostgreSQL and MySQL run read-only transactions, and SQL Server lets a single checked <code>SELECT</code> through and rolls it back.
           On writable connections, SQL with <code>DELETE</code>, <code>UPDATE</code>, <code>DROP</code> or <code>TRUNCATE</code> asks before it runs.</p>
       </figcaption>
     </figure>
@@ -262,7 +286,7 @@
       <figcaption class="lg:order-1 lg:col-span-2">
         <h3 class="text-xl font-bold">Query plans</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Select a statement and choose <strong>Explain</strong> to see its estimated plan without running it. Expand branches to find index lookups in teal and table scans in orange.
-          PostgreSQL also shows estimated rows and relative costs.</p>
+          PostgreSQL, MySQL and SQL Server also show estimated rows and relative costs.</p>
       </figcaption>
     </figure>
   </div>
@@ -275,8 +299,8 @@
     <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
-        <h3 class="mt-4 font-semibold">Native SQLite &amp; PostgreSQL</h3>
-        <p class="mt-2 text-sm leading-relaxed text-ink/80">Drop a SQLite file onto the window, or paste a PostgreSQL URL or enter host, port, database, user, password and SSL mode.</p>
+        <h3 class="mt-4 font-semibold">Four database engines</h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Drop a SQLite file onto the window, or paste a PostgreSQL, MySQL, MariaDB or SQL Server URL, or enter host, port, database, user, password and SSL mode.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
@@ -301,7 +325,7 @@
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
         <h3 class="mt-4 font-semibold">Cancellable queries</h3>
-        <p class="mt-2 text-sm leading-relaxed text-ink/80">Cancelling stops the row stream and requests server-side cancellation on PostgreSQL. The status bar shows elapsed time and row counts.</p>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Cancelling stops the row stream and requests server-side cancellation on PostgreSQL, MySQL and SQL Server. The status bar shows elapsed time and row counts.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><path d="M17 14v6M14 17h6"/></svg>
@@ -336,6 +360,7 @@
           <tr><td class="px-5 py-3">Request autocomplete suggestions</td><td class="px-5 py-3"><kbd>Ctrl+Space</kbd></td></tr>
           <tr><td class="px-5 py-3">Format the selection or the whole script</td><td class="px-5 py-3"><kbd>Shift+Alt+F</kbd> (<kbd>Shift+Option+F</kbd> on macOS)</td></tr>
           <tr><td class="px-5 py-3">Undo / redo in the editor</td><td class="px-5 py-3"><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd></td></tr>
+          <tr><td class="px-5 py-3">Find and replace in the editor</td><td class="px-5 py-3"><kbd>Ctrl+H</kbd> (<kbd>Cmd+Option+F</kbd> on macOS)</td></tr>
           <tr><td class="px-5 py-3">Search and filter results</td><td class="px-5 py-3"><kbd>Ctrl+F</kbd></td></tr>
           <tr><td class="px-5 py-3">Open or close a query tab</td><td class="px-5 py-3"><kbd>Ctrl+T</kbd> / <kbd>Ctrl+W</kbd></td></tr>
           <tr><td class="px-5 py-3">Open a <code>.sql</code> file</td><td class="px-5 py-3"><kbd>Ctrl+O</kbd></td></tr>
@@ -387,12 +412,12 @@
 </footer>
 
 <script>
-  const RELEASE = 'https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.3.0/';
+  const RELEASE = 'https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/';
   const BUILDS = {
-    windows: ['Windows x64', 'castordb-v0.3.0-windows-x86_64.zip'],
-    macArm: ['macOS (Apple Silicon)', 'castordb-v0.3.0-macos-arm64.zip'],
-    macIntel: ['macOS (Intel)', 'castordb-v0.3.0-macos-x86_64.zip'],
-    linux: ['Linux x64', 'castordb-v0.3.0-linux-x86_64.tar.gz'],
+    windows: ['Windows x64', 'castordb-v0.4.0-windows-x86_64.zip'],
+    macArm: ['macOS (Apple Silicon)', 'castordb-v0.4.0-macos-arm64.zip'],
+    macIntel: ['macOS (Intel)', 'castordb-v0.4.0-macos-x86_64.zip'],
+    linux: ['Linux x64', 'castordb-v0.4.0-linux-x86_64.tar.gz'],
   };
 
   // Pure so it can be checked from the console: pickBuild('Win32', navigator.userAgent, '').
@@ -420,9 +445,9 @@
     if (key === 'macArm' || key === 'macIntel') {
       const other = key === 'macArm' ? 'macIntel' : 'macArm';
       document.getElementById('hero-note').innerHTML =
-        'v0.3.0 · Different chip? <a class="font-medium text-brand hover:underline" href="' + RELEASE + BUILDS[other][1] + '">' + BUILDS[other][0] + '</a> ·';
+        'v0.4.0 · Different chip? <a class="font-medium text-brand hover:underline" href="' + RELEASE + BUILDS[other][1] + '">' + BUILDS[other][0] + '</a> ·';
     } else {
-      document.getElementById('hero-note').textContent = 'v0.3.0 · Free and open source (MIT).';
+      document.getElementById('hero-note').textContent = 'v0.4.0 · Free and open source (MIT).';
     }
   }
   setupHero();

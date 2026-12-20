@@ -37,6 +37,7 @@
   <g font-family="Arial, Helvetica, sans-serif" fill="#152f34" text-anchor="middle">
     <text x="600" y="395" font-weight="700" font-size="112" letter-spacing="-5">Castor<tspan fill="#08786e">DB</tspan></text>
     <text x="600" y="458" font-size="38">A desktop SQL client built in Rust</text>
-    <text x="600" y="528" font-size="24" font-weight="700" fill="#08786e">SQLite · PostgreSQL · Windows · macOS · Linux</text>
+    <text x="600" y="518" font-size="24" font-weight="700" fill="#08786e">SQLite · PostgreSQL · MySQL · SQL Server</text>
+    <text x="600" y="554" font-size="22" fill="#08786e">Windows · macOS · Linux</text>
   </g>
 </svg>
