@@ -10,10 +10,14 @@ use iced::{Element, Fill};
 use crate::app::Message;
 use crate::design as ui;
 use crate::profiles::{Profile, Target};
+use crate::safety::{Environment, Safety};
 
 #[derive(Debug, Clone)]
 pub enum FormMessage {
     Name(String),
+    Environment(Environment),
+    Color(String),
+    ReadOnly(bool),
     Kind(DriverKind),
     SqlitePath(String),
     Host(String),
@@ -34,6 +38,7 @@ pub struct ConnectionForm {
     /// The saved profile being edited, if any.
     pub profile_id: Option<String>,
     pub name: String,
+    pub safety: Safety,
     pub kind: DriverKind,
     pub sqlite_path: String,
     pub host: String,
@@ -53,6 +58,7 @@ impl Default for ConnectionForm {
         Self {
             profile_id: None,
             name: String::new(),
+            safety: Safety::default(),
             kind: DriverKind::Sqlite,
             sqlite_path: String::new(),
             host: pg.host,
@@ -95,6 +101,7 @@ impl ConnectionForm {
         let mut form = Self {
             profile_id: Some(profile.id.clone()),
             name: profile.name.clone(),
+            safety: profile.safety.clone(),
             kind: profile.kind(),
             save_password: profile.save_password,
             ..Self::default()
@@ -122,6 +129,14 @@ impl ConnectionForm {
     pub fn update(&mut self, message: FormMessage) -> Option<String> {
         match message {
             FormMessage::Name(name) => self.name = name,
+            FormMessage::Environment(env) => {
+                self.safety.environment = env;
+                if env == Environment::Production {
+                    self.safety.read_only = true;
+                }
+            }
+            FormMessage::ReadOnly(value) => self.safety.read_only = value,
+            FormMessage::Color(value) => self.safety.color = value,
             FormMessage::Kind(kind) => self.kind = kind,
             FormMessage::SqlitePath(path) => self.sqlite_path = path,
             FormMessage::Host(host) => self.host = host,
@@ -204,7 +219,11 @@ impl ConnectionForm {
     /// Builds the profile to save under `id`; the name defaults to the target.
     pub fn to_profile(&self, id: String) -> Result<Profile, String> {
         let target = self.target()?;
+        if !self.safety.color.trim().is_empty() && self.safety.custom_color().is_none() {
+            return Err("Use a six-digit hex color such as #87BBFF or leave it blank.".into());
+        }
         let mut profile = Profile {
+            safety: self.safety.clone(),
             id,
             name: self.name.trim().to_owned(),
             target,
@@ -349,6 +368,56 @@ impl ConnectionForm {
                 input("My database", &self.name, FormMessage::Name)
             ),
             target,
+            row![
+                field(
+                    "Environment",
+                    pick_list(
+                        &[
+                            Environment::Development,
+                            Environment::Staging,
+                            Environment::Production
+                        ][..],
+                        Some(self.safety.environment),
+                        |env| Message::Form(FormMessage::Environment(env)),
+                    )
+                    .text_size(13)
+                    .padding(8)
+                    .width(Fill)
+                ),
+                field(
+                    "Color",
+                    row![
+                        text("●").size(17).color(self.safety.accent()),
+                        input("Auto", &self.safety.color, FormMessage::Color).width(83),
+                    ]
+                    .align_y(iced::Center)
+                    .spacing(4)
+                ),
+            ]
+            .spacing(8),
+            column![
+                checkbox(self.safety.read_only)
+                    .label("Read only")
+                    .size(15)
+                    .text_size(13)
+                    .on_toggle(|v| Message::Form(FormMessage::ReadOnly(v))),
+                text(
+                    if self.safety.environment == Environment::Production && !self.safety.read_only {
+                        "Production writes enabled on connect"
+                    } else {
+                        "Applies on connect  ·  Optional color #RRGGBB"
+                    }
+                )
+                .size(11)
+                .color(
+                    if self.safety.environment == Environment::Production && !self.safety.read_only {
+                        ui::RED
+                    } else {
+                        ui::MUTED
+                    }
+                ),
+            ]
+            .spacing(5),
             actions,
         ]
         .spacing(12)

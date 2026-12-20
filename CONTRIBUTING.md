@@ -25,6 +25,8 @@ You can help without a Rust toolchain. Try the [sample database](README.md#try-i
 [search existing issues](https://github.com/pcostabuxeda-crypto/castordb/issues) before opening
 a report. Include the OS, processor, CastorDB version and the shortest steps to reproduce it.
 Use synthetic data and remove credentials, connection URLs and personal information.
+Report security problems privately as described in [SECURITY.md](SECURITY.md). By taking part
+you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 For a first patch, pick a small task and describe your approach in an issue to avoid duplicate work.
 Here are three starting points.
@@ -224,6 +226,21 @@ CASTORDB_PG_URL=postgres://postgres:castordb@127.0.0.1:55432/castordb_test cargo
 
 UI changes must be tried in the running app (`cargo run -p castordb-ui`) and described in the PR,
 with a screenshot when something visible changed.
+
+### Screenshots
+
+Use the built-in renderer for README images. It draws the application with the pointer
+disabled and uses a fresh temporary copy of the SQLite sample database.
+
+```sh
+cargo test -p castordb-ui --locked app::screenshots::render_ -- --ignored
+```
+
+Review the PNGs in `target/readme/` and copy the ones you want to update to `docs/assets/`.
+For a new view, add a capture in [screenshots.rs](crates/ui/src/app/screenshots.rs).
+Use sample data only. Check screenshots for readable text, complete panels and the absence
+of mouse pointers, blue tracking halos, hover tooltips and desktop overlays. For manual
+captures, move the pointer outside the application and wait for any visual effects to fade.
 
 ---
 

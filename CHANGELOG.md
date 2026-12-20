@@ -7,6 +7,61 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
+### Added
+
+- Label connections as Development, Staging or Production and choose a custom
+  color per profile. Selecting Production enables read-only mode by default.
+- Protect SQLite and PostgreSQL sessions against writes, including grid edits
+  and CSV imports. Review potentially destructive SQL before running it on
+  writable connections.
+- Format SQL with **Format**, the command palette or Shift+Alt+F
+  (Shift+Option+F on macOS): the selection, or the whole script without one.
+  Clauses, joins, CTEs, CASE, subqueries and scripts are laid out with 2 or 4
+  space indentation and UPPER or lower case keywords. Literals, comments and
+  identifiers are kept as written, and nothing is sent to the database.
+- Undo and redo editor changes with Ctrl/Cmd+Z and Ctrl+Y or Ctrl/Cmd+Shift+Z.
+  A format is a single step.
+- Arrange result columns: drag headers to reorder, pin columns to the left,
+  hide and show them, and restore the original layout from the right-click
+  menu. The layout is kept when a query is run again with the same columns.
+- Select result cells with Shift+click and Ctrl/Cmd+click, including whole rows,
+  and copy rectangular selections as tab-separated text that pastes into
+  Excel and other spreadsheets, with or without headers.
+- Right-click result cells, row numbers and headers for copy, inspect, profile
+  and column layout actions.
+- Compare visible table and column definitions across two connected workspaces.
+  Filter additions, removals and changes, swap sides and export a JSON report.
+- Inspect estimated SQLite and PostgreSQL query plans with **Explain**. Expand
+  branches, distinguish index lookups from scans and return to existing results.
+- Profile a result column from the inspector: rows analyzed, distinct values,
+  NULL share, minimum, maximum and mean, and a chart of the most frequent values.
+- Keep multiple database connections open in one window. Each workspace keeps
+  its own query tabs, results and explorer while queries run in the background.
+- Search commands, open tabs, tables and views from the command palette with
+  Ctrl/Cmd+Shift+P. Jump straight to tables and views with Ctrl/Cmd+P.
+- Explore SQLite and PostgreSQL foreign keys in a searchable schema diagram.
+  Move tables, highlight links, pan, zoom and export the complete layout to SVG.
+- Plot visible query results as bar, line, pie or scatter charts. Pick columns
+  and colors, inspect values on hover and export the chart to PNG.
+- Copy the selected result row with its column names as JSON, CSV or a
+  Markdown table from the "Copy row as" menu next to "Copy selection".
+
+### Changed
+
+- Drag tables and pan the schema diagram with cached native drawing. Moving
+  the pointer no longer rebuilds the entire diagram as an SVG.
+- Row numbers stay visible while results scroll horizontally. Clicking a header
+  sorts on release, so a header can also be dragged.
+- Copying a whole row follows the displayed column order and skips hidden
+  columns. **Copy row as** still copies every column.
+- **Breaking (`castordb-core`):** exhaustive engine matches must handle
+  `Request::Explain`, `Event::Explained` and `Request::ConnectReadOnly`.
+  Exhaustive error matches must handle `DbError::ReadOnly`.
+- **Breaking (`castordb-core`):** exhaustive engine matches must handle
+  `Request::LoadSchema` and `Event::SchemaLoaded`.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
@@ -70,6 +125,7 @@ First public version. Requires Rust 1.94 or newer to build from source.
   row copy as tab-separated values, streaming CSV export.
 - Status bar with row counts, affected rows and execution time.
 
-[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.1.0

@@ -29,18 +29,27 @@ const CODEC: RowCodec<Sqlite> = RowCodec {
 pub struct SqliteDriver {
     pool: SqlitePool,
     label: String,
+    read_only: bool,
 }
 
 impl SqliteDriver {
     /// Opens an existing SQLite file. The journal mode is left untouched so
     /// that opening a database never changes it on disk.
     pub async fn open(path: &Path) -> Result<Self, DbError> {
+        Self::open_with_access(path, false).await
+    }
+
+    pub(super) async fn open_with_access(path: &Path, read_only: bool) -> Result<Self, DbError> {
         if !tokio::fs::try_exists(path).await? {
             return Err(DbError::FileNotFound(path.to_path_buf()));
         }
-        let options = SqliteConnectOptions::new()
+        let mut options = SqliteConnectOptions::new()
             .filename(path)
+            .read_only(read_only)
             .create_if_missing(false);
+        if read_only {
+            options = options.pragma("query_only", "ON");
+        }
         let pool = SqlitePoolOptions::new()
             .max_connections(MAX_CONNECTIONS)
             .acquire_timeout(ACQUIRE_TIMEOUT)
@@ -50,14 +59,35 @@ impl SqliteDriver {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        Ok(Self { pool, label })
+        Ok(Self {
+            pool,
+            label,
+            read_only,
+        })
     }
 }
 
 #[async_trait]
 impl DatabaseDriver for SqliteDriver {
+    async fn explain(&self, sql: &str) -> Result<Vec<crate::plan::Step>, DbError> {
+        let command = crate::plan::command(self.kind(), sql)?;
+        let rows = sqlx::query(AssertSqlSafe(command))
+            .persistent(false)
+            .fetch_all(&self.pool)
+            .await?;
+        let mut steps = Vec::with_capacity(rows.len());
+        for row in rows {
+            steps.push((row.try_get(0)?, row.try_get(1)?, row.try_get(3)?));
+        }
+        Ok(crate::plan::sqlite(steps))
+    }
+
     fn kind(&self) -> DriverKind {
         DriverKind::Sqlite
+    }
+
+    fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     fn label(&self) -> &str {
@@ -109,7 +139,60 @@ impl DatabaseDriver for SqliteDriver {
             .collect()
     }
 
+    async fn schema(&self) -> Result<crate::schema::Schema, DbError> {
+        let mut builder = crate::schema::Builder::new(self.kind());
+        let table = |name| TableRef { schema: None, name };
+        let mut tx = self.pool.begin().await?;
+        let columns = sqlx::query(
+            r#"
+            SELECT t.name, c.name, c.type, c."notnull", c.pk
+            FROM main.sqlite_master t CROSS JOIN pragma_table_xinfo(t.name, 'main') c
+            WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_*' AND c.hidden != 1
+            ORDER BY t.name COLLATE NOCASE, c.cid"#,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for row in columns {
+            builder.column(
+                table(row.try_get_unchecked(0)?),
+                ColumnInfo {
+                    name: row.try_get_unchecked(1)?,
+                    data_type: row.try_get_unchecked(2)?,
+                    nullable: row.try_get_unchecked::<i64, _>(3)? == 0,
+                    primary_key: row.try_get_unchecked::<i64, _>(4)? > 0,
+                },
+            );
+        }
+        // REFERENCES parent without a column list uses the parent's PK order.
+        let links = sqlx::query(
+            r#"
+            SELECT t.name, f."from", f."table", COALESCE(f."to", (
+                SELECT p.name FROM pragma_table_info(f."table", 'main') p
+                WHERE p.pk = f.seq + 1))
+            FROM main.sqlite_master t CROSS JOIN pragma_foreign_key_list(t.name, 'main') f
+            WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_*'
+            ORDER BY t.name, f.id, f.seq"#,
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        for row in links {
+            if let Some(target) = row.try_get_unchecked::<Option<String>, _>(3)? {
+                builder.link(
+                    table(row.try_get_unchecked(0)?),
+                    row.try_get_unchecked(1)?,
+                    table(row.try_get_unchecked(2)?),
+                    target,
+                );
+            }
+        }
+        Ok(builder.finish())
+    }
+
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
         plan.validate(self).await?;
         let mut tx = self.pool.begin().await?;
         for statement in plan.statements() {
@@ -127,9 +210,15 @@ impl DatabaseDriver for SqliteDriver {
     fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor {
         let (tx, cursor) = QueryCursor::channel(options.cancel.clone());
         let pool = self.pool.clone();
+        let read_only = self.read_only;
         tokio::spawn(async move {
             let QueryOptions { page_size, cancel } = options;
             let result = async {
+                let sql = if read_only {
+                    crate::sql::read_only_statement(DriverKind::Sqlite, &sql)?
+                } else {
+                    &sql
+                };
                 let mut conn = tokio::select! {
                     biased;
                     _ = cancel.cancelled() => return Err(DbError::Cancelled),
@@ -138,7 +227,7 @@ impl DatabaseDriver for SqliteDriver {
                 // Dropping the row stream stops SQLite between two rows. A single
                 // long `step` (e.g. a huge sort) runs to completion in the worker
                 // thread, but its rows are discarded.
-                query::run_query::<Sqlite>(&mut conn, &sql, page_size, &tx, &cancel, &CODEC).await
+                query::run_query::<Sqlite>(&mut conn, sql, page_size, &tx, &cancel, &CODEC).await
             }
             .await;
             query::report_failure(&tx, result).await;
@@ -154,6 +243,9 @@ impl DatabaseDriver for SqliteDriver {
         mut rows: mpsc::Receiver<ImportBatch>,
         cancel: &CancellationToken,
     ) -> Result<u64, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
         let mut tx = self.pool.begin().await?;
         match insert_all(&mut tx, setup, table, columns, &mut rows, cancel).await {
             Ok(written) => {

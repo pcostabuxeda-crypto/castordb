@@ -40,6 +40,8 @@ pub struct Profile {
     /// Whether the password is kept in the OS credential store.
     #[serde(default)]
     pub save_password: bool,
+    #[serde(default)]
+    pub safety: crate::safety::Safety,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -236,6 +238,7 @@ mod tests {
         vec![
             Profile {
                 id: "c1".into(),
+                safety: Default::default(),
                 name: "Local file".into(),
                 target: Target::Sqlite {
                     path: PathBuf::from("C:/data/app.db"),
@@ -244,6 +247,11 @@ mod tests {
             },
             Profile {
                 id: "c2".into(),
+                safety: crate::safety::Safety {
+                    environment: crate::safety::Environment::Production,
+                    color: "#b3c4d5".into(),
+                    read_only: true,
+                },
                 name: "Staging".into(),
                 target: Target::Postgres {
                     host: "db.example.com".into(),
@@ -300,6 +308,7 @@ mod tests {
             }
         ));
         assert!(!profiles[0].save_password);
+        assert_eq!(profiles[0].safety, crate::safety::Safety::default());
     }
 
     #[test]

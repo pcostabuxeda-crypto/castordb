@@ -5,6 +5,13 @@
 //! [`Event`]s through a subscription. File dialogs and the clipboard run as
 //! Iced tasks, so the UI thread is never blocked.
 
+mod palette;
+#[cfg(test)]
+mod screenshots;
+mod workspaces;
+pub use palette::shortcut as palette_shortcut;
+pub use workspaces::Desktop;
+
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,12 +30,15 @@ use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 use crate::completion::{Action as Completion, Menu};
 use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::design::{self as ui, Icon};
+use crate::diagram::{self, Diagram};
 use crate::editing::{self, Editing, Effect};
 use crate::editor::{self, RunScope};
 use crate::filters::{Action, Filters};
+use crate::formatting;
 use crate::grid::Selection;
 use crate::history::{self, History, HistoryFile, HistoryStore, Outcome};
 use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWizard};
+use crate::plan::{self, Plan};
 use crate::profiles::{self, Profile, ProfileStore};
 use crate::query_tab::QueryTab;
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
@@ -39,6 +49,8 @@ const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Palette(palette::Action),
+    Diagram(diagram::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
     EngineReady(EngineHandle),
@@ -53,6 +65,8 @@ pub enum Message {
     ToggleSidebar,
     ToggleEditor,
     FilterTables(String),
+    Chart(crate::chart::Action),
+    ChartSaved(Result<Option<String>, String>),
     SqliteFilePicked(Option<PathBuf>),
     Connect,
     OpenSample,
@@ -107,17 +121,24 @@ pub enum Message {
     },
 
     EditorAction(text_editor::Action),
+    Undo,
+    Redo,
+    Format(formatting::Action),
     Complete(Completion),
     Run(RunScope),
+    ConfirmRun,
+    Plan(plan::Action),
     Cancel,
 
     Filter(Action),
     GridScrolled(Viewport),
     LoadMore,
     GridSelect(Selection),
+    Grid(crate::grid::GridAction),
     OpenInspector,
     ToggleInspector,
     InspectorRaw(bool),
+    InspectorProfile(bool),
     ResizeColumn {
         index: usize,
         width: f32,
@@ -125,6 +146,7 @@ pub enum Message {
     },
     AutoFitColumns,
     CopyCell,
+    CopyRowAs(crate::grid::CopyFormat),
     ExportFormatPicked(ExportFormat),
     Export,
     /// The chosen file and format, for the query that was shown when export started.
@@ -133,7 +155,23 @@ pub enum Message {
     Import(ImportAction),
 }
 
+#[derive(Clone, Copy)]
+enum CloseTarget {
+    Workspace,
+    Window(window::Id),
+}
+
+struct PendingRun {
+    sql: String,
+    operation: &'static str,
+    scope: RunScope,
+}
+
 pub struct App {
+    safety: crate::safety::Safety,
+    pending_run: Option<PendingRun>,
+    palette: Option<palette::Palette>,
+    diagram: Option<Diagram>,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
     engine: Option<EngineHandle>,
@@ -155,10 +193,13 @@ pub struct App {
     active_tab: usize,
     /// Number of the tab with unsaved changes the user asked to close.
     pending_close: Option<u32>,
-    closing_window: Option<window::Id>,
+    closing: Option<CloseTarget>,
     next_tab_number: u32,
     next_query_id: QueryId,
     notice: Option<String>,
+    format_options: castordb_core::format::FormatOptions,
+    format_store: Option<formatting::Store>,
+    format_options_open: bool,
     /// The CSV import wizard, shown over the workspace while open.
     import: Option<ImportWizard>,
     /// What to open once the engine is ready (from the command line).
@@ -221,15 +262,37 @@ impl App {
             ),
             None => Task::none(),
         };
-        let load = Task::batch([load, load_history]);
-        let app = Self {
+        let format_store = formatting::Store::default_location();
+        let load_format = match format_store.clone() {
+            Some(store) => Task::perform(run_io(move || store.load()), |result| {
+                Message::Format(formatting::Action::Loaded(result))
+            }),
+            None => Task::none(),
+        };
+        let load = Task::batch([load, load_history, load_format]);
+        let mut app = Self::empty(startup, store, History::new(history_store), notice);
+        app.format_store = format_store;
+        (app, load)
+    }
+
+    fn empty(
+        startup: Option<Startup>,
+        store: Option<ProfileStore>,
+        history: History,
+        notice: Option<String>,
+    ) -> Self {
+        Self {
+            palette: None,
+            diagram: None,
             editing: None,
             pending_edit: None,
+            safety: Default::default(),
+            pending_run: None,
             engine: None,
             store,
             profiles: Vec::new(),
             pending_delete: None,
-            history: History::new(history_store),
+            history,
             history_open: false,
             form: ConnectionForm::default(),
             form_open: true,
@@ -242,14 +305,16 @@ impl App {
             tabs: vec![QueryTab::new(1)],
             active_tab: 0,
             pending_close: None,
-            closing_window: None,
+            closing: None,
             next_tab_number: 2,
             next_query_id: 1,
             notice,
+            format_options: Default::default(),
+            format_store: None,
+            format_options_open: false,
             import: None,
             startup,
-        };
-        (app, load)
+        }
     }
 
     pub fn title(&self) -> String {
@@ -265,9 +330,12 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            Subscription::run(engine_events),
             window::close_requests().map(Message::CloseWindow),
-            keyboard::listen().filter_map(global_shortcut),
+            if self.palette.is_some() {
+                event::listen_with(palette::navigation)
+            } else {
+                keyboard::listen().filter_map(global_shortcut)
+            },
             event::listen_with(dropped_file),
         ])
     }
@@ -286,6 +354,99 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Keep the form and credential lookup bound to one connection attempt.
+        if matches!(self.connection, ConnectionState::Connecting)
+            && matches!(
+                &message,
+                Message::Connect
+                    | Message::Form(_)
+                    | Message::ProfileConnect(_)
+                    | Message::ProfileEdit(_)
+                    | Message::NewProfile
+                    | Message::NewPostgres
+                    | Message::OpenSample
+                    | Message::FileDropped(_)
+                    | Message::FilePicked(_)
+                    | Message::SqliteFilePicked(_)
+                    | Message::Disconnect
+            )
+        {
+            return Task::none();
+        }
+        if self.pending_run.is_some() {
+            match &message {
+                Message::Cancel => {
+                    self.pending_run = None;
+                    return Task::none();
+                }
+                Message::ConfirmRun => {}
+                Message::Engine(Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected)
+                | Message::CloseWindow(_)
+                | Message::SqlFileLoaded(..)
+                | Message::FilePicked(_)
+                | Message::SqlFilePicked(_)
+                | Message::SqliteFilePicked(_)
+                | Message::Import(_) => self.pending_run = None,
+                Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::SavePathPicked(..)
+                | Message::ExportPathPicked(..) => {}
+                _ => return Task::none(),
+            }
+        }
+        if self.palette.is_some() {
+            match &message {
+                Message::Palette(_) => {}
+                Message::Engine(Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected)
+                | Message::CloseWindow(_)
+                | Message::FileDropped(_)
+                | Message::SqlFileLoaded(..)
+                | Message::Import(_) => self.palette = None,
+                Message::Engine(_)
+                | Message::EngineReady(_)
+                | Message::ProfilesLoaded(_)
+                | Message::ProfilesSaved(_)
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::StoredPasswordLoaded(_)
+                | Message::ExportPathPicked(..)
+                | Message::FilePicked(_)
+                | Message::SqlFilePicked(_)
+                | Message::SqliteFilePicked(_)
+                | Message::SavePathPicked(..)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                _ => return Task::none(),
+            }
+        }
+        if self.diagram.is_some() {
+            match message {
+                Message::Cancel | Message::Diagram(diagram::Action::Close) => {
+                    self.diagram = None;
+                    return self.tab().grid.restore_scroll();
+                }
+                Message::CloseWindow(id) => {
+                    self.diagram = None;
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                Message::Diagram(_)
+                | Message::ChartSaved(_)
+                | Message::Engine(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                _ => return Task::none(),
+            }
+        }
         // Editing owns the active preview. Global shortcuts cannot run a
         // hidden editor, change tabs or replace the connection underneath it.
         if let Some(editing) = &self.editing {
@@ -294,15 +455,22 @@ impl App {
                 Message::Cancel => return self.edit(editing::Action::Back),
                 Message::CloseWindow(id) if !editing.dirty() => {
                     self.editing = None;
-                    return self.request_window_close(id);
+                    return self.request_close_all(CloseTarget::Window(id));
                 }
                 Message::CloseWindow(_) => return self.edit(editing::Action::Exit),
                 Message::Engine(_)
                 | Message::GridSelect(_)
+                | Message::ChartSaved(_)
                 | Message::FileSaved { .. }
+                | Message::ProfilesLoaded(_)
+                | Message::ProfilesSaved(_)
                 | Message::HistoryLoaded(_)
-                | Message::HistorySaved(_) => {}
-                Message::GridScrolled(_) | Message::LoadMore if !editing.saving() => {}
+                | Message::HistorySaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                Message::GridScrolled(_)
+                | Message::Grid(crate::grid::GridAction::PinnedScrolled(_))
+                | Message::LoadMore
+                    if !editing.saving() => {}
                 _ => return Task::none(),
             }
         }
@@ -310,12 +478,44 @@ impl App {
         // and column lookups must not steal it or reopen a dismissed one.
         if !matches!(
             &message,
-            Message::Complete(_) | Message::Engine(_) | Message::GridScrolled(_)
+            Message::Complete(_)
+                | Message::Engine(_)
+                | Message::GridScrolled(_)
+                | Message::Grid(
+                    crate::grid::GridAction::PinnedScrolled(_)
+                        | crate::grid::GridAction::HeaderHover(_)
+                        | crate::grid::GridAction::HeaderLeave
+                )
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_))
         ) {
             self.tab_mut().completion = None;
         }
         match message {
-            Message::CloseWindow(id) => self.request_window_close(id),
+            Message::Palette(action) => self.palette_action(action),
+            Message::Cancel if !self.home && self.tab().grid.menu_open() => {
+                self.tab_mut().grid.close_menu();
+                Task::none()
+            }
+            Message::Diagram(diagram::Action::Open) => {
+                if matches!(self.connection, ConnectionState::Connected { .. }) && self.import.is_none() {
+                    let id = self.next_query_id;
+                    self.next_query_id += 1;
+                    if self.send(Request::LoadSchema { id }) {
+                        self.pending_edit = None;
+                        self.diagram = Some(Diagram::loading(id));
+                    }
+                }
+                Task::none()
+            }
+            Message::Diagram(action) => self
+                .diagram
+                .as_mut()
+                .map_or_else(Task::none, |d| d.update(action)),
+            Message::CloseWindow(id) => self.request_close_all(CloseTarget::Window(id)),
+            Message::Edit(_) if self.safety.read_only => {
+                self.notice = Some("Read-only connection. Editing is disabled.".into());
+                Task::none()
+            }
             Message::Edit(editing::Action::Start) => {
                 if let (Some(id), Some(table)) = (self.tab().query, self.tab().preview_of.clone()) {
                     if self.send(Request::LoadColumns(table)) {
@@ -348,6 +548,62 @@ impl App {
             }
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
+                Task::none()
+            }
+            Message::ChartSaved(result) => {
+                match result {
+                    Ok(Some(path)) => self.notice = Some(format!("Saved chart to {path}")),
+                    Ok(None) => {}
+                    Err(e) => self.notice = Some(format!("Chart export failed. {e}")),
+                }
+                Task::none()
+            }
+            Message::Plan(plan::Action::Open) => self.explain(),
+            Message::Plan(plan::Action::Close) | Message::Cancel
+                if !self.home && self.tab().plan.is_some() =>
+            {
+                self.tab_mut().plan = None;
+                self.tab().grid.restore_scroll()
+            }
+            Message::Plan(plan::Action::Toggle(index)) => {
+                if let Some(plan) = &mut self.tab_mut().plan {
+                    plan.toggle(index);
+                }
+                Task::none()
+            }
+            Message::Plan(plan::Action::Close) => Task::none(),
+            Message::Chart(_) | Message::Filter(_) | Message::CopyCell | Message::CopyRowAs(_)
+                if self.tab().plan.is_some() =>
+            {
+                Task::none()
+            }
+            Message::Chart(crate::chart::Action::Open) => {
+                let tab = self.tab_mut();
+                if !tab.is_busy() {
+                    tab.chart = crate::chart::Chart::new(&tab.grid);
+                }
+                Task::none()
+            }
+            Message::Chart(crate::chart::Action::Close) | Message::Cancel
+                if !self.home && self.tab().chart.is_some() =>
+            {
+                self.tab_mut().chart = None;
+                self.tab().grid.restore_scroll()
+            }
+            Message::Chart(action) => {
+                let tab = self.tab_mut();
+                match &mut tab.chart {
+                    Some(chart) => chart.update(action, &tab.grid),
+                    None => Task::none(),
+                }
+            }
+            Message::ToggleEditor
+            | Message::Run(_)
+            | Message::CopyCell
+            | Message::CopyRowAs(_)
+            | Message::Filter(_)
+                if self.tab().chart.is_some() =>
+            {
                 Task::none()
             }
             Message::ToggleEditor if self.home => Task::none(),
@@ -452,7 +708,7 @@ impl App {
             Message::BrowseSqlite => Task::perform(pick_sqlite_file(), Message::SqliteFilePicked),
             Message::SqliteFilePicked(Some(path)) => {
                 self.form.sqlite_path = path.display().to_string();
-                self.connect()
+                Task::none()
             }
             Message::SqliteFilePicked(None) => Task::none(),
             Message::Connect => self.connect(),
@@ -560,7 +816,7 @@ impl App {
                 None => Task::none(),
             },
             Message::CloseCancel => {
-                self.closing_window = None;
+                self.closing = None;
                 self.pending_close = None;
                 Task::none()
             }
@@ -583,7 +839,7 @@ impl App {
             },
             Message::SavePathPicked(number, None) => {
                 if self.pending_close == Some(number) {
-                    self.closing_window = None;
+                    self.closing = None;
                     self.pending_close = None;
                 }
                 Task::none()
@@ -596,17 +852,36 @@ impl App {
             } => self.on_file_saved(tab, path, text, result),
 
             Message::Complete(action) => self.complete(action),
+            Message::Undo | Message::Redo | Message::Format(formatting::Action::Run) if self.home => {
+                Task::none()
+            }
+            Message::Undo | Message::Redo => {
+                let tab = self.tab_mut();
+                let changed = if matches!(message, Message::Undo) {
+                    tab.undo.undo(&mut tab.editor)
+                } else {
+                    tab.undo.redo(&mut tab.editor)
+                };
+                if changed {
+                    self.editor_replaced();
+                }
+                Task::none()
+            }
+            Message::Format(action) => self.format(action),
             Message::EditorAction(action) => {
                 use text_editor::{
                     Action::Edit,
                     Edit::{Backspace, Delete, Insert},
                 };
                 let automatic = matches!(action, Edit(Insert(_) | Backspace | Delete));
-                if matches!(action, text_editor::Action::Edit(_)) {
+                let edit = matches!(action, text_editor::Action::Edit(_));
+                if edit {
+                    self.tab_mut().plan = None;
                     self.tab_mut().detach_preview();
                 }
-                let edit = matches!(action, text_editor::Action::Edit(_));
-                self.tab_mut().editor.perform(action);
+                let tab = self.tab_mut();
+                tab.undo.record(&tab.editor, &action);
+                tab.editor.perform(action);
                 if edit {
                     self.tab_mut().refresh_dirty();
                 }
@@ -616,9 +891,20 @@ impl App {
                 Task::none()
             }
             // Keyboard shortcuts must never run SQL or copy data from a hidden tab.
-            Message::Run(_) | Message::CopyCell | Message::Cancel if self.home => Task::none(),
+            Message::Run(_) | Message::CopyCell | Message::CopyRowAs(_) | Message::Cancel if self.home => {
+                Task::none()
+            }
             Message::Run(_) if !matches!(self.connection, ConnectionState::Connected { .. }) => {
                 self.notice = Some("Connect a database to run SQL".into());
+                Task::none()
+            }
+            Message::ConfirmRun => {
+                if let Some(run) = self.pending_run.take() {
+                    if matches!(self.connection, ConnectionState::Connected { .. }) && !self.safety.read_only
+                    {
+                        return self.execute_sql(run.sql);
+                    }
+                }
                 Task::none()
             }
             Message::Run(scope) => {
@@ -656,12 +942,14 @@ impl App {
                     Task::none()
                 }
             }
+            Message::Grid(action) => self.grid_action(action),
             Message::OpenInspector => self.tab_mut().grid.inspect(true),
             Message::ToggleInspector => {
                 let grid = &mut self.tab_mut().grid;
                 grid.inspect(!grid.inspecting())
             }
             Message::InspectorRaw(raw) => self.tab_mut().grid.show_raw(raw),
+            Message::InspectorProfile(open) => self.tab_mut().grid.profile(open),
             Message::AutoFitColumns => self.tab_mut().grid.auto_fit(),
             Message::ResizeColumn { index, width, extra } => {
                 self.tab_mut().grid.resize(index, width, extra);
@@ -676,6 +964,16 @@ impl App {
                     self.notice = Some(String::from(
                         "Click a cell, or a row number for the whole row, then copy",
                     ));
+                    Task::none()
+                }
+            },
+            Message::CopyRowAs(format) => match self.tab().grid.selected_row_as(format) {
+                Some(value) => {
+                    self.notice = Some(format!("Row copied as {format}"));
+                    iced::clipboard::write(value)
+                }
+                None => {
+                    self.notice = Some(String::from("Click a cell or a row number, then copy the row"));
                     Task::none()
                 }
             },
@@ -702,6 +1000,10 @@ impl App {
     }
 
     fn import_action(&mut self, action: ImportAction) -> Task<Message> {
+        if self.safety.read_only && self.import.is_none() {
+            self.notice = Some("Read-only connection. CSV import is disabled.".into());
+            return Task::none();
+        }
         let effect = match (&mut self.import, action) {
             (Some(wizard), action) => wizard.update(action),
             (None, action @ (ImportAction::Open | ImportAction::FilePicked(Some(_)))) => {
@@ -853,6 +1155,7 @@ impl App {
         };
         let tab = self.tab();
         if self.home
+            || self.safety.read_only
             || tab.preview_of.as_ref() != Some(table)
             || tab.exporting.is_some()
             || !matches!(tab.status, crate::query_tab::QueryStatus::Ready { .. })
@@ -881,7 +1184,31 @@ impl App {
     }
 
     fn on_engine_event(&mut self, event: Event) -> Task<Message> {
+        if matches!(
+            event,
+            Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected
+        ) {
+            self.diagram = None;
+            for tab in &mut self.tabs {
+                tab.plan = None;
+            }
+        }
         match event {
+            Event::Explained { id, result } => {
+                if let Some(plan) = self
+                    .tabs
+                    .iter_mut()
+                    .filter_map(|tab| tab.plan.as_mut())
+                    .find(|plan| plan.id == id)
+                {
+                    plan.result = Some(result);
+                }
+            }
+            Event::SchemaLoaded { id, result } => {
+                if let Some(diagram) = self.diagram.as_mut().filter(|d| d.id == id) {
+                    diagram.loaded(result);
+                }
+            }
             Event::EditsApplied { id, result } => {
                 if self.tab().query == Some(id) {
                     if let Some(editing) = self.editing.as_mut().filter(|e| e.saving()) {
@@ -1063,6 +1390,8 @@ impl App {
         self.form = ConnectionForm::from_sqlite_path(path.clone());
         self.form.name = String::from("Sample database");
         if self.send(Request::OpenSample { path }) {
+            self.safety = Default::default();
+            self.pending_edit = None;
             self.connection = ConnectionState::Connecting;
             self.tables.clear();
             self.notice = Some(String::from("Preparing the sample database…"));
@@ -1201,7 +1530,7 @@ impl App {
         let closing = self.pending_close == Some(number);
         if let Err(error) = result {
             if closing {
-                self.closing_window = None;
+                self.closing = None;
                 self.pending_close = None;
             }
             self.notice = Some(format!("Could not save {}: {error}", path.display()));
@@ -1216,7 +1545,7 @@ impl App {
             self.pending_close = None;
             if self.tabs[index].dirty {
                 // A later edit was not part of this asynchronous write.
-                self.closing_window = None;
+                self.closing = None;
                 return self.request_close(index);
             }
             return self.close_tab(index);
@@ -1224,12 +1553,13 @@ impl App {
         Task::none()
     }
 
-    fn request_window_close(&mut self, id: window::Id) -> Task<Message> {
+    fn request_close_all(&mut self, target: CloseTarget) -> Task<Message> {
+        self.closing = Some(target);
         if let Some(index) = self.tabs.iter().position(|tab| tab.dirty) {
-            self.closing_window = Some(id);
             self.request_close(index)
         } else {
-            window::close(id)
+            // Desktop checks the other workspaces before closing the window.
+            Task::none()
         }
     }
 
@@ -1250,8 +1580,8 @@ impl App {
         if self.active_tab > index || self.active_tab >= self.tabs.len() {
             self.active_tab = self.active_tab.saturating_sub(1);
         }
-        if let Some(id) = self.closing_window.take() {
-            return self.request_window_close(id);
+        if let Some(target) = self.closing.take() {
+            return self.request_close_all(target);
         }
         if self.home {
             Task::none()
@@ -1277,7 +1607,14 @@ impl App {
     fn connect_with(&mut self, stored_password: Option<String>) {
         match self.form.to_config(stored_password) {
             Ok(config) => {
-                if self.send(Request::Connect(config)) {
+                let request = if self.form.safety.read_only {
+                    Request::ConnectReadOnly(config)
+                } else {
+                    Request::Connect(config)
+                };
+                if self.send(request) {
+                    self.pending_edit = None;
+                    self.safety = self.form.safety.clone();
                     self.connection = ConnectionState::Connecting;
                     self.tables.clear();
                     return;
@@ -1393,6 +1730,101 @@ impl App {
         self.tab_mut().completion = menu;
     }
 
+    /// After undo, redo or a format replaced the editor text.
+    fn editor_replaced(&mut self) {
+        let tab = self.tab_mut();
+        tab.plan = None;
+        tab.detach_preview();
+        tab.completion = None;
+        tab.refresh_dirty();
+    }
+
+    /// Formats the selection, or the whole script, as one undoable step. The
+    /// SQL only goes through the formatter: nothing reaches the engine.
+    fn format(&mut self, action: formatting::Action) -> Task<Message> {
+        use formatting::Action;
+        use text_editor::{Cursor, Position};
+        match action {
+            Action::Run => {
+                let options = self.format_options;
+                let tab = self.tab_mut();
+                let selection = tab
+                    .editor
+                    .selection()
+                    .filter(|selected| !selected.trim().is_empty());
+                let scope = if selection.is_some() {
+                    "selection"
+                } else {
+                    "script"
+                };
+                let source = selection.clone().unwrap_or_else(|| tab.editor.text());
+                let formatted = castordb_core::format::format(&source, options);
+                if formatted == source {
+                    self.notice = Some(format!("The {scope} is already formatted"));
+                    return Task::none();
+                }
+                tab.undo.checkpoint(&tab.editor);
+                if selection.is_some() {
+                    tab.editor
+                        .perform(text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(
+                            formatted,
+                        ))));
+                } else {
+                    let line = tab.editor.cursor().position.line;
+                    tab.editor = text_editor::Content::with_text(&formatted);
+                    let line = line.min(tab.editor.line_count().saturating_sub(1));
+                    tab.editor.move_to(Cursor {
+                        position: Position { line, column: 0 },
+                        selection: None,
+                    });
+                }
+                self.editor_replaced();
+                let undo = if cfg!(target_os = "macos") {
+                    "Cmd+Z"
+                } else {
+                    "Ctrl+Z"
+                };
+                self.notice = Some(format!("Formatted the {scope} · {undo} undoes it"));
+                Task::none()
+            }
+            Action::ToggleOptions => {
+                self.format_options_open = !self.format_options_open;
+                Task::none()
+            }
+            Action::Indent(indent) => {
+                self.format_options.indent = indent;
+                self.save_format_options()
+            }
+            Action::Keywords(keywords) => {
+                self.format_options.keywords = keywords;
+                self.save_format_options()
+            }
+            Action::Loaded(Ok(options)) => {
+                self.format_options = options;
+                Task::none()
+            }
+            Action::Loaded(Err(error)) => {
+                self.notice = Some(format!("Formatter options not loaded: {error}"));
+                Task::none()
+            }
+            Action::Saved(Ok(())) => Task::none(),
+            Action::Saved(Err(error)) => {
+                self.notice = Some(format!("Formatter options not saved: {error}"));
+                Task::none()
+            }
+        }
+    }
+
+    fn save_format_options(&self) -> Task<Message> {
+        let Some(store) = self.format_store.clone() else {
+            return Task::none();
+        };
+        let options = self.format_options;
+        Task::perform(run_io(move || store.save(options)), |result| {
+            Message::Format(formatting::Action::Saved(result))
+        })
+    }
+
     fn complete(&mut self, action: Completion) -> Task<Message> {
         if self.home {
             return Task::none();
@@ -1437,6 +1869,39 @@ impl App {
         }
     }
 
+    fn explain(&mut self) -> Task<Message> {
+        let tab = self.tab();
+        if self.home
+            || self.import.is_some()
+            || self.pending_close.is_some()
+            || self.pending_edit.is_some()
+            || tab.plan.as_ref().is_some_and(|plan| plan.result.is_none())
+            || tab.is_busy()
+            || tab.exporting.is_some()
+            || tab.chart.is_some()
+            || !matches!(self.connection, ConnectionState::Connected { .. })
+        {
+            return Task::none();
+        }
+        let Some(sql) = editor::sql_to_run(
+            &tab.editor.text(),
+            tab.editor.selection(),
+            editor::cursor_offset(&tab.editor),
+            RunScope::Current,
+        ) else {
+            self.notice = Some("Select a statement or place the cursor in a query to explain.".into());
+            return Task::none();
+        };
+        let id = self.next_query_id;
+        self.next_query_id += 1;
+        if self.send(Request::Explain { id, sql }) {
+            self.notice = None;
+            self.editor_expanded = false;
+            self.tab_mut().plan = Some(Plan::loading(id));
+        }
+        Task::none()
+    }
+
     fn execute(&mut self, scope: RunScope) -> Task<Message> {
         let tab = self.tab();
         let text = tab.editor.text();
@@ -1445,7 +1910,25 @@ impl App {
             self.notice = Some(String::from("Nothing to run"));
             return Task::none();
         };
-        if tab.preview_of.is_none() || sql.trim() != text.trim() {
+        if self.import.is_some() || self.pending_close.is_some() || self.pending_edit.is_some() {
+            return Task::none();
+        }
+        if !self.safety.read_only {
+            if let Some(operation) = castordb_core::sql::destructive_operation(&sql) {
+                self.pending_run = Some(PendingRun {
+                    sql,
+                    operation,
+                    scope,
+                });
+                return Task::none();
+            }
+        }
+        self.execute_sql(sql)
+    }
+
+    fn execute_sql(&mut self, sql: String) -> Task<Message> {
+        let tab = self.tab();
+        if tab.preview_of.is_none() || sql.trim() != tab.editor.text().trim() {
             let tab = self.tab_mut();
             tab.preview_of = None;
             tab.filters = Filters::default();
@@ -1555,6 +2038,51 @@ impl App {
         self.tab_mut().start(id)
     }
 
+    fn grid_action(&mut self, action: crate::grid::GridAction) -> Task<Message> {
+        use crate::grid::GridAction;
+        let grid = &mut self.tab_mut().grid;
+        match action {
+            GridAction::Choose(message) => {
+                grid.close_menu();
+                self.update(*message)
+            }
+            GridAction::HeaderRelease => match grid.header_release() {
+                Some(column) => self.update(Message::Filter(Action::Sort(column))),
+                None => Task::none(),
+            },
+            GridAction::Copy { headers } => match grid.copy_text(headers) {
+                Some((value, cells)) => {
+                    self.notice = Some(match cells {
+                        1 => "1 cell copied to clipboard".to_owned(),
+                        _ => format!("{cells} cells copied to clipboard"),
+                    });
+                    iced::clipboard::write(value)
+                }
+                None => Task::none(),
+            },
+            GridAction::Profile => {
+                let open = grid.inspect(true);
+                Task::batch([open, grid.profile(true)])
+            }
+            GridAction::Click { .. } => {
+                let _ = grid.apply(action);
+                if grid.inspecting() {
+                    crate::inspector::Inspector::scroll_top()
+                } else {
+                    Task::none()
+                }
+            }
+            GridAction::PinnedScrolled(_) => {
+                let task = grid.apply(action);
+                if grid.begin_fetch_if_needed() {
+                    self.fetch_more();
+                }
+                task
+            }
+            action => grid.apply(action),
+        }
+    }
+
     fn fetch_more(&mut self) {
         if let Some(id) = self.tab().query {
             if !self.send(Request::FetchMore { id }) {
@@ -1600,6 +2128,9 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if let Some(diagram) = &self.diagram {
+            return diagram.view();
+        }
         if let Some(editing) = &self.editing {
             return editing.view(&self.tab().grid);
         }
@@ -1611,17 +2142,28 @@ impl App {
             column![
                 self.close_prompt(),
                 ui::divider(),
-                self.tab().view(connected, self.editor_expanded)
+                self.tab().view(
+                    connected,
+                    self.editor_expanded,
+                    self.safety.read_only,
+                    self.format_options_open.then_some(self.format_options),
+                )
             ]
             .into()
         } else {
-            self.tab().view(connected, self.editor_expanded)
+            self.tab().view(
+                connected,
+                self.editor_expanded,
+                self.safety.read_only,
+                self.format_options_open.then_some(self.format_options),
+            )
         };
         let workspace = column![self.tab_bar(), ui::divider(), content]
             .width(Fill)
             .height(Fill);
         let body = if self.sidebar_open {
             let sidebar = SidebarView {
+                safety: &self.safety,
                 profiles: &self.profiles,
                 pending_delete: self.pending_delete.as_deref(),
                 form: &self.form,
@@ -1651,7 +2193,7 @@ impl App {
         let (label, color) = match &self.connection {
             ConnectionState::Disconnected => ("Disconnected", ui::MUTED),
             ConnectionState::Connecting => ("Connecting…", ui::ORANGE),
-            ConnectionState::Connected { label, .. } => (label.as_str(), ui::ACCENT),
+            ConnectionState::Connected { label, .. } => (label.as_str(), self.safety.tint()),
         };
         let cursor = self.tab().editor.cursor().position;
         let position = if self.home {
@@ -1666,8 +2208,9 @@ impl App {
         };
         let notice = self.notice.as_deref().unwrap_or("");
         let status = row![
-            Icon::Database.draw(14.0, color),
+            Icon::Database.draw(14.0, if connected { self.safety.accent() } else { color }),
             text(label).size(12).color(color),
+            connected.then(|| text(self.safety.label()).size(12).font(ui::BOLD).color(color)),
             text(notice).size(12).color(ui::SOFT).width(Fill),
             text(summary).size(12).color(ui::SOFT),
             text(position).size(12).color(ui::MUTED),
@@ -1682,8 +2225,54 @@ impl App {
                 .width(Fill)
                 .style(ui::surface(ui::PANEL))
         ];
+        let mut layers = stack![screen];
+        if let Some(run) = &self.pending_run {
+            let scope = match run.scope {
+                RunScope::Current => "selected SQL",
+                RunScope::All => "entire script",
+            };
+            let prompt = column![
+                text(format!("{}  ·  {}", self.safety.environment, label))
+                    .size(14)
+                    .font(ui::BOLD)
+                    .color(color),
+                text(format!("Run {scope} containing {}?", run.operation))
+                    .size(20)
+                    .font(ui::BOLD),
+                text("This may permanently change data or the database schema.")
+                    .size(14)
+                    .color(ui::SOFT),
+                row![
+                    space().width(Fill),
+                    button("Cancel")
+                        .style(ui::secondary)
+                        .padding([8, 14])
+                        .on_press(Message::Cancel),
+                    button("Run anyway")
+                        .style(ui::danger)
+                        .padding([8, 14])
+                        .on_press(Message::ConfirmRun),
+                ]
+                .spacing(10),
+            ]
+            .spacing(16);
+            let prompt = container(prompt)
+                .padding(24)
+                .max_width(500)
+                .style(ui::surface(ui::RAISED));
+            return layers
+                .push(opaque(
+                    container(prompt)
+                        .center(Fill)
+                        .style(ui::surface(ui::BASE.scale_alpha(0.78))),
+                ))
+                .into();
+        }
+        if let Some(palette) = &self.palette {
+            layers = layers.push(palette.view());
+        }
         let Some(wizard) = &self.import else {
-            return screen.into();
+            return layers.into();
         };
         let driver = match &self.connection {
             ConnectionState::Connected { kind, .. } => Some(*kind),
@@ -1694,7 +2283,7 @@ impl App {
             .center_x(Fill)
             .height(Fill)
             .style(ui::surface(ui::BASE.scale_alpha(0.78)));
-        stack![screen, opaque(wizard)].into()
+        layers.push(opaque(wizard)).into()
     }
 
     /// "Save changes?" bar above a tab with unsaved changes that is being closed.
@@ -1788,7 +2377,12 @@ impl App {
             ui::tool(Icon::Panel, "Toggle sidebar", Message::ToggleSidebar),
             home,
             strip,
-            ui::tool(Icon::Upload, "Import CSV", Message::Import(ImportAction::Open)),
+            palette::launcher(),
+            (!self.safety.read_only).then(|| ui::tool(
+                Icon::Upload,
+                "Import CSV",
+                Message::Import(ImportAction::Open)
+            )),
             ui::tool(Icon::Plus, "New query tab", Message::NewTab),
         ]
         .align_y(iced::Center)
@@ -1893,9 +2487,18 @@ fn dropped_file(event: iced::Event, _status: event::Status, _window: window::Id)
 
 /// Shortcuts that work when no widget captured the key.
 fn global_shortcut(event: keyboard::Event) -> Option<Message> {
-    let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+    let keyboard::Event::KeyPressed {
+        key,
+        modifiers,
+        physical_key,
+        ..
+    } = event
+    else {
         return None;
     };
+    if let Some(message) = palette_shortcut(&key, modifiers) {
+        return Some(message);
+    }
     if let Some(scope) = run_shortcut(&key, modifiers) {
         return Some(Message::Run(scope));
     }
@@ -1903,6 +2506,9 @@ fn global_shortcut(event: keyboard::Event) -> Option<Message> {
         return Some(message);
     }
     match key.as_ref() {
+        _ if formatting::shortcut(&key, physical_key, modifiers) => {
+            Some(Message::Format(formatting::Action::Run))
+        }
         Key::Named(Named::Escape) => Some(Message::Cancel),
         Key::Character("f") if modifiers.command() => Some(Message::Filter(Action::Open)),
         Key::Character("c") if modifiers.command() => Some(Message::CopyCell),
@@ -1960,8 +2566,275 @@ mod tests {
     use super::*;
     use crate::query_tab::QueryStatus;
 
+    #[tokio::test]
+    async fn protected_connection_keeps_its_mode_until_reconnect() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("protected.db");
+        std::fs::File::create(&path)?;
+        let (mut app, _) = App::with_startup(None);
+        let (handle, mut events) = engine::spawn(10);
+        let _ = app.update(Message::EngineReady(handle));
+        app.form = ConnectionForm::from_sqlite_path(path);
+        let _ = app.update(Message::Form(FormMessage::Environment(
+            crate::safety::Environment::Production,
+        )));
+        assert!(app.form.safety.read_only);
+        let _ = app.update(Message::Form(FormMessage::Color("#AA9911".into())));
+        let profile = app.form.to_profile("shop".into())?;
+        assert_eq!(ConnectionForm::from_profile(&profile).safety, app.form.safety);
+        assert_eq!(profile.safety.accent(), iced::Color::from_rgb8(170, 153, 17));
+        let _ = app.update(Message::Connect);
+        let mut next = async || -> Result<Event, Box<dyn std::error::Error>> {
+            Ok(
+                tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+                    .await?
+                    .ok_or("Engine stopped")?,
+            )
+        };
+        let _ = app.update(Message::Engine(next().await?));
+        let _ = app.update(Message::Form(FormMessage::ReadOnly(false)));
+        assert!(app.safety.read_only);
+        let _ = app.update(Message::FileDropped("demo.csv".into()));
+        assert!(app.import.is_none());
+        let _ = app.update(Message::Import(ImportAction::Open));
+        assert!(app.notice.as_deref().is_some_and(|s| s.contains("Read-only")));
+        let _ = app.update(Message::Edit(editing::Action::Start));
+        assert!(app
+            .notice
+            .as_deref()
+            .is_some_and(|s| s.contains("Editing is disabled")));
+        app.tab_mut().editor = text_editor::Content::with_text("DROP TABLE IF EXISTS demo");
+        let _ = app.update(Message::Run(RunScope::All));
+        assert!(app.pending_run.is_none());
+        let blocked = next().await?;
+        assert!(matches!(&blocked, Event::QueryFailed { error, .. } if error.contains("Read-only")));
+        let _ = app.update(Message::Engine(blocked));
+        let _ = app.update(Message::Connect);
+        let _ = app.update(Message::Engine(next().await?));
+        assert!(!app.safety.read_only);
+        let id = app.next_query_id;
+        let _ = app.update(Message::Run(RunScope::All));
+        assert!(app.pending_run.is_some());
+        let _ = app.update(Message::NewTab);
+        assert_eq!(app.tabs.len(), 1);
+        let _ = app.update(Message::Cancel);
+        let _ = app.update(Message::ConfirmRun);
+        assert_eq!(app.next_query_id, id);
+        let _ = app.update(Message::Run(RunScope::Current));
+        let _ = app.update(Message::ConfirmRun);
+        assert!(matches!(next().await?, Event::Page { id: actual, .. } if actual == id));
+        let _ = app.update(Message::Run(RunScope::All));
+        let _ = app.update(Message::Engine(Event::Disconnected));
+        assert!(app.pending_run.is_none());
+        Ok(())
+    }
+
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn format_is_one_undo_step_for_the_script_or_selection_and_never_runs_sql() {
+        use castordb_core::format::KeywordCase;
+        use text_editor::{Action::*, Edit::Insert, Motion};
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        let typed = "select id, name from items where id = 1;";
+        for c in typed.chars() {
+            let _ = app.update(Message::EditorAction(Edit(Insert(c))));
+        }
+        let formatted = "SELECT\n  id,\n  name\nFROM\n  items\nWHERE\n  id = 1;";
+        let _ = app.update(Message::Format(formatting::Action::Run));
+        assert_eq!(app.tab().editor.text(), formatted);
+        assert!(app.tab().dirty);
+        assert!(app.tab().query.is_none() && matches!(app.tab().status, QueryStatus::Idle));
+        assert!(app
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("Formatted the script")));
+        let _ = app.update(Message::Format(formatting::Action::Run));
+        assert_eq!(app.notice.as_deref(), Some("The script is already formatted"));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tab().editor.text(), typed);
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.tab().editor.text(), formatted);
+
+        // Only the selected statement changes, with the chosen options.
+        let _ = app.update(Message::Format(formatting::Action::Indent(4)));
+        let _ = app.update(Message::Format(formatting::Action::Keywords(KeywordCase::Lower)));
+        app.tab_mut().editor = text_editor::Content::with_text("select 1;\nselect a, b from t;");
+        let _ = app.update(Message::EditorAction(Move(Motion::DocumentEnd)));
+        let _ = app.update(Message::EditorAction(Select(Motion::Home)));
+        let _ = app.update(Message::Format(formatting::Action::Run));
+        assert_eq!(
+            app.tab().editor.text(),
+            "select 1;\nselect\n    a,\n    b\nfrom\n    t;"
+        );
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tab().editor.text(), "select 1;\nselect a, b from t;");
+        assert!(app.tab().query.is_none());
+    }
+
+    #[test]
+    fn late_plan_events_cannot_replace_a_new_plan_or_a_different_tab() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        app.tab_mut().plan = Some(Plan::loading(42));
+        let _ = app.update(Message::NewTab);
+        let reply = |id| {
+            Message::Engine(Event::Explained {
+                id,
+                result: Err("No such table".into()),
+            })
+        };
+        let _ = app.update(reply(41));
+        assert!(app.tabs[0].plan.as_ref().is_some_and(|p| p.result.is_none()));
+        let _ = app.update(reply(42));
+        assert!(app.tab().plan.is_none());
+        assert!(matches!(
+            app.tabs[0].plan.as_ref().and_then(|p| p.result.as_ref()),
+            Some(Err(_))
+        ));
+        let _ = app.update(Message::SelectTab(0));
+        let _ = app.update(Message::EditorAction(text_editor::Action::Edit(
+            text_editor::Edit::Insert('x'),
+        )));
+        let _ = app.update(reply(42));
+        assert!(app.tab().plan.is_none());
+        app.tab_mut().plan = Some(Plan::loading(43));
+        let _ = app.update(Message::Engine(Event::Disconnected));
+        assert!(app.tab().plan.is_none());
+    }
+
+    #[tokio::test]
+    async fn explain_preserves_the_open_result_cursor_and_history() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("explain.db");
+        std::fs::File::create(&path)?;
+        let (mut app, _) = App::with_startup(Some(Startup::Sqlite(path)));
+        let (handle, mut events) = engine::spawn(1);
+        let _ = app.update(Message::EngineReady(handle));
+        let mut receive = async |app: &mut App| -> Result<(), Box<dyn std::error::Error>> {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+                .await?
+                .ok_or("Engine stopped")?;
+            let _ = app.update(Message::Engine(event));
+            Ok(())
+        };
+        receive(&mut app).await?;
+        app.tab_mut().editor =
+            text_editor::Content::with_text("SELECT 1 UNION ALL SELECT 2; SELECT * FROM missing;");
+        let _ = app.update(Message::Run(RunScope::Current));
+        receive(&mut app).await?;
+        let cursor = app.tab().query;
+        assert!(app.tab().grid.has_more());
+        let _ = app.update(Message::Plan(plan::Action::Open));
+        receive(&mut app).await?;
+        assert!(
+            matches!(app.tab().plan.as_ref().and_then(|p| p.result.as_ref()), Some(Ok(steps)) if !steps.is_empty())
+        );
+        let _ = app.update(Message::Cancel);
+        assert!(app.tab().plan.is_none());
+        assert_eq!(app.tab().query, cursor);
+        assert_eq!(app.history.entries.len(), 1);
+        let _ = app.update(Message::LoadMore);
+        receive(&mut app).await?;
+        assert_eq!(app.tab().grid.row_count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn diagram_returns_to_chart_then_grid_without_replaying_sql() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        app.tab_mut().grid.append(castordb_core::Page {
+            columns: vec![castordb_core::ColumnMeta {
+                name: "value".into(),
+                type_name: "integer".into(),
+            }]
+            .into(),
+            rows: vec![vec![castordb_core::Value::Int(7)]],
+            done: true,
+            rows_affected: None,
+        });
+        let _ = app.update(Message::Chart(crate::chart::Action::Open));
+        assert!(app.tab().chart.is_some());
+        app.diagram = Some(Diagram::loading(12));
+        let _ = app.update(Message::Cancel);
+        assert!(app.diagram.is_none());
+        assert!(app.tab().chart.is_some());
+        app.notice = None;
+        let _ = app.update(Message::Run(RunScope::All));
+        assert!(app.notice.is_none());
+        let _ = app.update(Message::Cancel);
+        assert!(app.tab().chart.is_none());
+        assert_eq!(app.tab().grid.visible_count(), 1);
+    }
+
+    #[test]
+    fn grid_header_clicks_sort_and_menu_choices_run_then_close() {
+        use crate::grid::{GridAction, MenuTarget};
+        use castordb_core::Value;
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        app.tab_mut().grid.append(castordb_core::Page {
+            columns: ["id", "name"]
+                .map(|name| castordb_core::ColumnMeta {
+                    name: name.into(),
+                    type_name: "text".into(),
+                })
+                .to_vec()
+                .into(),
+            rows: vec![
+                vec![Value::Int(2), Value::Text("b".into())],
+                vec![Value::Int(1), Value::Text("a".into())],
+            ],
+            done: true,
+            rows_affected: None,
+        });
+        app.tab_mut().filters.columns = app.tab().grid.columns().clone();
+        // A press and release on the same header sorts by it.
+        let _ = app.update(Message::Grid(GridAction::HeaderPress(0)));
+        let _ = app.update(Message::Grid(GridAction::HeaderRelease));
+        assert_eq!(app.tab().filters.active.sort.map(|sort| sort.column), Some(0));
+        assert_eq!(app.tab().grid.visible_rows().next().unwrap()[0], Value::Int(1));
+
+        let open_menu = |app: &mut App| {
+            let _ = app.update(Message::Grid(GridAction::Target(MenuTarget::Cell {
+                position: 0,
+                column: 1,
+            })));
+            let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::ORIGIN)));
+            assert!(app.tab().grid.menu_open());
+        };
+        open_menu(&mut app);
+        // Escape closes the menu without cancelling anything else.
+        let _ = app.update(Message::Cancel);
+        assert!(!app.tab().grid.menu_open());
+        open_menu(&mut app);
+        let _ = app.update(Message::Grid(GridAction::Choose(Box::new(Message::Grid(
+            GridAction::Copy { headers: true },
+        )))));
+        assert!(!app.tab().grid.menu_open());
+        assert_eq!(app.notice.as_deref(), Some("1 cell copied to clipboard"));
+        let _ = app.update(Message::Grid(GridAction::Profile));
+        assert!(app.tab().grid.inspecting());
+        assert_eq!(
+            app.tab().grid.column_profile().map(|profile| profile.name),
+            Some("name".to_owned())
+        );
+    }
+
+    #[test]
+    fn copy_row_as_without_a_selection_explains_what_to_do() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        let _ = app.update(Message::CopyRowAs(crate::grid::CopyFormat::Markdown));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Click a cell or a row number, then copy the row")
+        );
     }
 
     #[test]
@@ -1974,6 +2847,7 @@ mod tests {
         app.notice = None;
         let _ = app.update(Message::Run(RunScope::All));
         let _ = app.update(Message::CopyCell);
+        let _ = app.update(Message::CopyRowAs(crate::grid::CopyFormat::Json));
         let _ = app.update(Message::ToggleEditor);
         assert!(app.notice.is_none());
         assert!(!app.editor_expanded);
@@ -2451,7 +3325,7 @@ mod startup_tests {
         assert!(app.tab().dirty);
         assert_eq!(app.pending_close, Some(2));
         let _ = app.update(Message::CloseCancel);
-        assert!(app.closing_window.is_none());
+        assert!(app.closing.is_none());
         assert_eq!(app.tab().editor.text(), "SELECT 2;");
     }
 

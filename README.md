@@ -23,24 +23,26 @@
 <p align="center">
   <a href="https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml"><img src="https://github.com/pcostabuxeda-crypto/castordb/actions/workflows/ci.yml/badge.svg?branch=develop" alt="CI on develop"></a>
   &nbsp;
-  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.1.0">v0.1.0 release notes</a>
+  <a href="https://castordb.dev">castordb.dev</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.2.0">v0.2.0 release notes</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">MIT license</a>
 </p>
 
 ## Download
 
-**CastorDB v0.1.0** is an early desktop release. Try the sample database first. SQL runs
+**CastorDB v0.2.0** is an early desktop release. Try the sample database first. SQL runs
 against the connected database and can change or delete data.
 
 | Download | Start CastorDB |
 | --- | --- |
-| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
-| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
-| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/castordb-v0.1.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
+| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
+| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
+| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/castordb-v0.2.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
 On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.1.0/SHA256SUMS).
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.2.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
 
@@ -70,17 +72,17 @@ LIMIT 5;
 
 Remove `LIMIT 5` and run the query again. Pick CSV, JSON or JSON Lines and choose **Export** to save the full inventory.
 
-Unexpected result? [Report what you saw](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=bug.yml)
+Unexpected result? [Report what you saw](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=bug_report.yml)
 with your OS and the step that failed. Please use sample data only.
 
 ## Features
 
 - **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
   paste a URL or enter the host, port, database, user, password and SSL mode.
-- **Query history on `develop`.** Open **History** in the sidebar to see what you ran, where, how long it
+- **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
-- **Work with SQL files on `develop`.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
+- **Work with SQL files.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
   Save with **Ctrl/Cmd+S**. A dot on the tab marks unsaved changes, and closing the tab or window asks
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
@@ -100,48 +102,202 @@ with your OS and the step that failed. Please use sample data only.
   The whole file goes in one transaction: if a value does not fit, or you cancel, nothing is imported.
   Save the file as UTF-8 (in Excel, **CSV UTF-8**). Quoted values can contain separators, quotes and line breaks.
 
-Version 0.1.0 does not support SSH tunnels, advanced SSL certificate settings, inline row
-editing, autocomplete, themes or plugins.
+Version 0.2.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
 
-### Workspace preview on `develop`
+### Workspace
 
-The [Home tab](docs/assets/workspace-home.jpg) and redesigned editor are available on
-`develop` ahead of the next release. Filter tables and views in the explorer, toggle the
+The [Home tab](docs/assets/workspace-home.png) opens SQLite, PostgreSQL, the sample database
+or a new SQL tab. Filter tables and views in the explorer, toggle the
 sidebar with **Ctrl/Cmd+B** and show or hide results with **Ctrl/Cmd+J**.
 
-![SQL editor and product query results in the sample database](docs/assets/workspace-query.jpg)
+![SQL editor and product query results in the sample database](docs/assets/workspace-query.png)
 
-**Search and filter results on `develop`.** Open `products` in the explorer and press
+**Search and filter results.** Open `products` in the explorer and press
 **Ctrl/Cmd+F**. Choose `stock`, select `<`, enter `10` and press **Apply**. Click
-[`price` to sort the matching products](docs/assets/workspace-filter.jpg). Click again for
+[`price` to sort the matching products](docs/assets/workspace-filter.png). Click again for
 descending order and once more to remove sorting. **Clear** resets the search, filter and sort.
 
 Explorer previews search the full table and show the generated SQL in the editor.
 For custom SQL, filtering and sorting use only loaded rows so your script never runs
 again automatically. **Load more** adds rows to that view. Export uses the original query.
 
-**Inspect results on `develop`.** Double-click a cell to open the
-[data inspector](docs/assets/workspace-inspector.jpg). Double-click a row number to see
+**Inspect results.** Double-click a cell to open the
+[data inspector](docs/assets/workspace-inspector.png). Double-click a row number to see
 all fields vertically, then click a field to read its full value. **Raw** shows the
 original JSON and **Copy** always copies the original value. Large or deeply nested
 documents open as plain text. Drag a header divider to resize a column, or double-click
 the divider to restore automatic widths.
 
 **Edit a table preview.** Open a SQLite or PostgreSQL table with a primary key in the
-explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.jpg).
+explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.png).
 Use **Add row** or **Delete row** to stage inserts or deletions. **Revert** resets a field
 and **Undo** reverses a pending row change. On inserts, **Default** leaves the column out
 of the statement. **Empty** writes an empty string and **NULL** writes a database null.
 
-Choose [**Review SQL**](docs/assets/workspace-review.jpg) to inspect the statements, then
+Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the statements, then
 **Commit changes** to apply them in one transaction. If a row has changed since you loaded
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
+### SQL formatter (unreleased)
+
+Choose **Format** in the editor toolbar, run **Format SQL** from the command
+palette or press **Shift+Alt+F** (**Shift+Option+F** on macOS). With text
+selected, only the selection is formatted. Otherwise the whole script is.
+Clauses, joins, CTEs, `CASE` branches, subqueries and column lists move onto
+indented lines, and each statement of a script gets its own block. The
+options button next to **Format** sets the indentation to 2 or 4 spaces and
+reserved words to UPPER or lower case. CastorDB remembers the choice.
+
+The formatter only changes whitespace and the case of keywords. Strings,
+comments, quoted and bracketed names, PostgreSQL dollar quotes, casts and
+JSON operators are kept exactly as written. Formatting is a single
+**Ctrl+Z** step, and nothing is sent to the database.
+
+![A query with a CTE, joins and a CASE expression after formatting, with the formatter options open](docs/assets/workspace-formatter.png)
+
+### Result grid layout and selection (unreleased)
+
+Drag a column header onto another to move it, or click it to sort. Right-click a
+header or cell to **Pin column**, which keeps it on the left beside the row
+numbers while the other columns scroll. Use **Hide** to remove a column from
+view. A **Show hidden column** button appears in the results toolbar, and the
+context menu lists each hidden column. **Restore original layout** brings back
+the query's column order and automatic widths. The layout stays in place when
+you run a query again with the same columns.
+
+Click a cell, then **Shift+click** another to select the rectangle between them.
+**Ctrl+click** (**Cmd+click** on macOS) adds more cells or ranges. Shift and Ctrl also work
+on row numbers to select whole rows. **Ctrl+C** copies the selection as
+tab-separated rows in the displayed column order, ready to paste into Excel,
+LibreOffice or Google Sheets. Cells between separate ranges stay empty so
+values keep their positions. Right-click and choose **Copy with headers** to
+include column names. The same menu offers **Copy row as**, **Inspect** and
+**Profile column**.
+
+![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
+
+### Visual query plans (unreleased)
+
+Select one statement or put the cursor inside it and choose **Explain** beside
+**Run**. For example, try this query on the sample database.
+
+```sql
+SELECT c.name, c.country,
+       (SELECT COUNT(*) FROM orders o
+        WHERE o.customer_id = c.id) AS orders
+FROM customers c
+WHERE c.country = 'Ireland'
+ORDER BY orders DESC
+LIMIT 10;
+```
+
+Expand a branch to see its child operations. Teal keys mark index access.
+Orange tables mark scans, which can be a good choice for small tables.
+PostgreSQL also shows estimated row counts and relative costs in planner units.
+Press **Esc** or **Close plan** to return to the previous results.
+
+CastorDB requests an estimated plan without running the statement. It uses
+`EXPLAIN QUERY PLAN` on SQLite and `EXPLAIN (FORMAT JSON)` on PostgreSQL.
+Select a single `SELECT`, `WITH`, `VALUES`, `INSERT`, `UPDATE` or `DELETE` statement
+without adding your own `EXPLAIN` options.
+
+![A customer scan and an indexed lookup of orders in the sample database](docs/assets/workspace-plan.png)
+
+### Column profile (unreleased)
+
+Select a cell, open the inspector and choose **Profile column** to summarize that
+column. The panel shows how many rows were analyzed, distinct values, the share of
+NULLs and a completeness bar. It also charts the eight most frequent values with
+counts and percentages, and adds minimum, maximum and mean for numbers, or minimum,
+maximum and mean length for text. Numbers stored as text, like PostgreSQL `numeric`,
+count as numbers.
+
+The profile uses the rows loaded in the grid, after any search or filter, and says
+when more rows are available. Use **Load more** to include them. Click a cell in
+another column to profile it instead, or choose **Value** to go back to the cell.
+
+![Order value bands profiled in the inspector: 500 rows, 8 distinct values and 20% NULL](docs/assets/workspace-profile.png)
+
+### Multiple connections (unreleased)
+
+With a database connected, click **+** beside **Connections** in the explorer.
+Open another database or choose a saved profile in the new workspace. Use the
+**Workspaces** bar to switch between databases or choose **New connection** to
+add another one. Each workspace keeps its own tabs, results and table filter.
+Queries keep running when you switch. Saved connections and query history are shared.
+
+The **×** beside the active workspace closes just that connection. A dot marks
+unsaved SQL. CastorDB asks about those tabs before closing a workspace or the window.
+
+![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
+
+### Connection safety (unreleased)
+
+Open **Connection settings** in the sidebar. Choose **Development**, **Staging**
+or **Production** and optionally enter a hex color such as `#87BBFF`. Selecting
+**Production** checks **Read only** automatically. Save the profile to reuse the
+settings. Click **Connect** to apply them. The sidebar and status bar show the
+live environment and access mode even while you edit the form.
+
+In read-only mode, run one `SELECT`, `WITH` or `VALUES` statement at a time.
+PostgreSQL also accepts `SHOW` and `TABLE`. Browsing and exports stay available.
+CastorDB disables grid edits and CSV imports, opens SQLite files read-only with
+[`query_only`](https://www.sqlite.org/pragma.html#pragma_query_only) enabled and
+runs PostgreSQL queries in [read-only transactions](https://www.postgresql.org/docs/17/sql-set-transaction.html).
+
+On writable connections, the editor asks before running SQL containing operations
+such as `DELETE`, `UPDATE`, `DROP` or `TRUNCATE`. Cancel with **Esc**. This warning
+checks the submitted SQL and cannot predict side effects inside database functions.
+Use a restricted database role for production access. Opening a file or URL directly
+uses the default Development settings, so connect through the saved profile to
+reuse its protections.
+
+![Production connection in read-only mode with sample products](docs/assets/workspace-safety.png)
+
+### Compare schemas (unreleased)
+
+Connect two workspaces and choose **Compare schemas** in the top bar. Pick a
+**Baseline** and a **Target**. Green additions exist only in the target. Red
+removals exist only in the baseline. Orange changes show both definitions.
+Use **Swap** to reverse the comparison and **Refresh** to read both schemas again.
+
+Search by table or column name, or select a change category. **Export JSON**
+saves all differences, including those hidden by filters. The report includes
+database names and schema metadata. Review it before sharing.
+
+The comparison only reads metadata visible to each connection. Permissions
+can affect the results. It checks tables, columns, declared types, nullability,
+primary key membership and visible foreign key column pairs. It skips data,
+views, indexes, defaults, constraint names and key order. A whole table added
+or removed counts once. When comparing engines, SQLite `main` maps to PostgreSQL
+`public` and types keep their native names.
+
+![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
+
+### Schema diagram (unreleased)
+
+Open **Schema diagram** in Explorer with a SQLite or PostgreSQL connection.
+Find a table by name or click its card to highlight foreign keys. Drag cards to
+rearrange them, drag the background to pan, and scroll to zoom. **Export SVG**
+saves the full layout, including tables outside the viewport. The diagram
+contains schema names and column metadata, so review it before sharing.
+
+![Sample database with the orders table and its relationships highlighted](docs/assets/workspace-diagram.png)
+
 ## Shortcuts
 
-On `develop`, type `SELECT * FROM products AS p WHERE p.` in the sample database
-to see [column suggestions and types](docs/assets/workspace-autocomplete.jpg).
+Use **Commands** in the tab bar or press **Ctrl+Shift+P** to
+[search the workspace](docs/assets/workspace-commands.png). Filter by commands,
+tables and views, or open tabs. Type part of a name, use **↑** and **↓** to
+choose a match, then press **Enter** to open it or **Esc** to return.
+
+Try **Ctrl+P** in the sample database and type `ordit` to find `order_items`.
+Searching uses the loaded catalog. Opening a table or view runs its usual preview.
+Switching to an open tab preserves the current results.
+
+Type `SELECT * FROM products AS p WHERE p.` in the sample database
+to see [column suggestions and types](docs/assets/workspace-autocomplete.png).
 Press **Ctrl+Space** to request suggestions, use **↑** and **↓** to navigate,
 **Tab** or **Enter** to insert, and **Esc** to dismiss. Suggestions use schema
 metadata without executing the SQL in the editor.
@@ -150,13 +306,41 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 
 | Action | Keys |
 | --- | --- |
+| Search commands, tabs and database objects | **Ctrl+Shift+P** |
+| Find a table or view | **Ctrl+P** |
 | Open or close a query tab | **Ctrl+T** / **Ctrl+W** |
 | Open a `.sql` file | **Ctrl+O** |
 | Save the tab / save it under a new name | **Ctrl+S** / **Ctrl+Shift+S** |
 | Run the selection or the statement at the cursor | **Ctrl+Enter** |
 | Run the entire script | **F5** or **Ctrl+Shift+Enter** |
+| Format the selection or the whole script | **Shift+Alt+F** (**Shift+Option+F** on macOS) |
+| Undo / redo in the editor | **Ctrl+Z** / **Ctrl+Y** or **Ctrl+Shift+Z** |
 | Cancel a running query | **Esc** |
-| Copy a selected cell or row | **Ctrl+C** |
+| Copy the selected cells, rows or ranges | **Ctrl+C** |
+| Extend or add to the result selection | **Shift+click** / **Ctrl+click** |
+| Close the result context menu | **Esc** |
+
+## Result charts (unreleased)
+
+Try this query in the sample database, then choose **Chart** in the results toolbar.
+
+```sql
+SELECT category, SUM(stock) AS units, ROUND(AVG(price), 2) AS avg_price
+FROM products
+WHERE price < 65
+GROUP BY category
+ORDER BY units DESC;
+```
+
+Choose **Bars**, **Line**, **Pie** or **Scatter**, pick X and Y, and hover to see values.
+**Export PNG** saves a 1440 × 810 image. **Table** or Esc returns to the original results.
+
+Charts use loaded rows in grid order after filtering, without rerunning SQL. Bars use the
+first 50 rows, lines and scatter plots the first 1,000. Non-numeric measures are skipped.
+Scatter needs numeric X values. Pie charts require a fully loaded result with up to 12
+visible rows, non-negative values and a positive sum. Group categories in SQL first.
+
+![Units in stock by category in the sample database](docs/assets/workspace-charts.png)
 
 ## Build
 
@@ -169,7 +353,7 @@ Install stable Rust 1.94 or newer and a C compiler for the bundled SQLite librar
 | Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
 ```sh
-git clone --branch v0.1.0 https://github.com/pcostabuxeda-crypto/castordb.git
+git clone --branch v0.2.0 https://github.com/pcostabuxeda-crypto/castordb.git
 cd castordb
 cargo run --release --locked -p castordb-ui
 ```
@@ -181,14 +365,17 @@ PostgreSQL URL, for example `castordb shop.db` or `castordb postgres://localhost
 
 - **Test the app.** Try [the sample query](#try-it), copy a row into a spreadsheet and
   check whether the exported CSV includes all 500 products.
-- **Suggest an improvement.** [Describe your workflow](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=idea.yml)
+- **Suggest an improvement.** [Describe your workflow](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=feature_request.yml)
   and what would make it easier.
 - **Write code or docs.** See [your first contribution](CONTRIBUTING.md#your-first-contribution)
   for small tasks, fork setup and a focused test command.
 
 Start from `develop` for contributions. [CONTRIBUTING.md](CONTRIBUTING.md) covers Git Flow,
 Conventional Commits, pull requests and the [quality gates](CONTRIBUTING.md#quality-gates).
-See the [changelog](CHANGELOG.md) for release history.
+See the [changelog](CHANGELOG.md) for release history. Everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in
+[SECURITY.md](SECURITY.md), never in a public issue. [ACCESSIBILITY.md](ACCESSIBILITY.md) lists
+what works with assistive technology, known limitations and how to report a barrier.
 
 - [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON export and CSV import.
 - [castordb-ui](crates/ui) provides the Iced desktop app and talks to the engine over channels.

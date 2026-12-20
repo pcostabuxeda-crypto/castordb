@@ -22,6 +22,24 @@ const ROWS: i64 = 1234;
 
 mod common;
 
+#[tokio::test]
+async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
+    let Some(url) = pg_url() else { return Ok(()) };
+    let _writer = fixture(&url, "castor_safe").await;
+    let config = ConnectionConfig::Postgres(config(&url));
+    let driver = castordb_core::driver::connect_with_access(&config, true).await?;
+    let pages = run_all(&driver, "SHOW transaction_read_only", 10).await?;
+    assert_eq!(pages[0].rows[0][0], Value::Text("on".into()));
+    assert!(run_all(
+        &driver,
+        "WITH gone AS (DELETE FROM castor_safe.people RETURNING id) SELECT * FROM gone",
+        10
+    )
+    .await
+    .is_err());
+    common::exercise_read_only(driver.as_ref(), Some("castor_safe".into())).await
+}
+
 fn pg_url() -> Option<String> {
     std::env::var("CASTORDB_PG_URL")
         .ok()
@@ -43,6 +61,116 @@ macro_rules! require_pg {
 
 fn config(url: &str) -> PostgresConfig {
     PostgresConfig::from_url(url).expect("CASTORDB_PG_URL must be a valid postgres:// URL")
+}
+
+#[tokio::test]
+async fn formatted_sql_returns_the_same_rows() {
+    let url = require_pg!();
+    let driver = driver(&url).await;
+    common::formatting_keeps_results(
+        driver.as_ref(),
+        &[
+            "with t(id, doc, tags) as (values (1, '{\"name\": \"a\"}'::jsonb, array['x','y']), \
+             (2, '{\"name\": \"b\"}'::jsonb, array['y'])) select id, doc->>'name' as name, doc #> '{name}', \
+             tags[1], tags @> array['x'] as has_x, E'tab\\there', $q$ keep  ;  'this' $q$::text as body, \
+             \"id\"::text || '-' as \"Label\", case when id::int % 2 = 0 then 'even' else 'odd' end \
+             from t where id is distinct from 3 and doc ? 'name' order by 1",
+            "select string_agg(g::text, ',' order by g desc) filter (where g > 1), count(*) \
+             from generate_series(1, 4) as g(g) having count(*) <> -1",
+            "select g, sum(g) over (partition by g % 2 order by g) from generate_series(1, 4) as g(g) \
+             order by g limit 2",
+            "drop table if exists formatted_upsert; create temp table formatted_upsert (id int primary key, label text); \
+             insert into formatted_upsert values (1, 'a') on conflict (id) do update set label = excluded.label \
+             returning id, label",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbError> {
+    use castordb_core::plan::Access;
+    let Some(url) = pg_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_explain").await;
+    let plan = driver
+        .explain("SELECT * FROM castor_explain.people WHERE id = 1")
+        .await?;
+    assert!(plan.iter().any(|step| step.access == Access::Index));
+    assert!(plan[0].cost.is_some() && plan[0].rows.is_some());
+    driver.explain("DELETE FROM castor_explain.people").await?;
+    assert!(driver
+        .explain("SELECT 1; DELETE FROM castor_explain.people")
+        .await
+        .is_err());
+    let pages = run_all(&driver, "SELECT COUNT(*) FROM castor_explain.people", 10).await?;
+    assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
+    Ok(())
+}
+
+#[tokio::test]
+async fn compare_detects_changed_columns_and_foreign_key_targets() -> Result<(), DbError> {
+    use castordb_core::schema::compare::{compare, Kind};
+    let Some(url) = pg_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_compare").await;
+    let before = driver.schema().await?;
+    run_all(
+        &driver,
+        "ALTER TABLE castor_compare.people
+        ADD COLUMN manager_id INTEGER REFERENCES castor_compare.people(id),
+        ALTER COLUMN name DROP NOT NULL",
+        10,
+    )
+    .await?;
+    let after = driver.schema().await?;
+    let changes = compare((&before, driver.kind()), (&after, driver.kind()));
+    // Other tests may create unrelated schemas on the same server.
+    let local: Vec<_> = changes
+        .iter()
+        .filter(|d| d.table == "castor_compare.people")
+        .collect();
+    assert_eq!(local.len(), 2);
+    assert_eq!(local[0].kind(), Kind::Added);
+    assert!(local[0]
+        .after
+        .as_deref()
+        .is_some_and(|s| s.contains("castor_compare.people.id")));
+    assert_eq!(local[1].kind(), Kind::Changed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn diagram_distinguishes_cross_schema_and_self_references() {
+    let url = require_pg!();
+    let driver = fixture(&url, "castor_diagram").await;
+    run_all(
+        &driver,
+        "DROP SCHEMA IF EXISTS castor_details CASCADE;
+        CREATE SCHEMA castor_details;
+        CREATE TABLE castor_details.people (
+          id INT PRIMARY KEY, parent INT REFERENCES castor_details.people(id),
+          owner_id INT REFERENCES castor_diagram.people(id));",
+        10,
+    )
+    .await
+    .unwrap();
+    let schema = driver.schema().await.unwrap();
+    let mut count = 0;
+    for link in &schema.links {
+        let src = &schema.tables[link.from.table];
+        if src.table.schema.as_deref() != Some("castor_details") {
+            continue;
+        }
+        let dst = &schema.tables[link.to.table];
+        let expected = if src.columns[link.from.column].name == "parent" {
+            "castor_details"
+        } else {
+            "castor_diagram"
+        };
+        assert_eq!(dst.table.schema.as_deref(), Some(expected));
+        assert!(dst.columns[link.to.column].primary_key);
+        count += 1;
+    }
+    assert_eq!(count, 2);
 }
 
 #[tokio::test]

@@ -1,0 +1,71 @@
+name: Report a bug
+description: Help us reproduce a problem in CastorDB.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report will be public.** Do not paste passwords, connection URLs, hostnames,
+        personal data or private SQL in text or screenshots. Use the sample database or synthetic data.
+        Security problems go through [private reporting](https://github.com/pcostabuxeda-crypto/castordb/security/advisories/new), not here.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Include the exact error message after removing sensitive details.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from **Open sample SQLite DB** if you can. Include a minimal query if relevant.
+      placeholder: |
+        1. Click Open sample SQLite DB.
+        2. Click products.
+        3. Choose Export.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: CastorDB version
+      description: A release tag, or the commit if you built from source.
+      placeholder: v0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS Apple Silicon
+        - macOS Intel
+        - Linux X11
+        - Linux Wayland
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Database engine
+      options:
+        - SQLite (sample database)
+        - SQLite (other file)
+        - PostgreSQL
+        - No connection yet
+    validations:
+      required: true
+  - type: input
+    id: engine-version
+    attributes:
+      label: Database version
+      description: For PostgreSQL, the output of `SELECT version();`. Leave empty for the sample database.
+      placeholder: PostgreSQL 17.2

@@ -18,6 +18,81 @@ const ROWS: i64 = 1234;
 mod common;
 
 #[tokio::test]
+async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
+    let fx = fixture().await;
+    let config = ConnectionConfig::Sqlite {
+        path: fx.path.clone(),
+    };
+    let driver = castordb_core::driver::connect_with_access(&config, true).await?;
+    // Permission takes precedence over CSV validation and opening the path.
+    let plan = castordb_core::import::ImportPlan {
+        path: fx.path.with_extension("missing.csv"),
+        delimiter: b',',
+        has_header: true,
+        table: TableRef {
+            name: "people".into(),
+            schema: None,
+        },
+        create: false,
+        columns: vec![],
+    };
+    assert!(matches!(
+        castordb_core::import::import_csv(driver.clone(), plan, Default::default(), |_| {}).await,
+        Err(DbError::ReadOnly)
+    ));
+    let mut cursor = driver.execute("SELECT * FROM pragma_query_only".into(), QueryOptions::new(10));
+    assert_eq!(
+        cursor.next_page().await?.ok_or(DbError::NotConnected)?.rows[0][0],
+        Value::Int(1)
+    );
+    common::exercise_read_only(driver.as_ref(), None).await
+}
+
+#[tokio::test]
+async fn explain_preserves_rows_and_finds_indexes_and_subqueries() -> Result<(), DbError> {
+    use castordb_core::plan::Access;
+    let fx = fixture().await;
+    let plan = fx
+        .driver
+        .explain("SELECT * FROM people WHERE id = (SELECT max(id) FROM people WHERE name LIKE 'A%')")
+        .await?;
+    assert!(plan.iter().any(|step| step.access == Access::Index));
+    assert!(plan.iter().any(|step| step.depth == 1));
+    let scan = fx.driver.explain("SELECT * FROM people").await?;
+    assert_eq!(scan[0].access, Access::Scan);
+    fx.driver.explain("DELETE FROM people WHERE id = 1").await?;
+    assert!(fx.driver.explain("SELECT 1; DELETE FROM people").await.is_err());
+    let mut cursor = fx
+        .driver
+        .execute("SELECT COUNT(*) FROM people".into(), QueryOptions::new(1));
+    let page = cursor.next_page().await?.ok_or(DbError::NotConnected)?;
+    assert_eq!(page.rows[0][0], Value::Int(ROWS));
+    Ok(())
+}
+
+#[tokio::test]
+async fn diagram_pairs_implicit_composite_keys_and_skips_views() {
+    let fx = fixture().await;
+    let sql = "CREATE TABLE Parent (a TEXT, b INT, PRIMARY KEY (b,a));
+               CREATE TABLE child (x INT, y TEXT, FOREIGN KEY (x,y) REFERENCES parent);";
+    let mut cursor = fx.driver.execute(sql.into(), QueryOptions::new(100));
+    cursor.next_page().await.unwrap();
+    let schema = fx.driver.schema().await.unwrap();
+    assert_eq!(schema.tables.len(), 3);
+    assert_eq!(schema.links.len(), 2);
+    for link in &schema.links {
+        let source = &schema.tables[link.from.table];
+        let target = &schema.tables[link.to.table];
+        assert_eq!(target.table.name, "Parent");
+        let name = &source.columns[link.from.column].name;
+        assert_eq!(
+            target.columns[link.to.column].name,
+            if name == "x" { "b" } else { "a" }
+        );
+    }
+}
+
+#[tokio::test]
 async fn transactional_grid_edits() {
     let fx = fixture().await;
     common::exercise_edits(fx.driver.as_ref(), None).await;
@@ -202,6 +277,31 @@ async fn introspection_lists_tables_and_columns() {
             ("avatar", "BLOB", true, false),
         ]
     );
+}
+
+#[tokio::test]
+async fn formatted_sql_returns_the_same_rows() {
+    let fx = fixture().await;
+    common::formatting_keeps_results(
+        fx.driver.as_ref(),
+        &[
+            "with recursive seq(x) as (select 1 union all select x+1 from seq where x<5), \
+             doubled as (select x, x*2 as y from seq) select d.x, d.y, p.name, case when d.y>4 then 'big' \
+             when d.y = 4 then 'four' else 'small' end as size, (select count(*) from people where id<=d.x) as n \
+             from doubled d left join people p on p.id=d.x and p.score between 0 and 10 where d.x in (1,2,3,4) \
+             or exists (select 1 from top_people t where t.id = d.x) order by d.x desc limit 3 offset 1",
+            "select [name], `score`, x'CAFE' = avatar as cafe, -score, - -1, typeof(id) from people -- trailing\n\
+             where id between 1 and 2 /* inline */ order by id",
+            "select id, sum(score) over (partition by id % 3 order by id rows between unbounded preceding \
+             and current row) as running from people where id < 7 order by id",
+            "create table formatted_upsert (id integer primary key, label text not null default 'x;y', \
+             check (length(label) > 0)); insert into formatted_upsert (id, label) values (1, 'a'), (2, 'b') \
+             on conflict (id) do update set label = excluded.label; insert or ignore into formatted_upsert \
+             values (1, 'c'); update formatted_upsert set label = label || '!' where id = 2; \
+             select * from formatted_upsert order by id; drop table formatted_upsert",
+        ],
+    )
+    .await;
 }
 
 #[tokio::test]

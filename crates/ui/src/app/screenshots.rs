@@ -1,0 +1,874 @@
+//! Opt-in README captures. Draw the real workspace without a window or pointer.
+use super::*;
+use crate::{chart, editing::Target};
+use castordb_core::{browse::Operator, Value};
+use iced::advanced::{
+    clipboard, layout, renderer, renderer::Headless, widget::Tree, Layout, Renderer as _, Shell,
+};
+use iced::{mouse, Font, Pixels, Rectangle, Renderer, Size};
+use resvg::tiny_skia::{IntSize, Pixmap};
+use std::time::Duration;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn capture(app: &App, renderer: &mut Renderer, name: &str) -> Result<()> {
+    draw(app.view(), renderer, name)
+}
+
+fn draw<M>(mut view: Element<'_, M>, renderer: &mut Renderer, name: &str) -> Result<()> {
+    let size = Size::new(1280.0, 820.0);
+    let bounds = Rectangle::with_size(size);
+    let mut tree = Tree::new(view.as_widget());
+    let root = view.as_widget_mut();
+    let node = root.layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, size));
+    // Iced resolves the enabled state of buttons on the redraw event.
+    root.update(
+        &mut tree,
+        &iced::Event::Window(window::Event::RedrawRequested(iced::time::Instant::now())),
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        renderer,
+        &mut clipboard::Null,
+        &mut Shell::new(&mut Vec::new()),
+        &bounds,
+    );
+    renderer.reset(bounds);
+    root.draw(
+        &tree,
+        renderer,
+        &ui::theme(),
+        &renderer::Style { text_color: ui::TEXT },
+        Layout::new(&node),
+        mouse::Cursor::Unavailable,
+        &bounds,
+    );
+
+    let pixels = Size::new(1920, 1230);
+    let rgba = renderer.screenshot(pixels, 1.5, ui::BASE);
+    let dimensions = IntSize::from_wh(pixels.width, pixels.height).ok_or("Invalid screenshot size")?;
+    let image = Pixmap::from_vec(rgba, dimensions).ok_or("Invalid screenshot buffer")?;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/readme");
+    std::fs::create_dir_all(&dir)?;
+    image.save_png(dir.join(format!("workspace-{name}.png")))?;
+    Ok(())
+}
+
+async fn receive(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Result<()> {
+    let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
+        .await?
+        .ok_or("Sample engine closed")?;
+    match &event {
+        Event::QueryFailed { error, .. }
+        | Event::ConnectFailed(error)
+        | Event::ColumnsFailed { error, .. }
+        | Event::Explained {
+            result: Err(error), ..
+        }
+        | Event::SchemaLoaded {
+            result: Err(error), ..
+        } => return Err(error.clone().into()),
+        _ => {}
+    }
+    let _ = app.update(Message::Engine(event));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_safety() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("store.db");
+    castordb_core::sample::ensure_sample_db(&path).await?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    app.form = ConnectionForm::from_sqlite_path(path);
+    let _ = app.update(Message::Form(FormMessage::Environment(
+        crate::safety::Environment::Production,
+    )));
+    let _ = app.update(Message::Connect);
+    receive(&mut app, &mut events).await?;
+    let products = app
+        .tables
+        .iter()
+        .position(|node| node.info.table.name == "products")
+        .ok_or("Missing products table")?;
+    let _ = app.update(Message::ToggleTable(products));
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::OpenTable(products));
+    receive(&mut app, &mut events).await?;
+    assert!(app.safety.read_only);
+    capture(&app, &mut renderer, "safety")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_readme() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    // Never run the startup tasks that load saved profiles or history.
+    let (mut app, _) = App::with_startup(None);
+    app.notice = None;
+    capture(&app, &mut renderer, "home")?;
+
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    let products = app
+        .tables
+        .iter()
+        .position(|node| node.info.table.name == "products")
+        .ok_or("Missing products table")?;
+    let _ = app.update(Message::ToggleTable(products));
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::OpenTable(products));
+    receive(&mut app, &mut events).await?;
+
+    let _ = app.update(Message::Palette(palette::Action::Open(palette::Scope::All)));
+    let _ = app.update(Message::Palette(palette::Action::Move(2)));
+    capture(&app, &mut renderer, "commands")?;
+    let _ = app.update(Message::Palette(palette::Action::Close));
+
+    let _ = app.update(Message::Diagram(diagram::Action::Open));
+    receive(&mut app, &mut events).await?;
+    let orders = app
+        .tables
+        .iter()
+        .filter(|node| node.info.kind == castordb_core::TableKind::Table)
+        .position(|node| node.info.table.name == "orders")
+        .ok_or("Missing orders table")?;
+    let _ = app.update(Message::Diagram(diagram::Action::Focus(orders)));
+    let _ = app.update(Message::Diagram(diagram::Action::Fit));
+    capture(&app, &mut renderer, "diagram")?;
+    let _ = app.update(Message::Diagram(diagram::Action::Close));
+
+    for action in [
+        Action::Open,
+        Action::Column(Some(5)),
+        Action::Compare(Operator::Less),
+        Action::Value("10".into()),
+        Action::Apply,
+    ] {
+        let _ = app.update(Message::Filter(action));
+    }
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::Filter(Action::Sort(4)));
+    receive(&mut app, &mut events).await?;
+    assert_eq!(app.tab().grid.row_count(), 10);
+    capture(&app, &mut renderer, "filter")?;
+
+    let _ = app.update(Message::NewTab);
+    let sql = "-- Products to restock
+SELECT sku, name, category, price, stock
+FROM products
+WHERE stock < 25
+  AND category IN ('Electronics', 'Home', 'Outdoor')
+ORDER BY stock, name
+LIMIT 10;";
+    query(&mut app, sql);
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "query")?;
+
+    let _ = app.update(Message::NewTab);
+    app.tab_mut().editor = text_editor::Content::with_text(
+        "SELECT c.name, c.country,
+       (SELECT COUNT(*) FROM orders o
+        WHERE o.customer_id = c.id) AS orders
+FROM customers c
+WHERE c.country = 'Ireland'
+ORDER BY orders DESC
+LIMIT 10;",
+    );
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::Plan(plan::Action::Open));
+    receive(&mut app, &mut events).await?;
+    assert!(
+        matches!(app.tab().plan.as_ref().and_then(|p| p.result.as_ref()), Some(Ok(steps)) if steps.len() >= 3)
+    );
+    capture(&app, &mut renderer, "plan")?;
+    let _ = app.update(Message::CloseActiveTab);
+    let _ = app.update(Message::CloseDiscard);
+
+    query(
+        &mut app,
+        "SELECT id, name, json_object(
+    'sku', sku, 'category', category,
+    'inventory', json_object('stock', stock, 'price', price),
+    'available', json(iif(stock > 0, 'true', 'false'))
+) AS details
+FROM products
+ORDER BY stock LIMIT 20;",
+    );
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::GridSelect(Selection::Cell { row: 3, column: 2 }));
+    let _ = app.update(Message::OpenInspector);
+    capture(&app, &mut renderer, "inspector")?;
+
+    query(
+        &mut app,
+        "SELECT p.name, p.price, p.stock
+FROM products AS p
+WHERE p.stock < 10
+ORDER BY p.price",
+    );
+    receive(&mut app, &mut events).await?;
+    let editor = &mut app.tab_mut().editor;
+    editor.perform(text_editor::Action::Move(text_editor::Motion::DocumentStart));
+    for _ in "SELECT p.name, p.price, p.".chars() {
+        editor.perform(text_editor::Action::Move(text_editor::Motion::Right));
+    }
+    let _ = app.update(Message::Complete(Completion::Open));
+    assert!(app.tab().completion.as_ref().is_some_and(Menu::has_items));
+    for _ in 0..4 {
+        let _ = app.update(Message::Complete(Completion::Next));
+    }
+    capture(&app, &mut renderer, "autocomplete")?;
+
+    query(
+        &mut app,
+        "SELECT category, SUM(stock) AS units, ROUND(AVG(price), 2) AS avg_price
+FROM products
+WHERE price < 65
+GROUP BY category
+ORDER BY units DESC;",
+    );
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::Chart(chart::Action::Open));
+    let _ = app.update(Message::Chart(chart::Action::Kind(chart::Kind::Pie)));
+    capture(&app, &mut renderer, "charts")?;
+
+    // Stage edits in the sample preview and stop at the review screen.
+    let _ = app.update(Message::SelectTab(0));
+    let _ = app.update(Message::Edit(editing::Action::Start));
+    receive(&mut app, &mut events).await?;
+    assert!(app.editing.is_some());
+    for (row, column, value) in [(1, 5, "48"), (4, 4, "89.95")] {
+        let _ = app.update(Message::Edit(editing::Action::Select(
+            Target::Existing(row),
+            column,
+        )));
+        let _ = app.update(Message::Edit(editing::Action::Set(Value::Text(value.into()))));
+    }
+    capture(&app, &mut renderer, "edit")?;
+    let _ = app.update(Message::Edit(editing::Action::Review));
+    capture(&app, &mut renderer, "review")?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_connections() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let mut desktop = Desktop::from_app(App::with_startup(None).0);
+    let stock = "-- Check stock across product categories
+SELECT category, COUNT(*) AS products,
+       SUM(stock) AS units, ROUND(AVG(price), 2) AS avg_price
+FROM products
+GROUP BY category
+ORDER BY units DESC;";
+    for (index, (name, sql)) in [
+        ("store.db", "SELECT * FROM customers LIMIT 25;"),
+        ("warehouse.db", stock),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index > 0 {
+            let _ = desktop.update(workspaces::Action::New);
+        }
+        let app = desktop.active_app();
+        let (handle, mut events) = engine::spawn(PAGE_SIZE);
+        handle.send(Request::OpenSample {
+            path: temp.path().join(name),
+        })?;
+        let _ = app.update(Message::EngineReady(handle));
+        receive(app, &mut events).await?;
+        receive(app, &mut events).await?;
+        query(app, sql);
+        receive(app, &mut events).await?;
+        assert!(app.tab().grid.row_count() > 0);
+    }
+    draw(desktop.view(), &mut renderer, "connections")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_profile() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(
+        &mut app,
+        "-- Order value bands, without cancelled orders
+SELECT o.id, o.status, t.total,
+       CASE WHEN o.status <> 'cancelled'
+            THEN CAST(t.total / 250 AS INTEGER) * 250 END AS value_band
+FROM orders AS o
+JOIN order_totals AS t ON t.order_id = o.id
+ORDER BY o.id;",
+    );
+    receive(&mut app, &mut events).await?;
+    assert!(app.tab().grid.has_more());
+    let _ = app.update(Message::GridSelect(Selection::Cell { row: 2, column: 3 }));
+    let _ = app.update(Message::OpenInspector);
+    let _ = app.update(Message::InspectorProfile(true));
+    let profile = app.tab().grid.column_profile().ok_or("Missing profile")?;
+    assert_eq!((profile.rows, profile.nulls), (PAGE_SIZE, PAGE_SIZE / 5));
+    app.notice = None;
+    capture(&app, &mut renderer, "profile")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_grid() -> Result<()> {
+    use crate::grid::{GridAction, MenuTarget};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(
+        &mut app,
+        "SELECT o.id, c.name AS customer, c.country, o.status,
+       o.ordered_at, o.shipped_at, t.items, t.total
+FROM orders AS o
+JOIN customers AS c ON c.id = o.customer_id
+JOIN order_totals AS t ON t.order_id = o.id
+ORDER BY o.id;",
+    );
+    receive(&mut app, &mut events).await?;
+    let mut grid = |action: GridAction| {
+        let _ = app.update(Message::Grid(action));
+    };
+    // Keep id and customer in view, hide shipped_at and move total before items.
+    grid(GridAction::Pin(0, true));
+    grid(GridAction::Pin(1, true));
+    grid(GridAction::Hide(5));
+    grid(GridAction::HeaderPress(7));
+    grid(GridAction::HeaderHover(6));
+    grid(GridAction::HeaderRelease);
+    // A rectangle with Shift, then one more cell with Ctrl.
+    let click = |app: &mut App, modifiers, position, column| {
+        let _ = app.update(Message::Grid(GridAction::Pressed(modifiers)));
+        let _ = app.update(Message::Grid(GridAction::Click {
+            position,
+            column: Some(column),
+        }));
+    };
+    click(&mut app, keyboard::Modifiers::empty(), 1, 3);
+    click(&mut app, keyboard::Modifiers::SHIFT, 4, 7);
+    click(&mut app, keyboard::Modifiers::COMMAND, 6, 2);
+    assert_eq!(app.tab().grid.selected_cell_count(), 13);
+    let target = MenuTarget::Cell {
+        position: 3,
+        column: 4,
+    };
+    let _ = app.update(Message::Grid(GridAction::Target(target)));
+    let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::new(612.0, 36.0))));
+    assert!(app.tab().grid.menu_open());
+    app.notice = None;
+    capture(&app, &mut renderer, "grid")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_formatter() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    app.tab_mut().editor = text_editor::Content::with_text(
+        "-- Best customers per country, with their order size
+with totals as (select o.customer_id, count(*) as orders, sum(t.total) as spent from orders o \
+join order_totals t on t.order_id = o.id where o.status in ('paid', 'shipped', 'delivered') group by o.customer_id) \
+select c.country, c.name, t.orders, case when t.spent > 2000 then 'gold' when t.spent > 500 then 'silver' \
+else 'bronze' end as tier from customers c join totals t on t.customer_id = c.id where c.country = 'Ireland' \
+order by t.spent desc limit 10;",
+    );
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::ToggleEditor);
+    let _ = app.update(Message::Format(crate::formatting::Action::ToggleOptions));
+    let _ = app.update(Message::Format(crate::formatting::Action::Run));
+    assert!(app.tab().query.is_none(), "formatting must not run SQL");
+    capture(&app, &mut renderer, "formatter")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_comparison() -> Result<()> {
+    use castordb_core::{schema::compare::compare, DriverKind::Sqlite};
+    use workspaces::{Action as Workspace, Command};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let mut desktop = Desktop::from_app(App::with_startup(None).0);
+    let mut engines = Vec::new();
+    let baseline = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT, phone TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER, total REAL NOT NULL, paid INTEGER);
+        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER);
+        CREATE TABLE legacy_tags(id INTEGER, tag TEXT);";
+    let target = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT NOT NULL, country TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id),
+          total NUMERIC NOT NULL, status TEXT NOT NULL);
+        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER NOT NULL);
+        CREATE TABLE shipments(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), carrier TEXT);";
+    for (name, sql) in [("store-live.db", baseline), ("store-preview.db", target)] {
+        if !engines.is_empty() {
+            let _ = desktop.update(Workspace::New);
+        }
+        let path = temp.path().join(name);
+        std::fs::File::create(&path)?;
+        let app = desktop.active_app();
+        let (handle, mut events) = engine::spawn(PAGE_SIZE);
+        let _ = app.update(Message::EngineReady(handle));
+        let _ = app.update(Message::FilePicked(Some(path)));
+        receive(app, &mut events).await?;
+        query(app, sql);
+        receive(app, &mut events).await?;
+        engines.push(events);
+    }
+    let _ = desktop.update(Workspace::Select(1));
+    let token = desktop.active_app().next_query_id;
+    let _ = desktop.update(Workspace::Compare(Command::Open));
+    let mut schemas = Vec::new();
+    for (index, events) in engines.iter_mut().enumerate() {
+        let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await?
+            .ok_or("Engine stopped")?;
+        let Event::SchemaLoaded {
+            result: Ok(schema), ..
+        } = &event
+        else {
+            return Err("Expected schema snapshot".into());
+        };
+        schemas.push(schema.clone());
+        let _ = desktop.update(Workspace::Scoped(index as u64 + 1, Message::Engine(event)));
+    }
+    // The headless renderer has no Iced task executor. Deliver the same result explicitly.
+    let report = compare((&schemas[0], Sqlite), (&schemas[1], Sqlite));
+    assert_eq!(report.len(), 10);
+    let _ = desktop.update(Workspace::Compare(Command::Computed(token, Ok(report.into()))));
+    draw(desktop.view(), &mut renderer, "compare")
+}
+
+fn query(app: &mut App, sql: &str) {
+    app.tab_mut().editor = text_editor::Content::with_text(sql);
+    app.tab_mut()
+        .editor
+        .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::Run(RunScope::All));
+}
+
+/// Feeds real window events through the widget tree, as the runtime does, so
+/// the grid's mouse areas, scrollables and pointer wrapper are exercised too.
+struct Driver {
+    tree: Tree,
+    renderer: Renderer,
+    cursor: iced::Point,
+}
+
+impl Driver {
+    fn new(app: &App, renderer: Renderer) -> Self {
+        let view = app.view();
+        Self {
+            tree: Tree::new(view.as_widget()),
+            renderer,
+            cursor: iced::Point::ORIGIN,
+        }
+    }
+
+    fn send(&mut self, app: &mut App, event: iced::Event) -> Vec<Message> {
+        let size = Size::new(1280.0, 820.0);
+        let mut messages = Vec::new();
+        {
+            let mut view = app.view();
+            self.tree.diff(view.as_widget());
+            let root = view.as_widget_mut();
+            let node = root.layout(
+                &mut self.tree,
+                &self.renderer,
+                &layout::Limits::new(Size::ZERO, size),
+            );
+            root.update(
+                &mut self.tree,
+                &event,
+                Layout::new(&node),
+                mouse::Cursor::Available(self.cursor),
+                &self.renderer,
+                &mut clipboard::Null,
+                &mut Shell::new(&mut messages),
+                &Rectangle::with_size(size),
+            );
+        }
+        for message in messages.clone() {
+            let _ = app.update(message);
+        }
+        messages
+    }
+
+    fn texts(&mut self, app: &App) -> Vec<(Rectangle, String)> {
+        struct Texts(Vec<(Rectangle, String)>);
+        impl iced::advanced::widget::Operation for Texts {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+                operate(self);
+            }
+            fn text(&mut self, _: Option<&iced::advanced::widget::Id>, bounds: Rectangle, text: &str) {
+                self.0.push((bounds, text.to_owned()));
+            }
+        }
+        let size = Size::new(1280.0, 820.0);
+        let mut texts = Texts(Vec::new());
+        let mut view = app.view();
+        self.tree.diff(view.as_widget());
+        let root = view.as_widget_mut();
+        let node = root.layout(
+            &mut self.tree,
+            &self.renderer,
+            &layout::Limits::new(Size::ZERO, size),
+        );
+        root.operate(&mut self.tree, Layout::new(&node), &self.renderer, &mut texts);
+        texts.0
+    }
+
+    fn moved(&mut self, app: &mut App, to: iced::Point) -> Vec<Message> {
+        self.cursor = to;
+        self.send(
+            app,
+            iced::Event::Mouse(mouse::Event::CursorMoved { position: to }),
+        )
+    }
+
+    fn press(&mut self, app: &mut App, button: mouse::Button) -> Vec<Message> {
+        self.send(app, iced::Event::Mouse(mouse::Event::ButtonPressed(button)))
+    }
+
+    fn release(&mut self, app: &mut App, button: mouse::Button) -> Vec<Message> {
+        self.send(app, iced::Event::Mouse(mouse::Event::ButtonReleased(button)))
+    }
+}
+
+impl Driver {
+    fn frame(&mut self, app: &App) -> Vec<u8> {
+        let size = Size::new(1280.0, 820.0);
+        let bounds = Rectangle::with_size(size);
+        let mut view = app.view();
+        self.tree.diff(view.as_widget());
+        let root = view.as_widget_mut();
+        let node = root.layout(
+            &mut self.tree,
+            &self.renderer,
+            &layout::Limits::new(Size::ZERO, size),
+        );
+        let renderer = &mut self.renderer;
+        renderer.reset(bounds);
+        root.draw(
+            &self.tree,
+            renderer,
+            &ui::theme(),
+            &renderer::Style { text_color: ui::TEXT },
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &bounds,
+        );
+        renderer.screenshot(Size::new(1280, 820), 1.0, ui::BASE)
+    }
+}
+
+async fn sample_diagram(backend: &str) -> Result<(App, Driver, tempfile::TempDir)> {
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some(backend))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?;
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(Message::Diagram(diagram::Action::Open));
+    receive(&mut app, &mut events).await?;
+    let driver = Driver::new(&app, renderer);
+    Ok((app, driver, temp))
+}
+
+#[tokio::test]
+async fn diagram_motion_stays_local_until_release() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    for (x, is_table) in [(460.0, true), (250.0, false)] {
+        let start = iced::Point::new(x, 155.0);
+        assert!(driver.moved(&mut app, start).is_empty());
+        let press = driver.press(&mut app, mouse::Button::Left);
+        assert!(
+            matches!(press.as_slice(), [Message::Diagram(diagram::Action::Select(id))] if id.is_some() == is_table)
+        );
+        let before = driver.frame(&app);
+        for i in 1..=12 {
+            let at = start + iced::Vector::new(i as f32 * 4.0, i as f32 * 2.0);
+            assert!(driver.moved(&mut app, at).is_empty());
+        }
+        let preview = driver.frame(&app);
+        assert!(preview != before);
+        let release = driver.release(&mut app, mouse::Button::Left);
+        assert!(
+            matches!(release.as_slice(), [Message::Diagram(diagram::Action::Dragged(id, _))] if id.is_some() == is_table)
+        );
+        assert!(preview == driver.frame(&app), "The diagram jumped on release");
+    }
+    // A lost release outside the window must not leave the pointer attached.
+    driver.press(&mut app, mouse::Button::Left);
+    let lost = driver.send(&mut app, iced::Event::Window(iced::window::Event::Unfocused));
+    assert!(matches!(
+        lost.as_slice(),
+        [Message::Diagram(diagram::Action::Dragged(..))]
+    ));
+    assert!(driver.release(&mut app, mouse::Button::Left).is_empty());
+    Ok(())
+}
+
+/// Repeatable benchmark. Include layout, rasterization and readback but
+/// exclude PNG encoding, OS presentation and the first few warm-up frames.
+#[tokio::test]
+#[ignore = "measure diagram drag and pan with --ignored --nocapture"]
+async fn measure_diagram_motion() -> Result<()> {
+    let backend = std::env::var("CASTORDB_DIAGRAM_RENDERER").unwrap_or_else(|_| "tiny-skia".into());
+    let (mut app, mut driver, _temp) = sample_diagram(&backend).await?;
+    for (name, x) in [("table", 460.0), ("pan", 250.0)] {
+        let start = iced::Point::new(x, 155.0);
+        driver.moved(&mut app, start);
+        let messages = driver.press(&mut app, mouse::Button::Left);
+        assert!(messages.iter().any(|m| matches!(m, Message::Diagram(diagram::Action::Select(id)) if id.is_some() == (name == "table"))));
+        let mut times = Vec::new();
+        for i in 0..28 {
+            let now = std::time::Instant::now();
+            let to = start + iced::Vector::new(i as f32 * 2.0, i as f32 * 3.0);
+            driver.moved(&mut app, to);
+            std::hint::black_box(driver.frame(&app));
+            if i >= 4 {
+                times.push(now.elapsed());
+            }
+        }
+        driver.release(&mut app, mouse::Button::Left);
+        times.sort();
+        println!("{backend} {name}: median {:?}, p95 {:?}", times[12], times[22]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn drive_grid_with_window_events() -> Result<()> {
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(&mut app, "SELECT * FROM orders ORDER BY id;");
+    receive(&mut app, &mut events).await?;
+    let mut driver = Driver::new(&app, renderer);
+    let left = mouse::Button::Left;
+    let right = mouse::Button::Right;
+    // Centre of the first text that reads `label`, e.g. a header or a menu item.
+    let at = |driver: &mut Driver, app: &App, label: &str| -> Result<iced::Point> {
+        driver
+            .texts(app)
+            .into_iter()
+            .find(|(_, text)| text == label)
+            .map(|(bounds, _)| bounds.center())
+            .ok_or_else(|| format!("{label:?} is not on screen").into())
+    };
+    let header_x = |driver: &mut Driver, app: &App, label: &str| at(driver, app, label).map(|point| point.x);
+    let click = |driver: &mut Driver, app: &mut App, point: iced::Point, button| {
+        let mut messages = driver.moved(app, point);
+        messages.extend(driver.press(app, button));
+        messages.extend(driver.release(app, button));
+        messages
+    };
+    let row = |index: f32| 458.0 + 29.0 * index;
+
+    // Drag the status header onto customer_id.
+    let status = at(&mut driver, &app, "status")?;
+    let customer = at(&mut driver, &app, "customer_id")?;
+    driver.moved(&mut app, status);
+    driver.press(&mut app, left);
+    driver.moved(&mut app, iced::Point::new(status.x - 60.0, status.y));
+    driver.moved(&mut app, customer);
+    driver.release(&mut app, left);
+    assert!(header_x(&mut driver, &app, "status")? < header_x(&mut driver, &app, "customer_id")?);
+
+    // Shift extends a rectangle from the anchor; Ctrl (Cmd on macOS) adds one more cell.
+    let id = header_x(&mut driver, &app, "id")?;
+    let ordered = header_x(&mut driver, &app, "ordered_at")?;
+    let customer = header_x(&mut driver, &app, "customer_id")?;
+    click(&mut driver, &mut app, iced::Point::new(id, row(0.0)), left);
+    let modifiers = |driver: &mut Driver, app: &mut App, modifiers| {
+        driver.send(
+            app,
+            iced::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)),
+        )
+    };
+    modifiers(&mut driver, &mut app, keyboard::Modifiers::SHIFT);
+    click(&mut driver, &mut app, iced::Point::new(ordered, row(2.0)), left);
+    assert_eq!(app.tab().grid.selected_cell_count(), 12);
+    modifiers(&mut driver, &mut app, keyboard::Modifiers::COMMAND);
+    click(&mut driver, &mut app, iced::Point::new(customer, row(5.0)), left);
+    modifiers(&mut driver, &mut app, keyboard::Modifiers::empty());
+    assert_eq!(app.tab().grid.selected_cell_count(), 13);
+    let (text, label) = app.tab().grid.selected_text().ok_or("Nothing selected")?;
+    assert_eq!(label, "13 cells");
+    // Rows between the two blocks hold nothing selected, so they are left out.
+    assert_eq!(text.split("\r\n").count(), 4, "{text:?}");
+
+    // Right-click a shipped_at cell and hide that column from the menu.
+    let shipped = header_x(&mut driver, &app, "shipped_at")?;
+    let messages = click(&mut driver, &mut app, iced::Point::new(shipped, row(1.0)), right);
+    assert!(app.tab().grid.menu_open(), "{messages:?}");
+    assert_eq!(app.tab().grid.selected_cell_count(), 1);
+    let hide = at(&mut driver, &app, "Hide shipped_at")?;
+    click(&mut driver, &mut app, hide, left);
+    assert!(!app.tab().grid.menu_open());
+    assert!(at(&mut driver, &app, "shipped_at").is_err());
+
+    // Pin id from its header menu; the wheel then scrolls both panes.
+    let id = at(&mut driver, &app, "id")?;
+    click(&mut driver, &mut app, id, right);
+    let pin = at(&mut driver, &app, "Pin column")?;
+    click(&mut driver, &mut app, pin, left);
+    let wheel = iced::Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Lines { x: 0.0, y: -3.0 },
+    });
+    driver.moved(&mut app, iced::Point::new(ordered, row(3.0)));
+    let body = driver.send(&mut app, wheel.clone());
+    assert!(
+        body.iter()
+            .any(|message| matches!(message, Message::GridScrolled(_))),
+        "{body:?}"
+    );
+    driver.moved(&mut app, iced::Point::new(id.x, row(3.0)));
+    let pinned = driver.send(&mut app, wheel);
+    assert!(
+        pinned
+            .iter()
+            .any(|message| matches!(message, Message::Grid(crate::grid::GridAction::PinnedScrolled(_)))),
+        "{pinned:?}"
+    );
+
+    // Restore puts every column back in its original place.
+    click(&mut driver, &mut app, iced::Point::new(ordered, row(4.0)), right);
+    let restore = at(&mut driver, &app, "Restore original layout")?;
+    click(&mut driver, &mut app, restore, left);
+    let order = ["id", "customer_id", "ordered_at", "status", "shipped_at"]
+        .map(|label| header_x(&mut driver, &app, label));
+    let order = order.into_iter().collect::<Result<Vec<_>>>()?;
+    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
+
+    // A plain header click still sorts.
+    let status = at(&mut driver, &app, "status")?;
+    click(&mut driver, &mut app, status, left);
+    let first = driver
+        .texts(&app)
+        .into_iter()
+        .find(|(bounds, _)| {
+            (bounds.center_x() - status.x).abs() < 40.0 && bounds.y > 440.0 && bounds.y < 470.0
+        })
+        .map(|(_, text)| text);
+    assert_eq!(first.as_deref(), Some("cancelled"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn editor_keys_format_undo_and_redo_through_the_widget() -> Result<()> {
+    use iced::keyboard::key::{Code, Physical};
+    use iced::keyboard::{Location, Modifiers};
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::SelectTab(0));
+    let typed = "select 1;";
+    app.tab_mut().editor = text_editor::Content::with_text(typed);
+    let mut driver = Driver::new(&app, renderer);
+    // Focus the editor by clicking inside it.
+    driver.moved(&mut app, iced::Point::new(900.0, 250.0));
+    driver.press(&mut app, mouse::Button::Left);
+    driver.release(&mut app, mouse::Button::Left);
+    let key = |driver: &mut Driver, app: &mut App, c: &str, code, modifiers| {
+        driver.send(
+            app,
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Character(c.into()),
+                modified_key: keyboard::Key::Character(c.into()),
+                physical_key: Physical::Code(code),
+                location: Location::Standard,
+                modifiers,
+                text: None,
+                repeat: false,
+            }),
+        )
+    };
+    let format = key(
+        &mut driver,
+        &mut app,
+        "f",
+        Code::KeyF,
+        Modifiers::SHIFT | Modifiers::ALT,
+    );
+    assert!(
+        format
+            .iter()
+            .any(|message| matches!(message, Message::Format(crate::formatting::Action::Run))),
+        "{format:?}"
+    );
+    assert_eq!(app.tab().editor.text(), "SELECT\n  1;");
+    key(&mut driver, &mut app, "z", Code::KeyZ, Modifiers::COMMAND);
+    assert_eq!(app.tab().editor.text(), typed);
+    key(&mut driver, &mut app, "y", Code::KeyY, Modifiers::COMMAND);
+    assert_eq!(app.tab().editor.text(), "SELECT\n  1;");
+    assert!(app.tab().query.is_none());
+    Ok(())
+}

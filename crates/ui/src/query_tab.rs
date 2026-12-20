@@ -15,7 +15,8 @@ use crate::app::{file_shortcut, run_shortcut, Message};
 use crate::completion::{self, Menu};
 use crate::editor::RunScope;
 use crate::filters::{Action, Filters};
-use crate::grid::ResultGrid;
+use crate::formatting;
+use crate::grid::{CopyFormat, ResultGrid};
 use crate::highlighter::{self, SqlHighlighter};
 
 #[derive(Debug, Clone)]
@@ -45,8 +46,11 @@ pub struct QueryTab {
     /// The editor has changes that are not in `file` (or, without a file, any text).
     pub dirty: bool,
     pub editor: text_editor::Content,
+    pub undo: crate::editor::Undo,
     pub completion: Option<Menu>,
     pub grid: ResultGrid,
+    pub chart: Option<crate::chart::Chart>,
+    pub plan: Option<crate::plan::Plan>,
     pub filters: Filters,
     /// The query whose results the grid shows, if any.
     pub query: Option<QueryId>,
@@ -69,8 +73,11 @@ impl QueryTab {
             crlf: false,
             dirty: false,
             editor: text_editor::Content::new(),
+            undo: Default::default(),
             completion: None,
             grid: ResultGrid::default(),
+            chart: None,
+            plan: None,
             filters: Filters::default(),
             query: None,
             status: QueryStatus::Idle,
@@ -92,7 +99,9 @@ impl QueryTab {
 
     /// Replaces the editor with the contents of a `.sql` file.
     pub fn load_file(&mut self, path: PathBuf, contents: &str) {
+        self.plan = None;
         self.editor = text_editor::Content::with_text(contents);
+        self.undo = Default::default();
         self.saved_text = self.editor.text();
         self.crlf = contents.contains("\r\n");
         self.dirty = false;
@@ -138,6 +147,8 @@ impl QueryTab {
 
     /// Switches the tab to query `id`, which has just been sent.
     pub fn start(&mut self, id: QueryId) -> Task<Message> {
+        self.plan = None;
+        self.chart = None;
         self.exporting = None;
         self.query = Some(id);
         self.status = QueryStatus::Running {
@@ -177,6 +188,14 @@ impl QueryTab {
     }
 
     pub fn status_text(&self) -> String {
+        if let Some(plan) = &self.plan {
+            return match &plan.result {
+                None => "Requesting query plan…",
+                Some(Ok(_)) => "Estimated plan · SQL not executed",
+                Some(Err(_)) => "Could not explain query",
+            }
+            .into();
+        }
         match &self.status {
             QueryStatus::Idle => String::from("Ready"),
             QueryStatus::Running { .. } => String::from("Running…"),
@@ -218,7 +237,17 @@ impl QueryTab {
     }
 
     /// Editor, toolbar and result grid of this tab.
-    pub fn view(&self, connected: bool, expanded: bool) -> Element<'_, Message> {
+    /// `format` holds the formatter options while their strip is open.
+    pub fn view(
+        &self,
+        connected: bool,
+        expanded: bool,
+        read_only: bool,
+        format: Option<castordb_core::format::FormatOptions>,
+    ) -> Element<'_, Message> {
+        if let Some(chart) = &self.chart {
+            return chart.view();
+        }
         let sql_editor = editor_widget(&self.editor)
             .id("sql-editor")
             .placeholder("Write a SQL query…")
@@ -264,8 +293,20 @@ impl QueryTab {
         } else {
             "Ctrl + Enter    /    F5"
         };
+        let explain = ui::action(Icon::Diagram, "Explain", Message::Plan(crate::plan::Action::Open)).style(
+            if self.plan.is_some() {
+                ui::selected
+            } else {
+                ui::quiet
+            },
+        );
         let mut toolbar = row![run, script].align_y(Center).spacing(6);
+        if connected && !self.is_busy() && self.exporting.is_none() {
+            toolbar = toolbar.push(explain);
+        }
         if connected
+            && !read_only
+            && self.plan.is_none()
             && self.preview_of.is_some()
             && self.exporting.is_none()
             && matches!(self.status, QueryStatus::Ready { .. })
@@ -288,12 +329,32 @@ impl QueryTab {
         } else {
             (Icon::Expand, "Expand editor")
         };
+        let options = button(Icon::Settings.draw(16.0, if format.is_some() { ui::ACCENT } else { ui::SOFT }))
+            .padding(5)
+            .style(if format.is_some() { ui::selected } else { ui::quiet })
+            .on_press(formatting::msg(formatting::Action::ToggleOptions));
         let toolbar = toolbar
             .push(space().width(Fill))
             .push(text(hint).size(12).color(ui::MUTED))
+            .push(
+                ui::action(Icon::Format, "Format", formatting::msg(formatting::Action::Run)).padding([6, 10]),
+            )
+            .push(options)
             .push(ui::tool(toggle.0, toggle.1, Message::ToggleEditor));
-        let mut layout = column![container(toolbar).padding([9, 14]).width(Fill), sql_editor].height(Fill);
+        let mut layout = column![container(toolbar).padding([9, 14]).width(Fill)];
+        if let Some(options) = format {
+            layout = layout.push(formatting::options(options));
+        }
+        let mut layout = layout.push(sql_editor).height(Fill);
         if expanded {
+            return completion::overlay(layout.into(), self.completion.as_ref());
+        }
+        if let Some(plan) = &self.plan {
+            layout = layout.push(
+                container(plan.view())
+                    .height(iced::Length::FillPortion(3))
+                    .width(Fill),
+            );
             return completion::overlay(layout.into(), self.completion.as_ref());
         }
 
@@ -330,13 +391,49 @@ impl QueryTab {
                 .padding(6),
             );
         }
+        if self.grid.visible_count() > 0 && !self.is_busy() {
+            results = results.push(
+                ui::action(Icon::Chart, "Chart", Message::Chart(crate::chart::Action::Open))
+                    .style(ui::secondary),
+            );
+        }
         results = results.push(space().width(Fill));
         if has_results {
             if self.grid.has_more() && !self.grid.is_loading() {
                 results = results.push(ui::action(Icon::More, "Load more", Message::LoadMore));
             }
+            let hidden = self.grid.hidden_columns();
+            if hidden > 0 {
+                let label = if hidden == 1 {
+                    "Show 1 hidden column".to_owned()
+                } else {
+                    format!("Show {hidden} hidden columns")
+                };
+                results = results.push(
+                    iced::widget::button(
+                        iced::widget::row![Icon::Columns.draw(15.0, ui::SOFT), text(label).size(13)]
+                            .spacing(7)
+                            .align_y(Center),
+                    )
+                    .padding([6, 9])
+                    .style(ui::quiet)
+                    .on_press(Message::Grid(crate::grid::GridAction::ShowAll)),
+                );
+            }
+            if self.grid.layout_customized() {
+                results = results.push(ui::tool(
+                    Icon::Refresh,
+                    "Restore original column layout",
+                    Message::Grid(crate::grid::GridAction::ResetLayout),
+                ));
+            }
             results = results
                 .push(ui::tool(Icon::Copy, "Copy selection", Message::CopyCell))
+                .push(
+                    pick_list(&CopyFormat::ALL[..], None::<CopyFormat>, Message::CopyRowAs)
+                        .placeholder("Copy row as")
+                        .text_size(12),
+                )
                 .push(ui::tool(
                     Icon::Inspect,
                     "Toggle data inspector",
@@ -437,15 +534,40 @@ fn plural(count: u64, word: &str) -> String {
 /// The run shortcuts work inside the editor too; every other key keeps its
 /// default editing behaviour.
 fn editor_key_binding(key_press: KeyPress, menu: Option<&Menu>) -> Option<Binding<Message>> {
+    if let Some(message) = crate::app::palette_shortcut(&key_press.key, key_press.modifiers) {
+        return Some(Binding::Custom(message));
+    }
     if let Some(action) = completion::shortcut(&key_press, menu) {
         return Some(Binding::Custom(Message::Complete(action)));
     }
     if let Some(message) = file_shortcut(&key_press.key, key_press.modifiers) {
         return Some(Binding::Custom(message));
     }
+    if formatting::shortcut(&key_press.key, key_press.physical_key, key_press.modifiers) {
+        return Some(Binding::Custom(formatting::msg(formatting::Action::Run)));
+    }
+    if let Some(message) = history_shortcut(&key_press.key, key_press.modifiers) {
+        return Some(Binding::Custom(message));
+    }
     match run_shortcut(&key_press.key, key_press.modifiers) {
         Some(scope) => Some(Binding::Custom(Message::Run(scope))),
         None => Binding::from_key_press(key_press),
+    }
+}
+
+/// Ctrl/Cmd+Z undoes; Ctrl/Cmd+Shift+Z and Ctrl+Y redo.
+fn history_shortcut(key: &iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) -> Option<Message> {
+    let iced::keyboard::Key::Character(character) = key.as_ref() else {
+        return None;
+    };
+    if !modifiers.command() || modifiers.alt() {
+        return None;
+    }
+    match character.to_ascii_lowercase().as_str() {
+        "z" if modifiers.shift() => Some(Message::Redo),
+        "z" => Some(Message::Undo),
+        "y" if !modifiers.shift() => Some(Message::Redo),
+        _ => None,
     }
 }
 
@@ -514,6 +636,20 @@ mod tests {
             tab.status_text(),
             "500 rows loaded, more available (scroll down) · first page in 42 ms"
         );
+    }
+
+    #[test]
+    fn undo_and_redo_shortcuts() {
+        use iced::keyboard::{Key, Modifiers};
+        let press = |c: &str, modifiers| history_shortcut(&Key::Character(c.into()), modifiers);
+        assert!(matches!(press("z", Modifiers::COMMAND), Some(Message::Undo)));
+        assert!(matches!(
+            press("Z", Modifiers::COMMAND | Modifiers::SHIFT),
+            Some(Message::Redo)
+        ));
+        assert!(matches!(press("y", Modifiers::COMMAND), Some(Message::Redo)));
+        assert!(press("z", Modifiers::empty()).is_none());
+        assert!(press("z", Modifiers::COMMAND | Modifiers::ALT).is_none());
     }
 
     #[test]

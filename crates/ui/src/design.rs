@@ -127,6 +127,7 @@ pub fn logo(size: f32) -> Svg<'static> {
 
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Diagram,
     Columns,
     Function,
     Search,
@@ -147,6 +148,7 @@ pub enum Icon {
     Download,
     Upload,
     Refresh,
+    Swap,
     Disconnect,
     Right,
     Down,
@@ -156,17 +158,21 @@ pub enum Icon {
     Trash,
     More,
     Clock,
+    Chart,
     Expand,
     Shrink,
     Star,
+    Format,
 }
 
 impl Icon {
     fn path(self) -> &'static str {
         match self {
             Self::Columns => "M4 4H20V20H4ZM9 4V20M15 4V20",
+            Self::Diagram => "M3 3H10V9H3ZM14 15H21V21H14ZM6 9V18H14M14 3H21V9H14ZM17 9V15",
             Self::Function => "M4 9H13M4 20Q8 21 9 14L10 7Q11 2 15 4M14 13L20 20M20 13L14 20",
             Self::Search => "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6",
+            Self::Chart => "M3 3V21H21M8 16V10M13 16V5M18 16V12",
             Self::Filter => "M3 5H21M6 12H18M9 19H15",
             Self::Database => {
                 "M3 6a9 3.5 0 1 0 18 0a9 3.5 0 1 0 -18 0v12a9 3.5 0 0 0 18 0V6M3 12a9 3.5 0 0 0 18 0"
@@ -186,6 +192,7 @@ impl Icon {
             Self::Download => "M12 3V15M7 10L12 15L17 10M4 16V20H20V16",
             Self::Upload => "M12 15V3M7 8L12 3L17 8M4 16V20H20V16",
             Self::Refresh => "M20 5V10H15M4 19V14H9M4 9A8 8 0 0 1 20 10M20 15A8 8 0 0 1 4 14",
+            Self::Swap => "M3 7H21L17 3M21 17H3L7 21",
             Self::Disconnect => "M12 2V11M6 5A9 9 0 1 0 18 5",
             Self::Right => "M9 6L15 12L9 18",
             Self::Down => "M6 9L12 15L18 9",
@@ -198,6 +205,7 @@ impl Icon {
             Self::Expand => "M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15",
             Self::Shrink => "M9 3V9H3M21 9H15V3M15 21V15H21M3 15H9V21",
             Self::Star => "M12 3L14.8 8.7L21 9.6L16.5 14L17.6 20.2L12 17.3L6.4 20.2L7.5 14L3 9.6L9.2 8.7Z",
+            Self::Format => "M4 5H20M8 10H20M8 15H16M4 20H14",
         }
     }
 
