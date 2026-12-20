@@ -17,6 +17,7 @@ mod import_wizard;
 mod inspector;
 mod plan;
 mod profiles;
+mod profiling;
 mod query_tab;
 mod sidebar;
 mod welcome;

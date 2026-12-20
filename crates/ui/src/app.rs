@@ -132,6 +132,7 @@ pub enum Message {
     OpenInspector,
     ToggleInspector,
     InspectorRaw(bool),
+    InspectorProfile(bool),
     ResizeColumn {
         index: usize,
         width: f32,
@@ -823,6 +824,7 @@ impl App {
                 grid.inspect(!grid.inspecting())
             }
             Message::InspectorRaw(raw) => self.tab_mut().grid.show_raw(raw),
+            Message::InspectorProfile(open) => self.tab_mut().grid.profile(open),
             Message::AutoFitColumns => self.tab_mut().grid.auto_fit(),
             Message::ResizeColumn { index, width, extra } => {
                 self.tab_mut().grid.resize(index, width, extra);
