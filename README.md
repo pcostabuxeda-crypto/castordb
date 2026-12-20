@@ -285,8 +285,8 @@ The comparison only reads metadata visible to each connection. Permissions
 can affect the results. It checks tables, columns, declared types, nullability,
 primary key membership and visible foreign key column pairs. It skips data,
 views, indexes, defaults, constraint names and key order. A whole table added
-or removed counts once. When comparing engines, SQLite `main` and the MySQL database map to
-PostgreSQL `public` and types keep their native names.
+or removed counts once. When comparing engines, SQLite `main`, the MySQL database and SQL Server
+`dbo` map to PostgreSQL `public` and types keep their native names.
 
 ![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
 

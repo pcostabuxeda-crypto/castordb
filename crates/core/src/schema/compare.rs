@@ -105,7 +105,8 @@ fn index(schema: &Schema, kind: DriverKind, sqlite: bool, mixed: bool) -> BTreeM
     };
     let key = |table: &TableRef| {
         let name = qualified(table);
-        if kind == DriverKind::MySql || (mixed && kind == DriverKind::Sqlite) {
+        let dbo = kind == DriverKind::SqlServer && table.schema.as_deref() == Some("dbo");
+        if kind == DriverKind::MySql || (mixed && (kind == DriverKind::Sqlite || dbo)) {
             format!("public.{}", identifier(&table.name))
         } else {
             normalize(&name)
@@ -164,7 +165,8 @@ fn pairs<'a, T>(
         .map(move |key| (a.get(key), b.get(key)))
 }
 
-/// Match the selected MySQL database and SQLite main to PostgreSQL public. Preserve
+/// Match the selected MySQL database, SQLite main and SQL Server dbo to PostgreSQL
+/// public. Preserve
 /// PostgreSQL identifier case and compare the engines' actual type names.
 pub fn compare(before: (&Schema, DriverKind), after: (&Schema, DriverKind)) -> Vec<Difference> {
     let mixed = before.1 != after.1;
