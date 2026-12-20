@@ -61,6 +61,9 @@ async fn receive(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceive
         Event::QueryFailed { error, .. }
         | Event::ConnectFailed(error)
         | Event::ColumnsFailed { error, .. }
+        | Event::Explained {
+            result: Err(error), ..
+        }
         | Event::SchemaLoaded {
             result: Err(error), ..
         } => return Err(error.clone().into()),
@@ -143,6 +146,26 @@ LIMIT 10;";
     query(&mut app, sql);
     receive(&mut app, &mut events).await?;
     capture(&app, &mut renderer, "query")?;
+
+    let _ = app.update(Message::NewTab);
+    app.tab_mut().editor = text_editor::Content::with_text(
+        "SELECT c.name, c.country,
+       (SELECT COUNT(*) FROM orders o
+        WHERE o.customer_id = c.id) AS orders
+FROM customers c
+WHERE c.country = 'Ireland'
+ORDER BY orders DESC
+LIMIT 10;",
+    );
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::Plan(plan::Action::Open));
+    receive(&mut app, &mut events).await?;
+    assert!(
+        matches!(app.tab().plan.as_ref().and_then(|p| p.result.as_ref()), Some(Ok(steps)) if steps.len() >= 3)
+    );
+    capture(&app, &mut renderer, "plan")?;
+    let _ = app.update(Message::CloseActiveTab);
+    let _ = app.update(Message::CloseDiscard);
 
     query(
         &mut app,

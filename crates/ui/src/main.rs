@@ -15,6 +15,7 @@ mod highlighter;
 mod history;
 mod import_wizard;
 mod inspector;
+mod plan;
 mod profiles;
 mod profiling;
 mod query_tab;

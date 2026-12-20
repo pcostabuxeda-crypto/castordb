@@ -10,6 +10,7 @@ pub mod engine;
 pub mod error;
 pub mod export;
 pub mod import;
+pub mod plan;
 pub mod query;
 pub mod sample;
 pub mod schema;
