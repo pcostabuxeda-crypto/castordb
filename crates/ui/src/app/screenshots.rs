@@ -308,6 +308,65 @@ ORDER BY o.id;",
     capture(&app, &mut renderer, "profile")
 }
 
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_comparison() -> Result<()> {
+    use castordb_core::{schema::compare::compare, DriverKind::Sqlite};
+    use workspaces::{Action as Workspace, Command};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let mut desktop = Desktop::from_app(App::with_startup(None).0);
+    let mut engines = Vec::new();
+    let baseline = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT, phone TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER, total REAL NOT NULL, paid INTEGER);
+        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER);
+        CREATE TABLE legacy_tags(id INTEGER, tag TEXT);";
+    let target = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT NOT NULL, country TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id),
+          total NUMERIC NOT NULL, status TEXT NOT NULL);
+        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER NOT NULL);
+        CREATE TABLE shipments(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), carrier TEXT);";
+    for (name, sql) in [("store-live.db", baseline), ("store-preview.db", target)] {
+        if !engines.is_empty() {
+            let _ = desktop.update(Workspace::New);
+        }
+        let path = temp.path().join(name);
+        std::fs::File::create(&path)?;
+        let app = desktop.active_app();
+        let (handle, mut events) = engine::spawn(PAGE_SIZE);
+        let _ = app.update(Message::EngineReady(handle));
+        let _ = app.update(Message::FilePicked(Some(path)));
+        receive(app, &mut events).await?;
+        query(app, sql);
+        receive(app, &mut events).await?;
+        engines.push(events);
+    }
+    let _ = desktop.update(Workspace::Select(1));
+    let token = desktop.active_app().next_query_id;
+    let _ = desktop.update(Workspace::Compare(Command::Open));
+    let mut schemas = Vec::new();
+    for (index, events) in engines.iter_mut().enumerate() {
+        let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await?
+            .ok_or("Engine stopped")?;
+        let Event::SchemaLoaded {
+            result: Ok(schema), ..
+        } = &event
+        else {
+            return Err("Expected schema snapshot".into());
+        };
+        schemas.push(schema.clone());
+        let _ = desktop.update(Workspace::Scoped(index as u64 + 1, Message::Engine(event)));
+    }
+    // The headless renderer has no Iced task executor. Deliver the same result explicitly.
+    let report = compare((&schemas[0], Sqlite), (&schemas[1], Sqlite));
+    assert_eq!(report.len(), 10);
+    let _ = desktop.update(Workspace::Compare(Command::Computed(token, Ok(report.into()))));
+    draw(desktop.view(), &mut renderer, "compare")
+}
+
 fn query(app: &mut App, sql: &str) {
     app.tab_mut().editor = text_editor::Content::with_text(sql);
     app.tab_mut()

@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Compare visible table and column definitions across two connected workspaces.
+  Filter additions, removals and changes, swap sides and export a JSON report.
 - Inspect estimated SQLite and PostgreSQL query plans with **Explain**. Expand
   branches, distinguish index lookups from scans and return to existing results.
 - Profile a result column from the inspector: rows analyzed, distinct values,
