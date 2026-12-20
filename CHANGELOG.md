@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Find and replace in the SQL editor with Ctrl+H (Cmd+Option+F on macOS) or
+  **Find and replace** in the command palette. Step through matches with a
+  match counter, search case-sensitively, replace one match at a time or all
+  of them in a single undoable step.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

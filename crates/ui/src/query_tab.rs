@@ -61,6 +61,8 @@ pub struct QueryTab {
     /// Set when the tab was opened by clicking a table, so clicking the same
     /// table again reuses it.
     pub preview_of: Option<TableRef>,
+    /// The find and replace bar, while it is open.
+    pub find: Option<crate::find::Find>,
 }
 
 impl QueryTab {
@@ -84,6 +86,7 @@ impl QueryTab {
             exporting: None,
             export_format: ExportFormat::default(),
             preview_of: None,
+            find: None,
         }
     }
 
@@ -345,6 +348,14 @@ impl QueryTab {
         if let Some(options) = format {
             layout = layout.push(formatting::options(options));
         }
+        if let Some(find) = &self.find {
+            // shortcut: rescans the script on every redraw; cache the matches if scripts get huge.
+            let text = self.editor.text();
+            let found = crate::find::matches(&text, &find.query, find.case_sensitive);
+            let selected = crate::editor::selection_range(&self.editor);
+            let current = found.iter().position(|range| *range == selected);
+            layout = layout.push(crate::find::view(find, current, found.len()));
+        }
         let mut layout = layout.push(sql_editor).height(Fill);
         if expanded {
             return completion::overlay(layout.into(), self.completion.as_ref());
@@ -545,6 +556,9 @@ fn editor_key_binding(key_press: KeyPress, menu: Option<&Menu>) -> Option<Bindin
     }
     if formatting::shortcut(&key_press.key, key_press.physical_key, key_press.modifiers) {
         return Some(Binding::Custom(formatting::msg(formatting::Action::Run)));
+    }
+    if crate::find::shortcut(&key_press.key, key_press.physical_key, key_press.modifiers) {
+        return Some(Binding::Custom(crate::find::msg(crate::find::Action::Open)));
     }
     if let Some(message) = history_shortcut(&key_press.key, key_press.modifiers) {
         return Some(Binding::Custom(message));

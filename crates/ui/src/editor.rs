@@ -2,7 +2,7 @@
 //! keeps the editor's undo history (Iced's text editor has none).
 
 use castordb_core::sql::statement_at;
-use iced::widget::text_editor::{Action, Content, Cursor, Edit, LineEnding};
+use iced::widget::text_editor::{Action, Content, Cursor, Edit, LineEnding, Position};
 
 /// Steps kept per tab; each holds a copy of the editor text.
 const UNDO_LIMIT: usize = 200;
@@ -114,24 +114,68 @@ pub enum RunScope {
 
 /// Byte offset of the cursor in `content.text()`.
 pub fn cursor_offset(content: &Content) -> usize {
-    let cursor = content.cursor().position;
+    offset_of(content, content.cursor().position)
+}
+
+/// Byte offset of `position` in `content.text()`.
+pub fn offset_of(content: &Content, position: Position) -> usize {
     let mut offset = 0;
     let mut lines = content.lines().enumerate().peekable();
     while let Some((index, line)) = lines.next() {
-        if index == cursor.line {
-            return offset + floor_char_boundary(&line.text, cursor.column);
+        if index == position.line {
+            return offset + floor_char_boundary(&line.text, position.column);
         }
         offset += line.text.len();
-        // Same rule as `Content::text()` uses to join lines.
         if lines.peek().is_some() {
-            offset += if line.ending == LineEnding::None {
-                LineEnding::default().as_str().len()
-            } else {
-                line.ending.as_str().len()
-            };
+            offset += ending_len(line.ending);
         }
     }
     offset
+}
+
+/// The editor position of byte `offset` in `content.text()`.
+pub fn position_at(content: &Content, offset: usize) -> Position {
+    let mut start = 0;
+    let mut lines = content.lines().enumerate().peekable();
+    while let Some((index, line)) = lines.next() {
+        let end = start + line.text.len();
+        let last = lines.peek().is_none();
+        if offset <= end || last {
+            return Position {
+                line: index,
+                column: floor_char_boundary(&line.text, offset.saturating_sub(start)),
+            };
+        }
+        start = end + ending_len(line.ending);
+    }
+    Position { line: 0, column: 0 }
+}
+
+/// The byte range `content` has selected, or an empty one at the cursor.
+pub fn selection_range(content: &Content) -> std::ops::Range<usize> {
+    let cursor = content.cursor();
+    let head = offset_of(content, cursor.position);
+    let anchor = cursor.selection.map_or(head, |anchor| offset_of(content, anchor));
+    head.min(anchor)..head.max(anchor)
+}
+
+/// Selects `range`, with the cursor at its end.
+pub fn select(content: &mut Content, range: std::ops::Range<usize>) {
+    let position = position_at(content, range.end);
+    let anchor = position_at(content, range.start);
+    content.move_to(Cursor {
+        position,
+        selection: (anchor != position).then_some(anchor),
+    });
+}
+
+// Same rule as `Content::text()` uses to join lines.
+fn ending_len(ending: LineEnding) -> usize {
+    if ending == LineEnding::None {
+        LineEnding::default().as_str().len()
+    } else {
+        ending.as_str().len()
+    }
 }
 
 fn floor_char_boundary(text: &str, index: usize) -> usize {
@@ -238,5 +282,27 @@ mod tests {
 
         content.perform(Action::Move(Motion::Home));
         assert_eq!(&text[cursor_offset(&content)..], "select 'é';");
+    }
+
+    #[test]
+    fn positions_and_offsets_round_trip() {
+        for script in ["select 1;\nselect 'é';\n\nselect 3", "a\r\nb\r\n"] {
+            let mut content = Content::with_text(script);
+            let text = content.text();
+            // Offsets inside a CRLF ending have no position of their own.
+            for offset in (0..=text.len()).filter(|&i| text.is_char_boundary(i) && !text[..i].ends_with('\r'))
+            {
+                assert_eq!(
+                    offset_of(&content, position_at(&content, offset)),
+                    offset,
+                    "{script:?} @ {offset}"
+                );
+            }
+            let end = text.len();
+            select(&mut content, 1..end);
+            assert_eq!(selection_range(&content), 1..end);
+            // Iced joins selected lines with `\n` whatever their ending.
+            assert_eq!(content.selection(), Some(text[1..].replace("\r\n", "\n")));
+        }
     }
 }
