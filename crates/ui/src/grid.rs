@@ -5,7 +5,11 @@
 //! and below with two empty spacers of the right height. Rendering cost is
 //! therefore independent of how many rows are loaded.
 
+mod cells;
 mod grip;
+mod layout;
+mod menu;
+mod pointer;
 
 use std::sync::Arc;
 
@@ -16,15 +20,17 @@ use iced::font::{Style, Weight};
 use iced::widget::operation::scroll_to;
 use iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
-use iced::widget::{column, container, mouse_area, space, text, Column, Id, Row, Scrollable};
-use iced::{Border, Element, Fill, Font, Task};
+use iced::widget::{column, container, mouse_area, space, stack, text, Column, Id, Row, Scrollable};
+use iced::{keyboard, Border, Color, Element, Fill, Font, Point, Size, Task};
 
 use crate::app::Message;
 use crate::design as ui;
 use crate::editing::{self, Editing, Target};
-use crate::filters::{self, Action};
+use crate::filters;
 use crate::inspector::Inspector;
 use crate::profiling::Profile;
+use cells::Block;
+use layout::ColumnLayout;
 
 const ROW_HEIGHT: f32 = 29.0;
 const HEADER_HEIGHT: f32 = 45.0;
@@ -38,6 +44,8 @@ const MIN_COLUMN_WIDTH: f32 = 96.0;
 const MAX_COLUMN_WIDTH: f32 = 360.0;
 const CHAR_WIDTH: f32 = 7.5;
 const WIDTH_SAMPLE_ROWS: usize = 200;
+/// Width of the line after the pinned columns.
+const PIN_EDGE: f32 = 2.0;
 
 const BOLD: Font = Font {
     weight: Weight::Bold,
@@ -156,6 +164,56 @@ fn body_id() -> Id {
     Id::new("result-grid-body")
 }
 
+fn pinned_id() -> Id {
+    Id::new("result-grid-pinned")
+}
+
+/// Where a right-click happened: a column header, a cell or a row number.
+/// Rows are display positions, columns are source indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuTarget {
+    Header(usize),
+    Cell { position: usize, column: usize },
+    Row(usize),
+}
+
+#[derive(Debug, Clone)]
+pub enum GridAction {
+    /// Keyboard modifiers held when a mouse button went down over the grid.
+    Pressed(keyboard::Modifiers),
+    /// A click on a cell, or on a row number when `column` is `None`.
+    Click {
+        position: usize,
+        column: Option<usize>,
+    },
+    /// The cell or header under a right-click, followed by `Menu`.
+    Target(MenuTarget),
+    Menu(Point),
+    CloseMenu,
+    /// A context menu entry: closes the menu, then runs the message.
+    Choose(Box<Message>),
+    HeaderPress(usize),
+    HeaderHover(usize),
+    HeaderRelease,
+    HeaderLeave,
+    PinnedScrolled(Viewport),
+    Pin(usize, bool),
+    Hide(usize),
+    Show(usize),
+    ShowAll,
+    ResetLayout,
+    Copy {
+        headers: bool,
+    },
+    Profile,
+}
+
+impl From<GridAction> for Message {
+    fn from(action: GridAction) -> Self {
+        Message::Grid(action)
+    }
+}
+
 #[derive(Debug)]
 pub struct ResultGrid {
     columns: Arc<[ColumnMeta]>,
@@ -173,7 +231,20 @@ pub struct ResultGrid {
     scroll_x: f32,
     scroll_y: f32,
     viewport_height: f32,
+    /// The active cell or row, shown in the inspector.
     selected: Option<Selection>,
+    layout: ColumnLayout,
+    /// The columns `layout` was made for; a re-run with the same columns keeps it.
+    layout_columns: Arc<[ColumnMeta]>,
+    /// Shift/Ctrl selections. Empty when only `selected` is selected.
+    blocks: Vec<Block>,
+    /// Display position and column of the last plain or Ctrl click.
+    anchor: Option<(usize, usize)>,
+    modifiers: keyboard::Modifiers,
+    /// Header being dragged and the header under the pointer (source columns).
+    drag: Option<(usize, usize)>,
+    target: Option<MenuTarget>,
+    menu: Option<(MenuTarget, Point)>,
 }
 
 /// What Ctrl/Cmd+C copies.
@@ -203,6 +274,14 @@ impl Default for ResultGrid {
             scroll_y: 0.0,
             viewport_height: 600.0,
             selected: None,
+            layout: ColumnLayout::new(0),
+            layout_columns: Arc::from(Vec::new()),
+            blocks: Vec::new(),
+            anchor: None,
+            modifiers: keyboard::Modifiers::default(),
+            drag: None,
+            target: None,
+            menu: None,
         }
     }
 }
@@ -213,12 +292,15 @@ impl ResultGrid {
         *self = Self {
             viewport_height: self.viewport_height,
             manual: self.manual.take(),
+            layout: std::mem::replace(&mut self.layout, ColumnLayout::new(0)),
+            layout_columns: Arc::clone(&self.layout_columns),
             loading: true,
             ..Self::default()
         };
         Task::batch([
             scroll_to(body_id(), AbsoluteOffset { x: 0.0, y: 0.0 }),
             scroll_to(header_id(), AbsoluteOffset { x: 0.0, y: 0.0 }),
+            scroll_to(pinned_id(), AbsoluteOffset { x: 0.0, y: 0.0 }),
         ])
     }
 
@@ -231,6 +313,10 @@ impl ResultGrid {
             {
                 self.manual = None;
             }
+            if self.layout_columns != page.columns {
+                self.layout = ColumnLayout::new(page.columns.len());
+                self.layout_columns = Arc::clone(&page.columns);
+            }
             self.widths = column_widths(&page.columns, &page.rows);
             self.columns = page.columns;
         }
@@ -239,6 +325,9 @@ impl ResultGrid {
             Arc::make_mut(&mut self.rows).extend(page.rows);
             if let Some((view, indices)) = &mut self.local {
                 *indices = filters::project(&self.rows, view);
+                // New rows can land between selected ones in a sorted view.
+                self.blocks.clear();
+                self.anchor = None;
             }
         }
         self.has_more = !page.done;
@@ -257,6 +346,9 @@ impl ResultGrid {
         self.local = (view.filtered() || view.sort.is_some())
             .then(|| (view.clone(), filters::project(&self.rows, view)));
         self.selected = None;
+        self.blocks.clear();
+        self.anchor = None;
+        self.menu = None;
         self.inspector = None;
         self.scroll_y = 0.0;
         self.restore_scroll()
@@ -331,30 +423,74 @@ impl ResultGrid {
                     y: None,
                 },
             ),
+            scroll_to(
+                pinned_id(),
+                AbsoluteOffset {
+                    x: None,
+                    y: Some(self.scroll_y),
+                },
+            ),
         ])
     }
 
-    /// Updates the virtual window and keeps the sticky header aligned.
+    /// Updates the virtual window and keeps the sticky header and the pinned
+    /// columns aligned with the body.
     pub fn on_scroll(&mut self, viewport: Viewport) -> Task<Message> {
         let offset = viewport.absolute_offset();
-        self.scroll_y = offset.y;
         self.viewport_height = viewport.bounds().height;
+        let mut tasks = Vec::new();
         if (offset.x - self.scroll_x).abs() > f32::EPSILON {
             self.scroll_x = offset.x;
             // Only the horizontal offset is synchronised; `None` leaves y alone.
-            scroll_to(
+            tasks.push(scroll_to(
                 header_id(),
                 AbsoluteOffset {
                     x: Some(offset.x),
                     y: None,
                 },
-            )
+            ));
+        }
+        if (offset.y - self.scroll_y).abs() > f32::EPSILON {
+            self.scroll_y = offset.y;
+            tasks.push(scroll_to(
+                pinned_id(),
+                AbsoluteOffset {
+                    x: None,
+                    y: Some(offset.y),
+                },
+            ));
+        }
+        Task::batch(tasks)
+    }
+
+    /// Scrolling over the pinned columns moves the body with them. Offsets
+    /// that already match end the round trip between the two scrollables.
+    fn on_pinned_scroll(&mut self, viewport: Viewport) -> Task<Message> {
+        let y = viewport.absolute_offset().y;
+        self.viewport_height = viewport.bounds().height;
+        if self.follow_y(y) {
+            scroll_to(body_id(), AbsoluteOffset { x: None, y: Some(y) })
         } else {
             Task::none()
         }
     }
 
+    /// Records a new vertical offset; false if it was already there.
+    fn follow_y(&mut self, y: f32) -> bool {
+        let moved = (y - self.scroll_y).abs() > f32::EPSILON;
+        self.scroll_y = y;
+        moved
+    }
+
+    /// Selects one cell or row, dropping any Shift/Ctrl selection.
     pub fn select(&mut self, selection: Selection) {
+        self.blocks.clear();
+        self.anchor = None;
+        self.focus(selection);
+    }
+
+    /// Makes `selection` the active one, keeping other selected blocks.
+    fn focus(&mut self, selection: Selection) {
         self.selected = Some(selection);
         if let Some(previous) = self.inspector.take() {
             let mut inspector = Inspector::new(self.selected, &self.rows);
@@ -443,19 +579,289 @@ impl ResultGrid {
         self.manual.as_ref().map_or(&self.widths, |(_, widths)| widths)
     }
 
-    /// Text for the clipboard: a cell's full value, or a row as
-    /// tab-separated values (pastes into spreadsheet cells), plus what was copied.
-    pub fn selected_text(&self) -> Option<(String, &'static str)> {
+    fn width(&self, column: usize) -> f32 {
+        self.widths().get(column).copied().unwrap_or(MIN_COLUMN_WIDTH)
+    }
+
+    /// Grid interactions that need nothing from the rest of the app. The app
+    /// handles `Choose`, `Copy`, `HeaderRelease` and `Profile` itself.
+    pub fn apply(&mut self, action: GridAction) -> Task<Message> {
+        match action {
+            GridAction::Pressed(modifiers) => self.modifiers = modifiers,
+            GridAction::Click { position, column } => self.click(position, column),
+            GridAction::Target(target) => self.target(target),
+            GridAction::Menu(point) => self.menu = self.target.take().map(|target| (target, point)),
+            GridAction::CloseMenu => self.menu = None,
+            GridAction::HeaderPress(column) => self.drag = Some((column, column)),
+            GridAction::HeaderHover(column) => {
+                if let Some((_, over)) = &mut self.drag {
+                    *over = column;
+                }
+            }
+            GridAction::HeaderLeave => self.drag = None,
+            GridAction::PinnedScrolled(viewport) => return self.on_pinned_scroll(viewport),
+            GridAction::Pin(column, pin) => {
+                self.layout.pin(column, pin);
+                self.layout_changed();
+            }
+            GridAction::Hide(column) => {
+                self.layout.hide(column);
+                self.layout_changed();
+            }
+            GridAction::Show(column) => {
+                self.layout.show(column);
+                self.layout_changed();
+            }
+            GridAction::ShowAll => {
+                self.layout.show_all();
+                self.layout_changed();
+            }
+            GridAction::ResetLayout => {
+                self.layout = ColumnLayout::new(self.columns.len());
+                self.layout_changed();
+                return self.auto_fit();
+            }
+            GridAction::Choose(_)
+            | GridAction::Copy { .. }
+            | GridAction::HeaderRelease
+            | GridAction::Profile => {}
+        }
+        Task::none()
+    }
+
+    /// Display positions of selected blocks change with the layout.
+    fn layout_changed(&mut self) {
+        self.blocks.clear();
+        self.anchor = None;
+        self.menu = None;
+    }
+
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    /// True if the user moved, pinned or hid columns, or resized them.
+    pub fn layout_customized(&self) -> bool {
+        !self.layout.is_original() || self.manual.is_some()
+    }
+
+    pub fn hidden_columns(&self) -> usize {
+        self.layout.hidden().count()
+    }
+
+    /// Ends a header press: a drop on another column moves the dragged one
+    /// there; a plain click returns the column to sort by.
+    pub fn header_release(&mut self) -> Option<usize> {
+        let (column, over) = self.drag.take()?;
+        if column == over {
+            return Some(column);
+        }
+        if self.layout.move_to(column, over) {
+            self.layout_changed();
+        }
+        None
+    }
+
+    /// Plain click selects one cell or row, Ctrl/Cmd adds it to the
+    /// selection and Shift extends the newest block from the anchor.
+    fn click(&mut self, position: usize, column: Option<usize>) {
+        if position >= self.visible_count() {
+            return;
+        }
+        let row = self.source_index(position);
+        let last = self.layout.display().len().saturating_sub(1);
+        let (display, selection) = match column {
+            Some(column) => match self.layout.display_index(column) {
+                Some(display) => (display, Selection::Cell { row, column }),
+                None => return,
+            },
+            None => (0, Selection::Row(row)),
+        };
+        let block = |from: (usize, usize)| match column {
+            Some(_) => Block::new(from, (position, display)),
+            None => Block::new((from.0, 0), (position, last)),
+        };
+        if let Some(anchor) = self.anchor.filter(|_| self.modifiers.shift()) {
+            self.blocks.pop();
+            self.blocks.push(block(anchor));
+            return;
+        }
+        if self.modifiers.command() && self.selected.is_some() {
+            if self.blocks.is_empty() {
+                self.blocks.extend(self.selected_block());
+            }
+            self.blocks.push(block((position, display)));
+            self.anchor = Some((position, display));
+            self.focus(selection);
+            return;
+        }
+        self.select(selection);
+        self.anchor = Some((position, display));
+    }
+
+    /// Right-click: remembers the target and selects it unless it is already
+    /// part of the selection, as spreadsheets do.
+    fn target(&mut self, target: MenuTarget) {
+        self.target = Some(target);
+        self.modifiers = keyboard::Modifiers::default();
+        match target {
+            MenuTarget::Cell { position, column } if !self.is_cell_selected(position, column) => {
+                self.click(position, Some(column));
+            }
+            MenuTarget::Row(position) if !self.is_row_selected(position) => self.click(position, None),
+            _ => {}
+        }
+    }
+
+    /// The single selection as a block, when its display position is known.
+    fn selected_block(&self) -> Option<Block> {
+        let last = self.layout.display().len().checked_sub(1)?;
         match self.selected? {
             Selection::Cell { row, column } => {
-                let value = self.rows.get(row)?.get(column)?;
-                Some((value.to_text().into_owned(), "Cell"))
+                let position = self.position_of(row)?;
+                let display = self.layout.display_index(column)?;
+                Some(Block::new((position, display), (position, display)))
             }
             Selection::Row(row) => {
-                let values = self.rows.get(row)?;
-                let fields: Vec<_> = values.iter().map(|value| tsv_field(&value.to_text())).collect();
-                Some((fields.join("\t"), "Row"))
+                let position = self.position_of(row)?;
+                Some(Block::new((position, 0), (position, last)))
             }
+        }
+    }
+
+    /// Display position of a source row: the anchor's when it matches, else a search.
+    fn position_of(&self, row: usize) -> Option<usize> {
+        if let Some((position, _)) = self.anchor {
+            if position < self.visible_count() && self.source_index(position) == row {
+                return Some(position);
+            }
+        }
+        match &self.local {
+            Some((_, indices)) => indices.iter().position(|&index| index == row),
+            None => (row < self.rows.len()).then_some(row),
+        }
+    }
+
+    fn is_row_selected(&self, position: usize) -> bool {
+        let last = self.layout.display().len().saturating_sub(1);
+        position < self.visible_count()
+            && (self.selected == Some(Selection::Row(self.source_index(position)))
+                || self
+                    .blocks
+                    .iter()
+                    .any(|block| block.left == 0 && block.right >= last && block.contains(position, 0)))
+    }
+
+    fn is_cell_selected(&self, position: usize, column: usize) -> bool {
+        if position >= self.visible_count() {
+            return false;
+        }
+        let row = self.source_index(position);
+        self.selected == Some(Selection::Cell { row, column })
+            || self.selected == Some(Selection::Row(row))
+            || (!self.blocks.is_empty()
+                && self
+                    .layout
+                    .display_index(column)
+                    .is_some_and(|display| self.blocks.iter().any(|block| block.contains(position, display))))
+    }
+
+    /// The Shift/Ctrl blocks, or the single selection as one block.
+    fn current_blocks(&self) -> Vec<Block> {
+        if self.blocks.is_empty() {
+            self.selected_block().into_iter().collect()
+        } else {
+            self.blocks.clone()
+        }
+    }
+
+    /// Selected cells as tab-separated rows in display order, the format
+    /// Excel and other spreadsheets paste into separate cells. Cells between
+    /// separate blocks stay empty so every value keeps its relative place.
+    /// Also returns how many cells were copied.
+    pub fn copy_text(&self, headers: bool) -> Option<(String, usize)> {
+        let blocks = self.current_blocks();
+        let display = self.layout.display();
+        let (last_row, last_column) = (
+            self.visible_count().checked_sub(1)?,
+            display.len().checked_sub(1)?,
+        );
+        let rows = cells::span(blocks.iter().map(|b| (b.top, b.bottom.min(last_row))));
+        let columns = cells::span(blocks.iter().map(|b| (b.left, b.right.min(last_column))));
+        if rows.is_empty() || columns.is_empty() {
+            return None;
+        }
+        let mut lines = Vec::with_capacity(rows.len() + 1);
+        if headers {
+            let names: Vec<_> = columns
+                .iter()
+                .map(|&at| tsv_field(&self.columns[display[at]].name))
+                .collect();
+            lines.push(names.join("\t"));
+        }
+        let mut copied = 0;
+        for &position in &rows {
+            let row = &self.rows[self.source_index(position)];
+            let fields: Vec<_> = columns
+                .iter()
+                .map(|&at| {
+                    if !blocks.iter().any(|block| block.contains(position, at)) {
+                        return String::new();
+                    }
+                    copied += 1;
+                    row.get(display[at])
+                        .map_or_else(String::new, |value| tsv_field(&value.to_text()))
+                })
+                .collect();
+            lines.push(fields.join("\t"));
+        }
+        Some((lines.join("\r\n"), copied))
+    }
+
+    /// How many cells Ctrl/Cmd+C would copy.
+    pub fn selected_cell_count(&self) -> usize {
+        match (self.blocks.is_empty(), self.selected) {
+            (_, None) => 0,
+            (true, Some(Selection::Cell { .. })) => 1,
+            _ => {
+                // Counted without building the text: the menu asks on every redraw.
+                let blocks = self.current_blocks();
+                let (Some(last_row), Some(last_column)) = (
+                    self.visible_count().checked_sub(1),
+                    self.layout.display().len().checked_sub(1),
+                ) else {
+                    return 0;
+                };
+                let columns = cells::span(blocks.iter().map(|b| (b.left, b.right.min(last_column))));
+                cells::span(blocks.iter().map(|b| (b.top, b.bottom.min(last_row))))
+                    .into_iter()
+                    .map(|row| {
+                        columns
+                            .iter()
+                            .filter(|&&column| blocks.iter().any(|b| b.contains(row, column)))
+                            .count()
+                    })
+                    .sum()
+            }
+        }
+    }
+
+    /// Text for the clipboard, plus what was copied: a single cell's full
+    /// value, otherwise the selected cells as spreadsheet rows.
+    pub fn selected_text(&self) -> Option<(String, String)> {
+        match (self.blocks.is_empty(), self.selected?) {
+            (true, Selection::Cell { row, column }) => {
+                let value = self.rows.get(row)?.get(column)?;
+                Some((value.to_text().into_owned(), "Cell".into()))
+            }
+            (true, Selection::Row(_)) => self.copy_text(false).map(|(text, _)| (text, "Row".into())),
+            (false, _) => self
+                .copy_text(false)
+                .map(|(text, cells)| (text, format!("{cells} cells"))),
         }
     }
 
@@ -506,8 +912,15 @@ impl ResultGrid {
             } else {
                 0.0
             };
-            let grid = self.view_at_width((size.width - detail).max(0.0), sort, None);
-            let mut layout = iced::widget::row![container(grid).width(Fill).height(Fill).clip(true)];
+            let width = (size.width - detail).max(0.0);
+            let grid = self.view_at_width(width, sort, None);
+            let mut layers = stack![pointer::pointer(
+                container(grid).width(Fill).height(Fill).clip(true)
+            )];
+            if let Some((target, at)) = self.menu {
+                layers = layers.push(menu::view(self, target, at, Size::new(width, size.height)));
+            }
+            let mut layout = iced::widget::row![container(layers).width(Fill).height(Fill)];
             if let Some(inspector) = &self.inspector {
                 layout = layout
                     .push(
@@ -532,72 +945,94 @@ impl ResultGrid {
         iced::widget::responsive(move |size| self.view_at_width(size.width, None, Some(editing))).into()
     }
 
+    /// Row numbers and pinned columns stay on the left while the other
+    /// columns scroll horizontally. Both sides scroll vertically together.
     fn view_at_width<'a>(
         &'a self,
         available: f32,
         sort: Option<Sort>,
         editing: Option<&'a Editing>,
     ) -> Element<'a, Message> {
-        let natural = ROW_NUMBER_WIDTH + self.widths().iter().sum::<f32>();
+        // Table editing shows every column in its original place.
+        let original: Vec<usize>;
+        let (display, pinned_count) = if editing.is_some() {
+            original = (0..self.columns.len()).collect();
+            (&original[..], 0)
+        } else {
+            (self.layout.display(), self.layout.pinned_count())
+        };
+        let (pinned, scrolling) = display.split_at(pinned_count);
+        let natural = ROW_NUMBER_WIDTH + display.iter().map(|&column| self.width(column)).sum::<f32>();
         let extra = if self.manual.is_some() {
             0.0
         } else {
-            (available - natural).max(0.0) / self.widths.len().max(1) as f32
+            (available - natural).max(0.0) / display.len().max(1) as f32
         };
-        let total_width = natural.max(available);
-
-        let header = self
-            .columns
+        let edge = if pinned.is_empty() { 0.0 } else { PIN_EDGE };
+        let left_width = ROW_NUMBER_WIDTH + pinned.iter().map(|&c| self.width(c) + extra).sum::<f32>();
+        let right_width = scrolling
             .iter()
-            .zip(self.widths())
-            .enumerate()
-            .fold(
-                Row::new().push(header_cell("#", "", ROW_NUMBER_WIDTH)),
-                |row, (index, (column, width))| {
-                    let arrow = match sort.filter(|sort| sort.column == index) {
-                        Some(sort) if sort.descending => "↓ ",
-                        Some(_) => "↑ ",
-                        None => "",
-                    };
-                    let label = format!("{arrow}{}", column.name);
-                    let kind = if column.type_name.eq_ignore_ascii_case("null") {
-                        "dynamic"
-                    } else {
-                        &column.type_name
-                    };
-                    if editing.is_some() {
-                        return row.push(header_cell(label, kind, width + extra));
-                    }
-                    row.push(
-                        mouse_area(header_cell(label, kind, width + extra - grip::WIDTH))
-                            .interaction(iced::mouse::Interaction::Pointer)
-                            .on_press(Message::Filter(Action::Sort(index))),
-                    )
-                    .push(grip::grip(index, width + extra, extra))
-                },
+            .map(|&c| self.width(c) + extra)
+            .sum::<f32>()
+            .max(available - left_width - edge);
+
+        let left_header = self
+            .header_row(
+                Row::new().push(Self::header_number()),
+                pinned,
+                sort,
+                editing,
+                extra,
             )
-            .width(total_width)
+            .width(left_width)
             .height(HEADER_HEIGHT);
-        // The header lives in its own (scrollbar-less) horizontal scrollable,
-        // kept in sync with the body, so it stays visible while scrolling down.
-        let header = Scrollable::new(header)
+        let right_header = self
+            .header_row(Row::new(), scrolling, sort, editing, extra)
+            .width(right_width)
+            .height(HEADER_HEIGHT);
+        // The scrolling header lives in its own (scrollbar-less) horizontal
+        // scrollable, kept in sync with the body, so it stays visible while
+        // scrolling down.
+        let right_header = Scrollable::new(right_header)
             .id(header_id())
             .direction(Direction::Horizontal(Scrollbar::new().width(0).scroller_width(0)));
+        let header = iced::widget::row![left_header, pin_edge(edge, HEADER_HEIGHT), right_header];
+        let header: Element<'a, Message> = if editing.is_some() {
+            header.into()
+        } else {
+            let area = mouse_area(header).on_release(GridAction::HeaderRelease.into());
+            if self.drag.is_some() {
+                area.on_exit(GridAction::HeaderLeave.into()).into()
+            } else {
+                area.into()
+            }
+        };
 
         if self.visible_count() == 0 {
             let empty = container(text("No rows to display").size(14).color(ui::MUTED)).center(Fill);
             return column![header, empty].into();
         }
         let (start, end) = self.visible_range();
-        let mut body = Column::new()
-            .width(total_width)
-            .push(space().height(start as f32 * ROW_HEIGHT));
-        for index in start..end {
-            body = body.push(self.row_view(index, extra, editing));
+        let before = start as f32 * ROW_HEIGHT;
+        let after = (self.visible_count() - end) as f32 * ROW_HEIGHT;
+        let mut left = Column::new().width(left_width).push(space().height(before));
+        let mut right = Column::new().width(right_width).push(space().height(before));
+        for position in start..end {
+            let (pinned_cells, scrolling_cells) =
+                self.row_view(position, (pinned, scrolling), extra, editing);
+            left = left.push(pinned_cells);
+            right = right.push(scrolling_cells);
         }
-        body = body.push(space().height((self.visible_count() - end) as f32 * ROW_HEIGHT));
+        left = left.push(space().height(after));
+        right = right.push(space().height(after));
 
-        let body = Scrollable::new(body)
+        let left = Scrollable::new(left)
+            .id(pinned_id())
+            .direction(Direction::Vertical(Scrollbar::new().width(0).scroller_width(0)))
+            .on_scroll(|viewport| GridAction::PinnedScrolled(viewport).into())
+            .width(left_width)
+            .height(Fill);
+        let right = Scrollable::new(right)
             .id(body_id())
             .direction(Direction::Both {
                 vertical: Scrollbar::default(),
@@ -607,21 +1042,83 @@ impl ResultGrid {
             .width(Fill)
             .height(Fill);
 
-        column![header, body].into()
+        column![header, iced::widget::row![left, pin_edge(edge, Fill), right]].into()
     }
 
+    fn header_number() -> Element<'static, Message> {
+        header_cell("#", "", ROW_NUMBER_WIDTH, HeaderLook::Normal)
+    }
+
+    fn header_row<'a>(
+        &'a self,
+        mut row: Row<'a, Message>,
+        columns: &[usize],
+        sort: Option<Sort>,
+        editing: Option<&'a Editing>,
+        extra: f32,
+    ) -> Row<'a, Message> {
+        for &index in columns {
+            let Some(column) = self.columns.get(index) else {
+                continue;
+            };
+            let width = self.width(index) + extra;
+            let arrow = match sort.filter(|sort| sort.column == index) {
+                Some(sort) if sort.descending => "↓ ",
+                Some(_) => "↑ ",
+                None => "",
+            };
+            let label = format!("{arrow}{}", column.name);
+            let kind = if column.type_name.eq_ignore_ascii_case("null") {
+                "dynamic"
+            } else {
+                &column.type_name
+            };
+            if editing.is_some() {
+                row = row.push(header_cell(label, kind, width, HeaderLook::Normal));
+                continue;
+            }
+            let look = match self.drag {
+                Some((dragged, _)) if dragged == index => HeaderLook::Dragged,
+                Some((dragged, over))
+                    if over == index && self.layout.is_pinned(dragged) == self.layout.is_pinned(index) =>
+                {
+                    HeaderLook::Target
+                }
+                _ => HeaderLook::Normal,
+            };
+            let mut area = mouse_area(header_cell(label, kind, width - grip::WIDTH, look))
+                .interaction(if self.drag.is_some() {
+                    iced::mouse::Interaction::Grabbing
+                } else {
+                    iced::mouse::Interaction::Pointer
+                })
+                .on_press(GridAction::HeaderPress(index).into())
+                .on_right_press(GridAction::Target(MenuTarget::Header(index)).into());
+            if self.drag.is_some() {
+                area = area.on_enter(GridAction::HeaderHover(index).into());
+            }
+            row = row.push(area).push(grip::grip(index, width, extra));
+        }
+        row
+    }
+
+    /// One row split into its pinned part (with the row number) and the rest.
     fn row_view<'a>(
         &'a self,
         position: usize,
+        (pinned, scrolling): (&[usize], &[usize]),
         extra: f32,
         editing: Option<&'a Editing>,
-    ) -> Element<'a, Message> {
+    ) -> (Element<'a, Message>, Element<'a, Message>) {
         let index = self.source_index(position);
         let Some(values) = self.rows.get(index) else {
-            return space().height(ROW_HEIGHT).into();
+            return (
+                space().height(ROW_HEIGHT).into(),
+                space().height(ROW_HEIGHT).into(),
+            );
         };
         let striped = position % 2 == 1;
-        let row_selected = self.selected == Some(Selection::Row(index));
+        let row_selected = self.is_row_selected(position);
         let number = mouse_area(cell(
             text((position + 1).to_string()).size(12),
             ROW_NUMBER_WIDTH,
@@ -630,52 +1127,100 @@ impl ResultGrid {
             } else {
                 CellStyle::RowNumber
             },
-        ))
-        .on_press(Message::GridSelect(Selection::Row(index)));
+        ));
         // In table-edit mode a double-click edits; the inspector is for browsing.
-        let number = if editing.is_some() {
-            number
-        } else {
-            number.on_double_click(Message::OpenInspector)
+        let number = match editing {
+            Some(_) => number.on_press(Message::GridSelect(Selection::Row(index))),
+            None => number
+                .on_press(
+                    GridAction::Click {
+                        position,
+                        column: None,
+                    }
+                    .into(),
+                )
+                .on_right_press(GridAction::Target(MenuTarget::Row(position)).into())
+                .on_double_click(Message::OpenInspector),
         };
-        values
-            .iter()
-            .zip(self.widths())
-            .enumerate()
-            .fold(Row::new().push(number), |row, (column, (value, width))| {
-                let selection = Selection::Cell { row: index, column };
-                let change = editing.and_then(|e| e.changed(index, column));
-                let value = change.unwrap_or(value);
-                let style = if editing.is_some_and(|e| e.deleted(index)) {
-                    CellStyle::Deleted
-                } else if change.is_some() {
-                    CellStyle::Pending
-                } else if row_selected || self.selected == Some(selection) {
-                    CellStyle::Selected
-                } else if value.is_null() {
-                    CellStyle::Null
-                } else {
-                    CellStyle::Normal { striped }
-                };
-                let mut content = text(value.preview(PREVIEW_CHARS))
-                    .size(13)
-                    .wrapping(Wrapping::None);
-                if value.is_null() {
-                    content = content.font(ITALIC);
-                }
-                let area =
-                    mouse_area(cell(content, width + extra, style)).on_press(Message::GridSelect(selection));
-                if editing.is_some() {
-                    row.push(area.on_double_click(Message::Edit(editing::Action::Select(
-                        Target::Existing(index),
+        let data = |row: Row<'a, Message>, columns: &[usize]| {
+            columns
+                .iter()
+                .fold(row, |row, &column| {
+                    row.push(self.data_cell(
+                        position,
+                        index,
                         column,
-                    ))))
-                } else {
-                    row.push(area.on_double_click(Message::OpenInspector))
-                }
-            })
-            .height(ROW_HEIGHT)
-            .into()
+                        values,
+                        extra,
+                        editing,
+                        striped,
+                        row_selected,
+                    ))
+                })
+                .height(ROW_HEIGHT)
+        };
+        (
+            data(Row::new().push(number), pinned).into(),
+            data(Row::new(), scrolling).into(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn data_cell<'a>(
+        &'a self,
+        position: usize,
+        index: usize,
+        column: usize,
+        values: &'a DataRow,
+        extra: f32,
+        editing: Option<&'a Editing>,
+        striped: bool,
+        row_selected: bool,
+    ) -> Element<'a, Message> {
+        let width = self.width(column) + extra;
+        let Some(value) = values.get(column) else {
+            return space().width(width).height(ROW_HEIGHT).into();
+        };
+        let change = editing.and_then(|e| e.changed(index, column));
+        let value = change.unwrap_or(value);
+        let style = if editing.is_some_and(|e| e.deleted(index)) {
+            CellStyle::Deleted
+        } else if change.is_some() {
+            CellStyle::Pending
+        } else if row_selected || self.is_cell_selected(position, column) {
+            CellStyle::Selected
+        } else if value.is_null() {
+            CellStyle::Null
+        } else {
+            CellStyle::Normal { striped }
+        };
+        let mut content = text(value.preview(PREVIEW_CHARS))
+            .size(13)
+            .wrapping(Wrapping::None);
+        if value.is_null() {
+            content = content.font(ITALIC);
+        }
+        let area = mouse_area(cell(content, width, style));
+        match editing {
+            Some(_) => area
+                .on_press(Message::GridSelect(Selection::Cell { row: index, column }))
+                .on_double_click(Message::Edit(editing::Action::Select(
+                    Target::Existing(index),
+                    column,
+                )))
+                .into(),
+            None => area
+                .on_press(
+                    GridAction::Click {
+                        position,
+                        column: Some(column),
+                    }
+                    .into(),
+                )
+                .on_right_press(GridAction::Target(MenuTarget::Cell { position, column }).into())
+                .on_double_click(Message::OpenInspector)
+                .into(),
+        }
     }
 }
 
@@ -723,7 +1268,30 @@ fn cell<'a>(content: impl Into<Element<'a, Message>>, width: f32, style: CellSty
         .into()
 }
 
-fn header_cell(name: impl Into<String>, type_name: &str, width: f32) -> Element<'static, Message> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeaderLook {
+    Normal,
+    /// The header being dragged.
+    Dragged,
+    /// Where the dragged column would land.
+    Target,
+}
+
+/// The line between pinned and scrolling columns.
+fn pin_edge(width: f32, height: impl Into<iced::Length>) -> Element<'static, Message> {
+    container(space())
+        .width(width)
+        .height(height)
+        .style(ui::surface(ui::ACCENT.scale_alpha(0.45)))
+        .into()
+}
+
+fn header_cell(
+    name: impl Into<String>,
+    type_name: &str,
+    width: f32,
+    look: HeaderLook,
+) -> Element<'static, Message> {
     container(
         column![
             text(name.into()).size(13).font(BOLD).wrapping(Wrapping::None),
@@ -739,11 +1307,22 @@ fn header_cell(name: impl Into<String>, type_name: &str, width: f32) -> Element<
     .padding([2, 12])
     .align_y(Vertical::Center)
     .clip(true)
-    .style(|_| container::Style {
-        background: Some(ui::RAISED.into()),
+    .style(move |_| container::Style {
+        background: Some(
+            match look {
+                HeaderLook::Normal => ui::RAISED,
+                HeaderLook::Dragged => ui::TINT,
+                HeaderLook::Target => Color::from_rgb8(0x24, 0x40, 0x3c),
+            }
+            .into(),
+        ),
         border: Border {
-            color: ui::LINE,
-            width: 0.5,
+            color: if look == HeaderLook::Normal {
+                ui::LINE
+            } else {
+                ui::ACCENT
+            },
+            width: if look == HeaderLook::Target { 1.5 } else { 0.5 },
             radius: 0.0.into(),
         },
         ..container::Style::default()
@@ -982,16 +1561,16 @@ mod tests {
         assert_eq!(grid.selected_text(), None);
 
         grid.select(Selection::Cell { row: 0, column: 1 });
-        assert_eq!(grid.selected_text(), Some(("plain".into(), "Cell")));
+        assert_eq!(grid.selected_text(), Some(("plain".into(), "Cell".into())));
 
         grid.select(Selection::Row(1));
         // NULL copies as an empty field.
-        assert_eq!(grid.selected_text(), Some(("2\t".into(), "Row")));
+        assert_eq!(grid.selected_text(), Some(("2\t".into(), "Row".into())));
 
         grid.select(Selection::Row(2));
         assert_eq!(
             grid.selected_text(),
-            Some(("3\t\"tab\there, \"\"quoted\"\"\nnext line\"".into(), "Row"))
+            Some(("3\t\"tab\there, \"\"quoted\"\"\nnext line\"".into(), "Row".into()))
         );
 
         grid.select(Selection::Row(9));
@@ -1065,11 +1644,202 @@ mod tests {
             Some(r#"{"id":2,"note":null}"#)
         );
         // Ctrl/Cmd+C is unchanged: still just the cell.
-        assert_eq!(grid.selected_text(), Some(("2".into(), "Cell")));
+        assert_eq!(grid.selected_text(), Some(("2".into(), "Cell".into())));
         grid.select(Selection::Row(0));
         assert_eq!(
             grid.selected_row_as(CopyFormat::Csv).as_deref(),
             Some("id,note\r\n1,one")
         );
+    }
+
+    /// A 4×3 grid: columns a, b, c, d; row r holds "r0".."r3" with one NULL.
+    fn wide_grid() -> ResultGrid {
+        let mut grid = ResultGrid::default();
+        let columns: Vec<_> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|name| ColumnMeta {
+                name: (*name).into(),
+                type_name: "TEXT".into(),
+            })
+            .collect();
+        let rows = (0..3)
+            .map(|r| {
+                (0..4)
+                    .map(|c| {
+                        if (r, c) == (1, 2) {
+                            Value::Null
+                        } else {
+                            Value::Text(format!("{r}{c}"))
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        grid.append(Page {
+            columns: Arc::from(columns),
+            rows,
+            done: true,
+            rows_affected: None,
+        });
+        grid
+    }
+
+    fn click(grid: &mut ResultGrid, modifiers: keyboard::Modifiers, position: usize, column: Option<usize>) {
+        let _ = grid.apply(GridAction::Pressed(modifiers));
+        let _ = grid.apply(GridAction::Click { position, column });
+    }
+
+    #[test]
+    fn shift_and_ctrl_build_rectangles_that_copy_like_a_spreadsheet() {
+        use keyboard::Modifiers;
+        let mut grid = wide_grid();
+        click(&mut grid, Modifiers::empty(), 0, Some(1));
+        assert_eq!(grid.selected_text(), Some(("01".into(), "Cell".into())));
+        // Shift extends a rectangle from the anchor; NULL copies as empty.
+        click(&mut grid, Modifiers::SHIFT, 1, Some(2));
+        assert_eq!(
+            grid.selected_text(),
+            Some(("01\t02\r\n11\t".into(), "4 cells".into()))
+        );
+        assert_eq!(grid.selected, Some(Selection::Cell { row: 0, column: 1 }));
+        assert_eq!(grid.copy_text(true), Some(("b\tc\r\n01\t02\r\n11\t".into(), 4)));
+        // Ctrl adds a separate cell; the gap between blocks stays empty.
+        click(&mut grid, Modifiers::COMMAND, 2, Some(0));
+        assert_eq!(grid.selected, Some(Selection::Cell { row: 2, column: 0 }));
+        assert_eq!(grid.selected_cell_count(), 5);
+        assert_eq!(grid.selected_text().unwrap().0, "\t01\t02\r\n\t11\t\r\n20\t\t");
+        // Shift then reshapes only the newest block.
+        click(&mut grid, Modifiers::SHIFT, 2, Some(3));
+        assert_eq!(grid.selected_cell_count(), 8);
+        // A plain click starts over.
+        click(&mut grid, Modifiers::empty(), 2, Some(3));
+        assert!(grid.blocks.is_empty());
+        assert_eq!(grid.selected_text().unwrap().0, "23");
+    }
+
+    #[test]
+    fn row_numbers_select_whole_rows_in_display_order() {
+        use keyboard::Modifiers;
+        let mut grid = wide_grid();
+        let _ = grid.apply(GridAction::Pin(2, true));
+        let _ = grid.apply(GridAction::Hide(0));
+        click(&mut grid, Modifiers::empty(), 2, None);
+        // Pinned c first, hidden a left out.
+        assert_eq!(grid.selected_text(), Some(("22\t21\t23".into(), "Row".into())));
+        click(&mut grid, Modifiers::SHIFT, 1, None);
+        assert_eq!(
+            grid.selected_text(),
+            Some(("\t11\t13\r\n22\t21\t23".into(), "6 cells".into()))
+        );
+        assert!(grid.is_row_selected(1) && grid.is_row_selected(2) && !grid.is_row_selected(0));
+        // Copy row as still copies the full record.
+        assert!(grid
+            .selected_row_as(CopyFormat::Csv)
+            .unwrap()
+            .starts_with("a,b,c,d"));
+    }
+
+    #[test]
+    fn header_drags_reorder_and_plain_clicks_sort() {
+        let mut grid = wide_grid();
+        let _ = grid.apply(GridAction::HeaderPress(1));
+        assert_eq!(grid.header_release(), Some(1));
+        let _ = grid.apply(GridAction::HeaderPress(0));
+        let _ = grid.apply(GridAction::HeaderHover(1));
+        let _ = grid.apply(GridAction::HeaderHover(2));
+        assert_eq!(grid.header_release(), None);
+        assert_eq!(grid.layout.display(), [1, 2, 0, 3]);
+        assert!(grid.layout_customized());
+        // Leaving the header cancels a drag.
+        let _ = grid.apply(GridAction::HeaderPress(3));
+        let _ = grid.apply(GridAction::HeaderHover(1));
+        let _ = grid.apply(GridAction::HeaderLeave);
+        assert_eq!(grid.header_release(), None);
+        assert_eq!(grid.layout.display(), [1, 2, 0, 3]);
+        let _ = grid.apply(GridAction::ResetLayout);
+        assert!(!grid.layout_customized());
+        assert_eq!(grid.layout.display(), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn layout_survives_a_rerun_with_the_same_columns_only() {
+        let mut grid = wide_grid();
+        let columns = grid.columns.clone();
+        let _ = grid.apply(GridAction::Hide(3));
+        let _ = grid.apply(GridAction::Pin(1, true));
+        let _ = grid.reset();
+        grid.append(Page {
+            columns,
+            rows: vec![],
+            done: true,
+            rows_affected: None,
+        });
+        assert_eq!(grid.layout.display(), [1, 0, 2]);
+        assert_eq!(grid.hidden_columns(), 1);
+        let _ = grid.reset();
+        grid.append(Page {
+            columns: Arc::from(vec![ColumnMeta {
+                name: "other".into(),
+                type_name: "TEXT".into(),
+            }]),
+            rows: vec![],
+            done: true,
+            rows_affected: None,
+        });
+        assert_eq!(grid.layout.display(), [0]);
+        assert!(!grid.layout_customized());
+    }
+
+    #[test]
+    fn right_click_selects_its_target_and_opens_the_menu_there() {
+        use keyboard::Modifiers;
+        let mut grid = wide_grid();
+        click(&mut grid, Modifiers::empty(), 0, Some(0));
+        click(&mut grid, Modifiers::SHIFT, 1, Some(1));
+        // Inside the selection: kept, so "Copy" copies all four cells.
+        let _ = grid.apply(GridAction::Target(MenuTarget::Cell {
+            position: 1,
+            column: 0,
+        }));
+        let _ = grid.apply(GridAction::Menu(Point::new(40.0, 60.0)));
+        assert_eq!(grid.selected_cell_count(), 4);
+        assert_eq!(
+            grid.menu,
+            Some((
+                MenuTarget::Cell {
+                    position: 1,
+                    column: 0
+                },
+                Point::new(40.0, 60.0)
+            ))
+        );
+        let _ = grid.apply(GridAction::CloseMenu);
+        assert!(!grid.menu_open());
+        // Outside it: selects the clicked cell instead.
+        let _ = grid.apply(GridAction::Target(MenuTarget::Cell {
+            position: 2,
+            column: 3,
+        }));
+        let _ = grid.apply(GridAction::Menu(Point::ORIGIN));
+        assert_eq!(grid.selected_text().unwrap().0, "23");
+        assert!(grid.menu_open());
+        // A right-click outside any cell or header closes it.
+        let _ = grid.apply(GridAction::Menu(Point::ORIGIN));
+        assert!(!grid.menu_open());
+        // Hiding a column clears blocks (their positions moved) and the menu.
+        let _ = grid.apply(GridAction::Target(MenuTarget::Header(1)));
+        let _ = grid.apply(GridAction::Menu(Point::ORIGIN));
+        let _ = grid.apply(GridAction::Hide(1));
+        assert!(!grid.menu_open() && grid.blocks.is_empty());
+    }
+
+    #[test]
+    fn pinned_and_body_scrolling_stop_echoing_once_aligned() {
+        let mut grid = wide_grid();
+        grid.scroll_y = 120.0;
+        assert!(!grid.follow_y(120.0));
+        assert!(grid.follow_y(300.0));
+        assert_eq!(grid.scroll_y, 300.0);
+        assert!(!grid.follow_y(300.0));
     }
 }

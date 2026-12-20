@@ -308,6 +308,65 @@ ORDER BY o.id;",
     capture(&app, &mut renderer, "profile")
 }
 
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_grid() -> Result<()> {
+    use crate::grid::{GridAction, MenuTarget};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(
+        &mut app,
+        "SELECT o.id, c.name AS customer, c.country, o.status,
+       o.ordered_at, o.shipped_at, t.items, t.total
+FROM orders AS o
+JOIN customers AS c ON c.id = o.customer_id
+JOIN order_totals AS t ON t.order_id = o.id
+ORDER BY o.id;",
+    );
+    receive(&mut app, &mut events).await?;
+    let mut grid = |action: GridAction| {
+        let _ = app.update(Message::Grid(action));
+    };
+    // Keep id and customer in view, hide shipped_at and move total before items.
+    grid(GridAction::Pin(0, true));
+    grid(GridAction::Pin(1, true));
+    grid(GridAction::Hide(5));
+    grid(GridAction::HeaderPress(7));
+    grid(GridAction::HeaderHover(6));
+    grid(GridAction::HeaderRelease);
+    // A rectangle with Shift, then one more cell with Ctrl.
+    let click = |app: &mut App, modifiers, position, column| {
+        let _ = app.update(Message::Grid(GridAction::Pressed(modifiers)));
+        let _ = app.update(Message::Grid(GridAction::Click {
+            position,
+            column: Some(column),
+        }));
+    };
+    click(&mut app, keyboard::Modifiers::empty(), 1, 3);
+    click(&mut app, keyboard::Modifiers::SHIFT, 4, 7);
+    click(&mut app, keyboard::Modifiers::COMMAND, 6, 2);
+    assert_eq!(app.tab().grid.selected_cell_count(), 13);
+    let target = MenuTarget::Cell {
+        position: 3,
+        column: 4,
+    };
+    let _ = app.update(Message::Grid(GridAction::Target(target)));
+    let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::new(612.0, 36.0))));
+    assert!(app.tab().grid.menu_open());
+    app.notice = None;
+    capture(&app, &mut renderer, "grid")
+}
+
 fn query(app: &mut App, sql: &str) {
     app.tab_mut().editor = text_editor::Content::with_text(sql);
     app.tab_mut()
