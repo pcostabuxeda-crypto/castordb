@@ -233,7 +233,7 @@ Use the built-in renderer for README images. It draws the application with the p
 disabled and uses a fresh temporary copy of the SQLite sample database.
 
 ```sh
-cargo test -p castordb-ui --locked app::screenshots::render_readme -- --ignored
+cargo test -p castordb-ui --locked app::screenshots::render_ -- --ignored
 ```
 
 Review the PNGs in `target/readme/` and copy the ones you want to update to `docs/assets/`.

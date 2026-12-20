@@ -20,13 +20,13 @@ mod query_tab;
 mod sidebar;
 mod welcome;
 
-use app::App;
+use app::Desktop;
 
 fn main() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
-        .title(App::title)
-        .subscription(App::subscription)
-        .theme(App::theme)
+    iced::application(Desktop::new, Desktop::update, Desktop::view)
+        .title(Desktop::title)
+        .subscription(Desktop::subscription)
+        .theme(Desktop::theme)
         .window(iced::window::Settings {
             exit_on_close_request: false,
             size: iced::Size::new(1240.0, 780.0),

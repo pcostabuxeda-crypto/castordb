@@ -12,9 +12,12 @@ use std::time::Duration;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn capture(app: &App, renderer: &mut Renderer, name: &str) -> Result<()> {
+    draw(app.view(), renderer, name)
+}
+
+fn draw<M>(mut view: Element<'_, M>, renderer: &mut Renderer, name: &str) -> Result<()> {
     let size = Size::new(1280.0, 820.0);
     let bounds = Rectangle::with_size(size);
-    let mut view = app.view();
     let mut tree = Tree::new(view.as_widget());
     let root = view.as_widget_mut();
     let node = root.layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, size));
@@ -33,7 +36,7 @@ fn capture(app: &App, renderer: &mut Renderer, name: &str) -> Result<()> {
     root.draw(
         &tree,
         renderer,
-        &app.theme(),
+        &ui::theme(),
         &renderer::Style { text_color: ui::TEXT },
         Layout::new(&node),
         mouse::Cursor::Unavailable,
@@ -205,6 +208,45 @@ ORDER BY units DESC;",
     let _ = app.update(Message::Edit(editing::Action::Review));
     capture(&app, &mut renderer, "review")?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_connections() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let mut desktop = Desktop::from_app(App::with_startup(None).0);
+    let stock = "-- Check stock across product categories
+SELECT category, COUNT(*) AS products,
+       SUM(stock) AS units, ROUND(AVG(price), 2) AS avg_price
+FROM products
+GROUP BY category
+ORDER BY units DESC;";
+    for (index, (name, sql)) in [
+        ("store.db", "SELECT * FROM customers LIMIT 25;"),
+        ("warehouse.db", stock),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index > 0 {
+            let _ = desktop.update(workspaces::Action::New);
+        }
+        let app = desktop.active_app();
+        let (handle, mut events) = engine::spawn(PAGE_SIZE);
+        handle.send(Request::OpenSample {
+            path: temp.path().join(name),
+        })?;
+        let _ = app.update(Message::EngineReady(handle));
+        receive(app, &mut events).await?;
+        receive(app, &mut events).await?;
+        query(app, sql);
+        receive(app, &mut events).await?;
+        assert!(app.tab().grid.row_count() > 0);
+    }
+    draw(desktop.view(), &mut renderer, "connections")
 }
 
 fn query(app: &mut App, sql: &str) {
