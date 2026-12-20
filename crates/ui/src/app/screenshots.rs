@@ -680,3 +680,55 @@ async fn drive_grid_with_window_events() -> Result<()> {
     assert_eq!(first.as_deref(), Some("cancelled"));
     Ok(())
 }
+
+#[tokio::test]
+async fn editor_keys_format_undo_and_redo_through_the_widget() -> Result<()> {
+    use iced::keyboard::key::{Code, Physical};
+    use iced::keyboard::{Location, Modifiers};
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::SelectTab(0));
+    let typed = "select 1;";
+    app.tab_mut().editor = text_editor::Content::with_text(typed);
+    let mut driver = Driver::new(&app, renderer);
+    // Focus the editor by clicking inside it.
+    driver.moved(&mut app, iced::Point::new(900.0, 250.0));
+    driver.press(&mut app, mouse::Button::Left);
+    driver.release(&mut app, mouse::Button::Left);
+    let key = |driver: &mut Driver, app: &mut App, c: &str, code, modifiers| {
+        driver.send(
+            app,
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Character(c.into()),
+                modified_key: keyboard::Key::Character(c.into()),
+                physical_key: Physical::Code(code),
+                location: Location::Standard,
+                modifiers,
+                text: None,
+                repeat: false,
+            }),
+        )
+    };
+    let format = key(
+        &mut driver,
+        &mut app,
+        "f",
+        Code::KeyF,
+        Modifiers::SHIFT | Modifiers::ALT,
+    );
+    assert!(
+        format
+            .iter()
+            .any(|message| matches!(message, Message::Format(crate::formatting::Action::Run))),
+        "{format:?}"
+    );
+    assert_eq!(app.tab().editor.text(), "SELECT\n  1;");
+    key(&mut driver, &mut app, "z", Code::KeyZ, Modifiers::COMMAND);
+    assert_eq!(app.tab().editor.text(), typed);
+    key(&mut driver, &mut app, "y", Code::KeyY, Modifiers::COMMAND);
+    assert_eq!(app.tab().editor.text(), "SELECT\n  1;");
+    assert!(app.tab().query.is_none());
+    Ok(())
+}
