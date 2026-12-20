@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::DriverKind;
 use crate::driver::DatabaseDriver;
 use crate::error::DbError;
-use crate::types::{quote_identifier, Row, TableRef, Value};
+use crate::types::{Row, TableRef, Value};
 
 /// Rows shown in the preview (besides the header).
 pub const PREVIEW_ROWS: usize = 100;
@@ -57,6 +57,12 @@ impl ColumnType {
             (DriverKind::Sqlite, Self::Boolean) => "BOOLEAN",
             (DriverKind::Sqlite, Self::Date) => "DATE",
             (DriverKind::Sqlite, Self::DateTime) => "DATETIME",
+            (DriverKind::MySql, Self::Text) => "LONGTEXT",
+            (DriverKind::MySql, Self::Integer) => "BIGINT",
+            (DriverKind::MySql, Self::Decimal) => "DOUBLE",
+            (DriverKind::MySql, Self::Boolean) => "BOOLEAN",
+            (DriverKind::MySql, Self::Date) => "DATE",
+            (DriverKind::MySql, Self::DateTime) => "DATETIME",
             (DriverKind::Postgres, Self::Text) => "text",
             (DriverKind::Postgres, Self::Integer) => "bigint",
             (DriverKind::Postgres, Self::Decimal) => "double precision",
@@ -382,15 +388,13 @@ impl ImportPlan {
         let columns: Vec<String> = self
             .columns
             .iter()
-            .map(|column| {
-                format!(
-                    "{} {}",
-                    quote_identifier(&column.name),
-                    column.kind.sql_type(driver)
-                )
-            })
+            .map(|column| format!("{} {}", driver.quote(&column.name), column.kind.sql_type(driver)))
             .collect();
-        format!("CREATE TABLE {} ({})", self.table.sql_name(), columns.join(", "))
+        format!(
+            "CREATE TABLE {} ({})",
+            self.table.sql_name_for(driver),
+            columns.join(", ")
+        )
     }
 }
 

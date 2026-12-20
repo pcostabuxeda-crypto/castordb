@@ -1,0 +1,412 @@
+//! End-to-end tests of the MySQL / MariaDB driver.
+//!
+//! They need a server and are skipped unless `CASTORDB_MYSQL_URL` is set, e.g.:
+//!
+//! ```sh
+//! docker run -d --name castordb-mysql -e MYSQL_ROOT_PASSWORD=castordb -e MYSQL_DATABASE=castordb_test \
+//!     -p 127.0.0.1:53306:3306 mysql:8
+//! CASTORDB_MYSQL_URL=mysql://root:castordb@127.0.0.1:53306/castordb_test cargo test -p castordb-core
+//! ```
+//!
+//! The account must be able to create databases: each test works in its own
+//! database, so tests can run in parallel.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use castordb_core::{
+    connect, ConnectionConfig, DatabaseDriver, DbError, DriverKind, MySqlConfig, Page, QueryOptions,
+    TableKind, TableRef, Value,
+};
+
+const ROWS: i64 = 1234;
+
+mod common;
+
+fn mysql_url() -> Option<String> {
+    std::env::var("CASTORDB_MYSQL_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+}
+
+/// Returns the server URL, or skips the test when none is configured.
+macro_rules! require_mysql {
+    () => {
+        match mysql_url() {
+            Some(url) => url,
+            None => {
+                eprintln!("skipped: set CASTORDB_MYSQL_URL to run MySQL tests");
+                return;
+            }
+        }
+    };
+}
+
+fn config(url: &str, database: &str) -> MySqlConfig {
+    let mut config = MySqlConfig::from_url(url).expect("CASTORDB_MYSQL_URL must be a valid mysql:// URL");
+    config.database = database.into();
+    config
+}
+
+async fn run_all(
+    driver: &Arc<dyn DatabaseDriver>,
+    sql: &str,
+    page_size: usize,
+) -> Result<Vec<Page>, DbError> {
+    let mut cursor = driver.execute(sql.to_owned(), QueryOptions::new(page_size));
+    let mut pages = Vec::new();
+    while let Some(page) = cursor.next_page().await? {
+        pages.push(page);
+    }
+    Ok(pages)
+}
+
+/// Recreates `database` with a `people` table (ROWS rows covering the common
+/// types) and a view, and returns a driver connected to it.
+async fn fixture(url: &str, database: &str) -> Arc<dyn DatabaseDriver> {
+    let admin = connect(&ConnectionConfig::MySql(MySqlConfig::from_url(url).expect("url")))
+        .await
+        .expect("connect");
+    run_all(
+        &admin,
+        &format!("DROP DATABASE IF EXISTS {database}; CREATE DATABASE {database} CHARACTER SET utf8mb4"),
+        10,
+    )
+    .await
+    .expect("create database");
+    admin.close().await;
+    let driver = connect(&ConnectionConfig::MySql(config(url, database)))
+        .await
+        .expect("connect");
+    // Works on MySQL and MariaDB alike, without recursion limits.
+    let digits = format!(
+        "({})",
+        (0..10)
+            .map(|d| format!("SELECT {d} AS d"))
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ")
+    );
+    let setup = format!(
+        "CREATE TABLE people (
+             id INT AUTO_INCREMENT PRIMARY KEY,
+             name VARCHAR(100) NOT NULL,
+             score DECIMAL(10, 2),
+             active BOOLEAN,
+             ratio DOUBLE,
+             small SMALLINT,
+             avatar VARBINARY(16),
+             created_at DATETIME,
+             big BIGINT UNSIGNED
+         );
+         CREATE VIEW top_people AS SELECT * FROM people WHERE score > 100;
+         INSERT INTO people (name, score, active, ratio, small, avatar, created_at, big)
+         SELECT CONCAT('person ', n), n * 0.5, n % 2 = 0, n / 4.0, n % 100,
+                CASE WHEN n = 1 THEN X'CAFE' END,
+                TIMESTAMP '2026-01-01 00:00:00' + INTERVAL n HOUR,
+                CASE WHEN n = 1 THEN 18446744073709551615 ELSE n END
+         FROM (SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 1 AS n
+               FROM {digits} a, {digits} b, {digits} c, {digits} e) g
+         WHERE n <= {ROWS} ORDER BY n;"
+    );
+    let pages = run_all(&driver, &setup, 100).await.expect("setup");
+    assert_eq!(pages.last().expect("last page").rows_affected, Some(ROWS as u64));
+    driver
+}
+
+fn people() -> TableRef {
+    TableRef {
+        schema: None,
+        name: "people".into(),
+    }
+}
+
+#[tokio::test]
+async fn introspection_lists_tables_views_and_columns() {
+    let driver = fixture(&require_mysql!(), "castor_intro").await;
+    let tables = driver.list_tables().await.expect("tables");
+    let found: Vec<_> = tables.iter().map(|t| (t.table.name.as_str(), t.kind)).collect();
+    assert_eq!(
+        found,
+        [("people", TableKind::Table), ("top_people", TableKind::View)]
+    );
+    assert!(tables.iter().all(|t| t.table.schema.is_none()));
+    let columns = driver.list_columns(&people()).await.expect("columns");
+    assert_eq!(columns.len(), 9);
+    assert!(columns[0].primary_key && !columns[0].nullable);
+    assert_eq!(columns[1].data_type, "varchar(100)");
+    assert!(columns[2].nullable && !columns[2].primary_key);
+}
+
+#[tokio::test]
+async fn results_arrive_in_pages_with_decoded_types() {
+    let driver = fixture(&require_mysql!(), "castor_pages").await;
+    let pages = run_all(&driver, "SELECT * FROM people ORDER BY id", 500)
+        .await
+        .expect("run");
+    assert_eq!(pages.len(), 3);
+    assert_eq!(pages.iter().map(|p| p.rows.len()).sum::<usize>(), ROWS as usize);
+    let first = &pages[0].rows[0];
+    assert_eq!(first[0], Value::Int(1));
+    assert_eq!(first[1], Value::Text("person 1".into()));
+    assert_eq!(first[2], Value::Text("0.50".into()));
+    assert_eq!(first[3], Value::Bool(false));
+    assert_eq!(first[4], Value::Float(0.25));
+    assert_eq!(first[5], Value::Int(1));
+    assert_eq!(first[6], Value::Bytes(vec![0xca, 0xfe]));
+    assert_eq!(first[7], Value::Text("2026-01-01 01:00:00".into()));
+    assert_eq!(first[8], Value::Text("18446744073709551615".into()));
+    assert_eq!(pages[0].rows[1][6], Value::Null);
+    assert!(pages.last().expect("last").done);
+
+    let pages = run_all(
+        &driver,
+        "UPDATE people SET small = 0 WHERE id <= 10; DELETE FROM people WHERE id = 1",
+        10,
+    )
+    .await
+    .expect("dml");
+    assert_eq!(pages.last().expect("last").rows_affected, Some(11));
+    let empty = run_all(&driver, "SELECT id, name FROM people WHERE id < 0", 10)
+        .await
+        .expect("empty");
+    assert_eq!(empty[0].columns.len(), 2);
+    assert!(run_all(&driver, "SELECT * FROM missing_table", 10).await.is_err());
+}
+
+#[tokio::test]
+async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
+    let Some(url) = mysql_url() else { return Ok(()) };
+    let _writer = fixture(&url, "castor_safe").await;
+    let config = ConnectionConfig::MySql(config(&url, "castor_safe"));
+    let driver = castordb_core::driver::connect_with_access(&config, true).await?;
+    // MariaDB before 11.1 only knows the older name.
+    let pages = match run_all(&driver, "SELECT @@transaction_read_only", 10).await {
+        Ok(pages) => pages,
+        Err(_) => run_all(&driver, "SELECT @@tx_read_only", 10).await?,
+    };
+    assert_eq!(pages[0].rows[0][0], Value::Int(1));
+    // `TABLE people` is MySQL-only, so only SHOW is checked on both servers.
+    assert!(run_all(&driver, "SHOW TABLES", 10).await.is_ok());
+    assert!(run_all(&driver, "SET SESSION TRANSACTION READ WRITE", 10)
+        .await
+        .is_err());
+    common::exercise_read_only(driver.as_ref(), None).await
+}
+
+#[tokio::test]
+async fn transactional_grid_edits() {
+    let driver = fixture(&require_mysql!(), "castor_edit").await;
+    common::exercise_edits(driver.as_ref(), None).await;
+}
+
+#[tokio::test]
+async fn browse_uses_typed_predicates_and_literal_search() {
+    use castordb_core::browse::{Browse, Operator, Sort};
+    let driver = fixture(&require_mysql!(), "castor_browse").await;
+    let page = run_all(&driver, "SELECT * FROM people LIMIT 1", 500)
+        .await
+        .unwrap();
+    let mut view = Browse {
+        search: "PERSON 12".into(),
+        column: Some(2),
+        operator: Operator::Greater,
+        value: "615".into(),
+        sort: Some(Sort {
+            column: 0,
+            descending: true,
+        }),
+    };
+    let sql = |v: &Browse| v.sql(&people(), DriverKind::MySql, &page[0].columns).unwrap();
+    let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
+    assert_eq!(pages[0].rows.len(), 4);
+    assert_eq!(pages[0].rows[0][0], Value::Int(1234));
+    view.search = r"\' OR TRUE -- ".into();
+    assert!(run_all(&driver, &sql(&view), 500).await.unwrap()[0]
+        .rows
+        .is_empty());
+    let preview = people().preview_sql_for(DriverKind::MySql);
+    assert_eq!(
+        run_all(&driver, &preview, 2000).await.unwrap()[0].rows.len(),
+        ROWS as usize
+    );
+}
+
+#[tokio::test]
+async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbError> {
+    use castordb_core::plan::Access;
+    let Some(url) = mysql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_explain").await;
+    let plan = driver.explain("SELECT * FROM people WHERE id = 1").await?;
+    assert!(plan.iter().any(|step| step.access == Access::Index), "{plan:?}");
+    let plan = driver.explain("SELECT * FROM people WHERE name = 'x'").await?;
+    assert!(
+        plan.iter()
+            .any(|step| step.access == Access::Scan && step.rows.is_some()),
+        "{plan:?}"
+    );
+    driver.explain("DELETE FROM people").await?;
+    assert!(driver.explain("SELECT 1; DELETE FROM people").await.is_err());
+    let pages = run_all(&driver, "SELECT COUNT(*) FROM people", 10).await?;
+    assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
+    Ok(())
+}
+
+#[tokio::test]
+async fn schema_and_compare_follow_foreign_keys() -> Result<(), DbError> {
+    use castordb_core::schema::compare::{compare, Kind};
+    let Some(url) = mysql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_compare").await;
+    let before = driver.schema().await?;
+    run_all(
+        &driver,
+        "ALTER TABLE people ADD COLUMN manager_id INT, ADD FOREIGN KEY (manager_id) REFERENCES people(id), \
+         MODIFY name VARCHAR(100) NULL",
+        10,
+    )
+    .await?;
+    let after = driver.schema().await?;
+    let changes = compare((&before, driver.kind()), (&after, driver.kind()));
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert_eq!(changes[0].kind(), Kind::Added);
+    assert_eq!(changes[1].kind(), Kind::Changed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrong_password_is_reported() {
+    let url = require_mysql!();
+    let mut bad = config(&url, "castordb_test");
+    bad.password = Some("definitely-wrong".into());
+    let error = connect(&ConnectionConfig::MySql(bad))
+        .await
+        .err()
+        .expect("must fail");
+    let message = error.to_string();
+    assert!(message.contains("Access denied"), "{message}");
+    assert!(!message.contains("definitely-wrong"));
+}
+
+#[tokio::test]
+async fn cancel_stops_the_query_on_the_server() {
+    let driver = fixture(&require_mysql!(), "castor_cancel").await;
+    let marker = "castordb_cancel_test";
+    let options = QueryOptions::new(100);
+    let cancel = options.cancel.clone();
+    let mut cursor = driver.execute(format!("SELECT SLEEP(30), '{marker}'"), options);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let started = Instant::now();
+    cancel.cancel();
+    let result = cursor.next_page().await;
+    assert!(matches!(result, Err(DbError::Cancelled)), "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(1));
+
+    // KILL QUERY must stop the server-side statement well before 30 s.
+    let probe = format!(
+        "SELECT COUNT(*) FROM information_schema.PROCESSLIST \
+         WHERE INFO LIKE '%SLEEP(30), ''{marker}''%' AND ID <> CONNECTION_ID()"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let pages = run_all(&driver, &probe, 10).await.expect("probe");
+        if pages[0].rows[0][0] == Value::Int(0) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "server query still running");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// CSV import inserts every row in one transaction: a new table gets the
+/// detected types, and a row the server rejects rolls back every row.
+#[tokio::test]
+async fn csv_import_inserts_rows_and_rolls_back_on_error() {
+    use castordb_core::import::{self, ImportColumn, ImportPlan};
+    use tokio_util::sync::CancellationToken;
+
+    let driver = fixture(&require_mysql!(), "castor_csv").await;
+    run_all(
+        &driver,
+        "CREATE TABLE scores (who TEXT NOT NULL, points INT, CONSTRAINT points_check CHECK (points < 5000))",
+        10,
+    )
+    .await
+    .expect("setup");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let csv = dir.path().join("people.csv");
+    let mut text = String::from("id;name;score;active;born;note\n");
+    for n in 1..=ROWS {
+        text.push_str(&format!(
+            "{n};\"person \"\"{n}\"\"\";{n}.5;{};2000-01-{:02};\n",
+            n % 2 == 0,
+            n % 28 + 1
+        ));
+    }
+    std::fs::write(&csv, &text).expect("write csv");
+    let preview = import::preview(&csv, None).expect("preview");
+    let plan = ImportPlan {
+        path: csv.clone(),
+        delimiter: preview.delimiter,
+        has_header: preview.has_header,
+        table: TableRef {
+            schema: None,
+            name: "Imported".into(),
+        },
+        create: true,
+        columns: (0..preview.headers.len())
+            .map(|source| ImportColumn {
+                source,
+                name: preview.headers[source].clone(),
+                kind: preview.types[source],
+            })
+            .collect(),
+    };
+    let rows = import::import_csv(
+        Arc::clone(&driver),
+        plan.clone(),
+        CancellationToken::new(),
+        |_| {},
+    )
+    .await
+    .expect("import");
+    assert_eq!(rows, ROWS as u64);
+    let pages = run_all(
+        &driver,
+        "SELECT COUNT(*), SUM(active), MIN(name), COUNT(note) FROM `Imported`",
+        10,
+    )
+    .await
+    .expect("check");
+    assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
+    assert_eq!(pages[0].rows[0][2], Value::Text("person \"1\"".into()));
+
+    // Existing table, two mapped columns; the last row breaks the CHECK.
+    std::fs::write(&csv, format!("{text}5000;late;1.5;true;2000-01-01;\n")).expect("write csv");
+    let into_scores = ImportPlan {
+        table: TableRef {
+            schema: None,
+            name: "scores".into(),
+        },
+        create: false,
+        columns: vec![
+            ImportColumn {
+                source: 1,
+                name: "who".into(),
+                kind: import::ColumnType::Text,
+            },
+            ImportColumn {
+                source: 0,
+                name: "points".into(),
+                kind: import::ColumnType::Integer,
+            },
+        ],
+        ..plan
+    };
+    let error = import::import_csv(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
+        .await
+        .expect_err("check violation");
+    assert!(error.to_string().contains("points_check"), "{error}");
+    let left = run_all(&driver, "SELECT COUNT(*) FROM scores", 10)
+        .await
+        .expect("count");
+    assert_eq!(left[0].rows[0], [Value::Int(0)]);
+}

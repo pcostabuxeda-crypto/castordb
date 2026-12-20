@@ -1,0 +1,481 @@
+//! MySQL and MariaDB driver.
+//!
+//! One database per session: the explorer, previews and schema tools only see
+//! the database named in the connection, so its tables carry no schema.
+//! Read-only pools mark every session `TRANSACTION READ ONLY`, and protected
+//! queries are also prepared on the server first, which rejects batches.
+//! Cancellation stops reading and runs `KILL QUERY` from another connection.
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use sqlx::mysql::{
+    MySql, MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlQueryResult, MySqlRow,
+    MySqlSslMode,
+};
+use sqlx::{AssertSqlSafe, Connection as _, Row as _, TypeInfo, ValueRef};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use super::DatabaseDriver;
+use crate::config::{DriverKind, MySqlConfig, SslMode};
+use crate::error::DbError;
+use crate::import::{self, ImportBatch, Next};
+use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
+use crate::types::{ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
+
+/// One per open query tab plus headroom for introspection.
+const MAX_CONNECTIONS: u32 = 8;
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+const CODEC: RowCodec<MySql> = RowCodec {
+    decode_row,
+    rows_affected,
+};
+
+/// Driver for MySQL 8 and MariaDB 10.6+ servers.
+pub struct MySqlDriver {
+    pool: MySqlPool,
+    label: String,
+    read_only: bool,
+}
+
+impl MySqlDriver {
+    pub async fn connect(config: &MySqlConfig) -> Result<Self, DbError> {
+        Self::connect_with_access(config, false).await
+    }
+
+    pub(super) async fn connect_with_access(config: &MySqlConfig, read_only: bool) -> Result<Self, DbError> {
+        let mut options = MySqlConnectOptions::new()
+            .host(&config.host)
+            .port(config.port)
+            .username(&config.user)
+            .database(&config.database)
+            .charset("utf8mb4")
+            .ssl_mode(match config.ssl_mode {
+                SslMode::Disable => MySqlSslMode::Disabled,
+                SslMode::Prefer => MySqlSslMode::Preferred,
+                SslMode::Require => MySqlSslMode::Required,
+            });
+        if let Some(password) = &config.password {
+            options = options.password(password);
+        }
+
+        // Open one connection up front: a pool would hide "access denied" or
+        // "unknown database" behind a generic timeout.
+        let probe = tokio::time::timeout(CONNECT_TIMEOUT, MySqlConnection::connect_with(&options))
+            .await
+            .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??;
+        let _ = probe.close().await;
+
+        let mut pool = MySqlPoolOptions::new()
+            .max_connections(MAX_CONNECTIONS)
+            .acquire_timeout(ACQUIRE_TIMEOUT);
+        if read_only {
+            // Every statement on these sessions, autocommitted or not, is read-only.
+            pool = pool.after_connect(|conn, _| {
+                Box::pin(async move {
+                    sqlx::query("SET SESSION TRANSACTION READ ONLY")
+                        .execute(conn)
+                        .await?;
+                    Ok(())
+                })
+            });
+        }
+        Ok(Self {
+            pool: pool.connect_lazy_with(options),
+            label: config.label(),
+            read_only,
+        })
+    }
+}
+
+#[async_trait]
+impl DatabaseDriver for MySqlDriver {
+    fn kind(&self) -> DriverKind {
+        DriverKind::MySql
+    }
+
+    fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    fn label(&self) -> &str {
+        &self.label
+    }
+
+    async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {
+        let rows = sqlx::query(
+            "SELECT CAST(TABLE_NAME AS CHAR), CAST(TABLE_TYPE AS CHAR) \
+             FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() \
+             ORDER BY TABLE_NAME",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let table_type: String = row.try_get(1)?;
+                Ok(TableInfo {
+                    table: TableRef {
+                        schema: None,
+                        name: row.try_get(0)?,
+                    },
+                    kind: if table_type.ends_with("VIEW") {
+                        TableKind::View
+                    } else {
+                        TableKind::Table
+                    },
+                })
+            })
+            .collect()
+    }
+
+    async fn list_columns(&self, table: &TableRef) -> Result<Vec<ColumnInfo>, DbError> {
+        let rows = sqlx::query(
+            "SELECT CAST(COLUMN_NAME AS CHAR), CAST(COLUMN_TYPE AS CHAR), \
+                    IS_NULLABLE = 'YES', COLUMN_KEY = 'PRI' \
+             FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? \
+             ORDER BY ORDINAL_POSITION",
+        )
+        .bind(&table.name)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(column_info).collect()
+    }
+
+    async fn explain(&self, sql: &str) -> Result<Vec<crate::plan::Step>, DbError> {
+        let command = crate::plan::command(self.kind(), sql)?;
+        let mut conn = self.pool.acquire().await?;
+        // EXPLAIN never runs the statement. Queries also get a read-only
+        // transaction, in case the optimizer evaluates a function early;
+        // MySQL refuses to explain INSERT, UPDATE or DELETE inside one.
+        let first = sql.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next();
+        let guard = !first.is_some_and(|word| {
+            ["INSERT", "UPDATE", "DELETE"]
+                .iter()
+                .any(|dml| word.eq_ignore_ascii_case(dml))
+        });
+        if guard {
+            // Transaction control is not available through prepared statements.
+            sqlx::raw_sql("START TRANSACTION READ ONLY")
+                .execute(&mut *conn)
+                .await?;
+        }
+        let row = sqlx::query(AssertSqlSafe(command))
+            .persistent(false)
+            .fetch_one(&mut *conn)
+            .await;
+        if guard {
+            sqlx::raw_sql("ROLLBACK").execute(&mut *conn).await?;
+        }
+        let json: String = row?.try_get_unchecked(0)?;
+        crate::plan::mysql(&json)
+    }
+
+    async fn schema(&self) -> Result<crate::schema::Schema, DbError> {
+        let mut builder = crate::schema::Builder::new(self.kind());
+        let table = |name| TableRef { schema: None, name };
+        let mut conn = self.pool.acquire().await?;
+        sqlx::raw_sql("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            .execute(&mut *conn)
+            .await?;
+        let columns = sqlx::query(
+            "SELECT CAST(c.TABLE_NAME AS CHAR), CAST(c.COLUMN_NAME AS CHAR), CAST(c.COLUMN_TYPE AS CHAR), \
+                    c.IS_NULLABLE = 'YES', c.COLUMN_KEY = 'PRI' \
+             FROM information_schema.COLUMNS c \
+             JOIN information_schema.TABLES t \
+               ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME \
+             WHERE c.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE' \
+             ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION",
+        )
+        .fetch_all(&mut *conn)
+        .await;
+        // Only keys inside this database: the session cannot browse the others.
+        let links = sqlx::query(
+            "SELECT CAST(TABLE_NAME AS CHAR), CAST(COLUMN_NAME AS CHAR), \
+                    CAST(REFERENCED_TABLE_NAME AS CHAR), CAST(REFERENCED_COLUMN_NAME AS CHAR) \
+             FROM information_schema.KEY_COLUMN_USAGE \
+             WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_SCHEMA = DATABASE() \
+             ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION",
+        )
+        .fetch_all(&mut *conn)
+        .await;
+        sqlx::raw_sql("ROLLBACK").execute(&mut *conn).await?;
+        for row in columns? {
+            let name: String = row.try_get(0)?;
+            builder.column(
+                table(name),
+                ColumnInfo {
+                    name: row.try_get(1)?,
+                    data_type: row.try_get(2)?,
+                    nullable: row.try_get::<i64, _>(3)? != 0,
+                    primary_key: row.try_get::<i64, _>(4)? != 0,
+                },
+            );
+        }
+        for row in links? {
+            builder.link(
+                table(row.try_get(0)?),
+                row.try_get(1)?,
+                table(row.try_get(2)?),
+                row.try_get(3)?,
+            );
+        }
+        Ok(builder.finish())
+    }
+
+    async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        plan.validate(self).await?;
+        let mut tx = self.pool.begin().await?;
+        for statement in plan.statements() {
+            // Only EditPlan can construct these quoted, single-statement queries.
+            let result = sqlx::query(AssertSqlSafe(statement.clone()))
+                .persistent(false)
+                .execute(&mut *tx)
+                .await?;
+            crate::edits::check_count(result.rows_affected())?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor {
+        let (tx, cursor) = QueryCursor::channel(options.cancel.clone());
+        let pool = self.pool.clone();
+        let read_only = self.read_only;
+        tokio::spawn(async move {
+            let QueryOptions { page_size, cancel } = options;
+            let result = run(&pool, &sql, read_only, page_size, &tx, &cancel).await;
+            query::report_failure(&tx, result).await;
+        });
+        cursor
+    }
+
+    async fn import(
+        &self,
+        setup: Option<String>,
+        table: &TableRef,
+        columns: &[String],
+        mut rows: mpsc::Receiver<ImportBatch>,
+        cancel: &CancellationToken,
+    ) -> Result<u64, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        // DDL commits implicitly in MySQL, so a new table is created before
+        // the transaction and dropped again if the import fails.
+        let created = setup.is_some();
+        if let Some(setup) = setup {
+            // Names in `setup` are quoted with `DriverKind::quote`.
+            sqlx::query(AssertSqlSafe(setup)).execute(&self.pool).await?;
+        }
+        let mut tx = self.pool.begin().await?;
+        match insert_all(&mut tx, table, columns, &mut rows, cancel).await {
+            Ok(written) => {
+                tx.commit().await?;
+                Ok(written)
+            }
+            Err(error) => {
+                // The import error matters more than a failed cleanup.
+                let _ = tx.rollback().await;
+                if created {
+                    let drop = format!("DROP TABLE {}", table.sql_name_for(DriverKind::MySql));
+                    let _ = sqlx::query(AssertSqlSafe(drop)).execute(&self.pool).await;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    async fn close(&self) {
+        self.pool.close().await;
+    }
+}
+
+fn column_info(row: &MySqlRow) -> Result<ColumnInfo, DbError> {
+    Ok(ColumnInfo {
+        name: row.try_get(0)?,
+        data_type: row.try_get(1)?,
+        nullable: row.try_get::<i64, _>(2)? != 0,
+        primary_key: row.try_get::<i64, _>(3)? != 0,
+    })
+}
+
+/// One prepared `INSERT` per row inside the transaction; values keep their parsed types.
+async fn insert_all(
+    conn: &mut MySqlConnection,
+    table: &TableRef,
+    columns: &[String],
+    rows: &mut mpsc::Receiver<ImportBatch>,
+    cancel: &CancellationToken,
+) -> Result<u64, DbError> {
+    let names: Vec<String> = columns.iter().map(|name| DriverKind::MySql.quote(name)).collect();
+    let placeholders = vec!["?"; columns.len()].join(", ");
+    let sql = format!(
+        "INSERT INTO {} ({}) VALUES ({placeholders})",
+        table.sql_name_for(DriverKind::MySql),
+        names.join(", ")
+    );
+    // Table and column names are quoted; values are bound.
+    let sql = sqlx::SqlSafeStr::into_sql_str(AssertSqlSafe(sql));
+    let mut written = 0;
+    loop {
+        match import::recv_batch(rows, cancel).await? {
+            Next::Rows(batch) => {
+                for row in batch {
+                    let query = row
+                        .into_iter()
+                        .fold(sqlx::query(sql.clone()), |query, value| match value {
+                            Value::Null => query.bind(None::<String>),
+                            Value::Bool(b) => query.bind(b),
+                            Value::Int(i) => query.bind(i),
+                            Value::Float(f) => query.bind(f),
+                            Value::Text(text) => query.bind(text),
+                            Value::Bytes(bytes) => query.bind(bytes),
+                        });
+                    query.execute(&mut *conn).await?;
+                    written += 1;
+                }
+            }
+            Next::Commit => return Ok(written),
+        }
+    }
+}
+
+async fn run(
+    pool: &MySqlPool,
+    sql: &str,
+    read_only: bool,
+    page_size: usize,
+    tx: &PageSender,
+    cancel: &CancellationToken,
+) -> Result<(), DbError> {
+    let mut conn = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(DbError::Cancelled),
+        conn = pool.acquire() => conn?,
+    };
+    let connection_id: u64 = sqlx::query_scalar("SELECT CONNECTION_ID()")
+        .fetch_one(&mut *conn)
+        .await?;
+
+    let result = async {
+        let sql = if read_only {
+            let sql = crate::sql::read_only_statement(DriverKind::MySql, sql)?;
+            // The server only prepares a single statement: hidden batches fail here.
+            let statement = sqlx::SqlSafeStr::into_sql_str(AssertSqlSafe(sql.to_owned()));
+            sqlx::Executor::prepare(&mut *conn, statement).await?;
+            sql
+        } else {
+            sql
+        };
+        query::run_query::<MySql>(&mut conn, sql, page_size, tx, cancel, &CODEC).await
+    };
+    let result = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(DbError::Cancelled),
+        result = result => result,
+    };
+
+    if result.as_ref().is_err_and(DbError::is_cancelled) {
+        // Dropping the stream only stops reading on our side: ask the server
+        // to abort the statement too, from another pooled connection.
+        // Best effort: if this fails the statement simply runs to completion.
+        let kill = format!("KILL QUERY {connection_id}");
+        let _ = sqlx::query(AssertSqlSafe(kill)).execute(pool).await;
+        // The connection may still be draining the killed result: never reuse it.
+        let _ = conn.detach().close().await;
+    }
+    result
+}
+
+/// Raw SQL uses the text protocol, so every value arrives as text: numbers
+/// are parsed, binary types are kept as bytes and the rest stays text.
+fn decode_row(row: &MySqlRow) -> Result<Row, DbError> {
+    (0..row.len()).map(|index| decode_value(row, index)).collect()
+}
+
+fn decode_value(row: &MySqlRow, index: usize) -> Result<Value, DbError> {
+    let raw = row.try_get_raw(index)?;
+    if raw.is_null() {
+        return Ok(Value::Null);
+    }
+    let kind = MyKind::of(raw.type_info().name());
+    let bytes: Vec<u8> = row.try_get_unchecked(index)?;
+    Ok(kind.value(bytes))
+}
+
+fn rows_affected(result: &MySqlQueryResult) -> u64 {
+    result.rows_affected()
+}
+
+#[derive(Debug, PartialEq)]
+enum MyKind {
+    Bool,
+    Int,
+    Float,
+    Bytes,
+    Text,
+}
+
+impl MyKind {
+    fn of(type_name: &str) -> Self {
+        match type_name.trim_end_matches(" UNSIGNED") {
+            "BOOLEAN" => Self::Bool,
+            "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT" | "YEAR" => Self::Int,
+            "FLOAT" | "DOUBLE" => Self::Float,
+            "BIT" | "BINARY" | "VARBINARY" | "TINYBLOB" | "BLOB" | "MEDIUMBLOB" | "LONGBLOB" | "GEOMETRY" => {
+                Self::Bytes
+            }
+            // DECIMAL stays text to keep its exact digits.
+            _ => Self::Text,
+        }
+    }
+
+    fn value(&self, bytes: Vec<u8>) -> Value {
+        if *self == Self::Bytes {
+            return Value::Bytes(bytes);
+        }
+        let text = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(error) => return Value::Bytes(error.into_bytes()),
+        };
+        // Values that do not fit (BIGINT UNSIGNED above i64) stay text.
+        match self {
+            Self::Bool => match text.as_str() {
+                "0" => Value::Bool(false),
+                "1" => Value::Bool(true),
+                _ => Value::Text(text),
+            },
+            Self::Int => text.parse().map_or(Value::Text(text), Value::Int),
+            Self::Float => text.parse().map_or(Value::Text(text), Value::Float),
+            Self::Bytes | Self::Text => Value::Text(text),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_protocol_values_keep_their_types() {
+        let value = |name: &str, text: &[u8]| MyKind::of(name).value(text.to_vec());
+        assert_eq!(value("BIGINT", b"-42"), Value::Int(-42));
+        assert_eq!(
+            value("BIGINT UNSIGNED", b"18446744073709551615"),
+            Value::Text("18446744073709551615".into())
+        );
+        assert_eq!(value("BOOLEAN", b"1"), Value::Bool(true));
+        assert_eq!(value("DOUBLE", b"2.5"), Value::Float(2.5));
+        assert_eq!(value("DECIMAL", b"10.10"), Value::Text("10.10".into()));
+        assert_eq!(value("VARBINARY", b"\x00\xff"), Value::Bytes(vec![0, 0xff]));
+        assert_eq!(value("VARCHAR", b"caf\xc3\xa9"), Value::Text("café".into()));
+        assert_eq!(value("VARCHAR", b"\xff"), Value::Bytes(vec![0xff]));
+    }
+}

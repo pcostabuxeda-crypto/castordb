@@ -1,6 +1,7 @@
 //! The common driver interface and the factory that builds a driver from a
 //! [`ConnectionConfig`].
 
+mod mysql;
 mod postgres;
 mod sqlite;
 
@@ -10,6 +11,7 @@ use async_trait::async_trait;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+pub use mysql::MySqlDriver;
 pub use postgres::PostgresDriver;
 pub use sqlite::SqliteDriver;
 
@@ -95,6 +97,9 @@ pub async fn connect_with_access(
         ConnectionConfig::Sqlite { path } => {
             Ok(Arc::new(SqliteDriver::open_with_access(path, read_only).await?))
         }
+        ConnectionConfig::MySql(config) => Ok(Arc::new(
+            MySqlDriver::connect_with_access(config, read_only).await?,
+        )),
         ConnectionConfig::Postgres(config) => Ok(Arc::new(
             PostgresDriver::connect_with_access(config, read_only).await?,
         )),

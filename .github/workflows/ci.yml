@@ -69,7 +69,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # PostgreSQL tests skip themselves here; the next job runs them against a real server.
+      # PostgreSQL and MySQL tests skip themselves here; the next jobs run them against real servers.
       - run: cargo test --workspace --locked
 
   postgres:
@@ -95,6 +95,30 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p castordb-core --test postgres --locked
+
+  mysql:
+    name: MySQL
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: castordb
+          MYSQL_DATABASE: castordb_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pcastordb"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      CASTORDB_MYSQL_URL: mysql://root:castordb@127.0.0.1:3306/castordb_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p castordb-core --test mysql --locked
 
   msrv:
     name: MSRV (Rust 1.94)

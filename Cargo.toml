@@ -25,6 +25,8 @@ sqlx = { version = "0.9", default-features = false, features = [
     "tls-rustls-ring",
     "sqlite",
     "postgres",
+    "mysql",
+    "mysql-rsa",
 ] }
 
 # Errors, export and URLs

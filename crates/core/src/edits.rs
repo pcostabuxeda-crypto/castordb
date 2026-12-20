@@ -4,7 +4,6 @@
 use std::{collections::BTreeMap, fmt};
 
 use crate::browse::literal;
-use crate::types::quote_identifier;
 use crate::{ColumnInfo, DatabaseDriver, DbError, DriverKind, Row, TableKind, TableRef, Value};
 
 /// Missing fields keep their old value on updates and their default on inserts.
@@ -43,7 +42,7 @@ impl EditPlan {
         }
         let target = match (kind, &table.schema) {
             (DriverKind::Sqlite, None) => format!("main.{}", table.sql_name()),
-            (DriverKind::Postgres, Some(_)) => table.sql_name(),
+            (DriverKind::Postgres, Some(_)) | (DriverKind::MySql, _) => table.sql_name_for(kind),
             _ => return Err(DbError::Edit("Invalid table schema.")),
         };
         if target.contains('\0') || columns.iter().any(|c| c.name.contains('\0')) {
@@ -52,6 +51,9 @@ impl EditPlan {
         let mut statements = Vec::new();
         for change in changes {
             let statement = match change {
+                Change::Insert(fields) if fields.is_empty() && kind == DriverKind::MySql => {
+                    format!("INSERT INTO {target} () VALUES ()")
+                }
                 Change::Insert(fields) if fields.is_empty() => format!("INSERT INTO {target} DEFAULT VALUES"),
                 Change::Insert(fields) => {
                     let (names, values): (Vec<_>, Vec<_>) =
@@ -134,7 +136,7 @@ fn assignments(
             if !inserting && column.primary_key {
                 return Err(DbError::Edit("Existing primary keys are read-only."));
             }
-            Ok((quote_identifier(&column.name), encode(kind, value)?))
+            Ok((kind.quote(&column.name), encode(kind, value)?))
         })
         .collect()
 }
@@ -146,7 +148,7 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
     }
     let mut clauses = Vec::new();
     for (column, value) in columns.iter().zip(row) {
-        let name = quote_identifier(&column.name);
+        let name = kind.quote(&column.name);
         if value.is_null() {
             if column.primary_key {
                 return Err(DbError::Edit("Rows with NULL primary keys are read-only."));
@@ -156,6 +158,10 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
         }
         let old = encode(kind, value)?;
         clauses.push(match (kind, value) {
+            (DriverKind::MySql, Value::Text(_) | Value::Bytes(_)) => {
+                format!("CAST({name} AS BINARY) = CAST({old} AS BINARY)")
+            }
+            (DriverKind::MySql, _) => format!("{name} = {old}"),
             (DriverKind::Sqlite, _) => format!("{name} COLLATE BINARY IS {old}"),
             // Types such as json lack an equality operator. The simple query
             // protocol returned their server-side text representation.
@@ -178,7 +184,7 @@ fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
             let hex = value.to_text();
             let digits = &hex[2..];
             match kind {
-                DriverKind::Sqlite => format!("X'{digits}'"),
+                DriverKind::Sqlite | DriverKind::MySql => format!("X'{digits}'"),
                 DriverKind::Postgres => format!("decode('{digits}', 'hex')"),
             }
         }

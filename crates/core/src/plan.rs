@@ -42,6 +42,8 @@ pub(crate) fn command(kind: DriverKind, sql: &str) -> Result<String, DbError> {
         DriverKind::Sqlite => "EXPLAIN QUERY PLAN",
         // PostgreSQL's extended protocol parses exactly one statement.
         DriverKind::Postgres => "EXPLAIN (FORMAT JSON)",
+        // The prepared protocol accepts one statement, and the session is read-only.
+        DriverKind::MySql => "EXPLAIN FORMAT=JSON",
     };
     Ok(format!("{prefix} {statement}"))
 }
@@ -126,6 +128,105 @@ fn visit(node: &Value, depth: usize, steps: &mut Vec<Step>) -> Result<(), DbErro
     Ok(())
 }
 
+/// MySQL and MariaDB both nest tables under operation objects; walk them generically.
+pub(crate) fn mysql(json: &str) -> Result<Vec<Step>, DbError> {
+    let data: Value = serde_json::from_str(json)
+        .map_err(|_| DbError::Internal("Could not decode the MySQL query plan.".into()))?;
+    let block = data
+        .get("query_block")
+        .ok_or_else(|| DbError::Internal("Missing query block in MySQL query plan.".into()))?;
+    let mut steps = Vec::new();
+    mysql_node("query_block", block, 0, &mut steps);
+    Ok(steps)
+}
+
+fn mysql_node(key: &str, node: &Value, depth: usize, steps: &mut Vec<Step>) {
+    // An operation wraps an object or an array of them: one step, children below it.
+    let operation = matches!(
+        key,
+        "nested_loop"
+            | "ordering_operation"
+            | "grouping_operation"
+            | "duplicates_removal"
+            | "union_result"
+            | "materialized_from_subquery"
+            | "filesort"
+            | "temporary_table"
+            | "windowing"
+    );
+    let depth = if operation {
+        steps.push(Step {
+            depth,
+            operation: key.replace('_', " "),
+            detail: String::new(),
+            access: Access::Other,
+            rows: None,
+            cost: None,
+        });
+        depth + 1
+    } else {
+        depth
+    };
+    if let Some(array) = node.as_array() {
+        for item in array {
+            mysql_node("", item, depth, steps);
+        }
+        return;
+    }
+    let Some(object) = node.as_object() else {
+        return;
+    };
+    let number = |value: &Value| value.as_f64().or_else(|| value.as_str()?.parse().ok());
+    let child_depth = if let Some(table) = object.get("table_name").and_then(Value::as_str) {
+        let access_type = object.get("access_type").and_then(Value::as_str).unwrap_or("");
+        let access = match access_type {
+            "ALL" => Access::Scan,
+            "" => Access::Other,
+            _ if object.contains_key("key") => Access::Index,
+            "const" | "system" | "eq_ref" | "ref" | "range" | "index" | "ref_or_null" | "index_merge" => {
+                Access::Index
+            }
+            _ => Access::Other,
+        };
+        let detail = [
+            Some(table),
+            object.get("key").and_then(Value::as_str),
+            object.get("attached_condition").and_then(Value::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+        let rows = object
+            .get("rows_examined_per_scan")
+            .or_else(|| object.get("rows"))
+            .and_then(number);
+        steps.push(Step {
+            depth,
+            operation: if access_type.is_empty() {
+                "table".into()
+            } else {
+                format!("{access_type} access")
+            },
+            detail,
+            access,
+            rows: rows.map(|rows| rows as u64),
+            cost: object
+                .get("cost_info")
+                .and_then(|cost| cost.get("prefix_cost"))
+                .and_then(number),
+        });
+        depth + 1
+    } else {
+        depth
+    };
+    for (child_key, child) in object {
+        if child.is_object() || child.is_array() {
+            mysql_node(child_key, child, child_depth, steps);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +266,40 @@ mod tests {
         assert_eq!(steps[2].access, Access::Index);
         assert!(steps[2].detail.contains("customers_pkey"));
         assert!(postgres(b"[]").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn decodes_mysql_and_mariadb_plans() -> Result<(), DbError> {
+        let mysql8 = r#"{"query_block":{"select_id":1,"cost_info":{"query_cost":"5.20"},
+          "nested_loop":[
+            {"table":{"table_name":"c","access_type":"ALL","rows_examined_per_scan":12,
+                      "cost_info":{"prefix_cost":"1.45"},"attached_condition":"(c.country = 'Ireland')"}},
+            {"table":{"table_name":"o","access_type":"ref","key":"customer_id","rows_examined_per_scan":3,
+                      "cost_info":{"prefix_cost":"5.20"}}}]}}"#;
+        let steps = mysql(mysql8)?;
+        assert_eq!(steps[0].operation, "nested loop");
+        assert_eq!(
+            (steps[1].depth, steps[1].access, steps[1].rows),
+            (1, Access::Scan, Some(12))
+        );
+        assert!(steps[1].detail.contains("Ireland"));
+        assert_eq!(
+            (steps[2].access, steps[2].cost),
+            (Access::Index, Some(5.2)),
+            "{steps:?}"
+        );
+        assert!(steps[2].detail.contains("customer_id"));
+
+        let mariadb = r#"{"query_block":{"select_id":1,"table":{"table_name":"t","access_type":"const",
+          "possible_keys":["PRIMARY"],"key":"PRIMARY","rows":1,"filtered":100}}}"#;
+        let steps = mysql(mariadb)?;
+        assert_eq!(steps.len(), 1);
+        assert_eq!(
+            (steps[0].access, steps[0].rows, steps[0].depth),
+            (Access::Index, Some(1), 0)
+        );
+        assert!(mysql("{}").is_err() && mysql("nope").is_err());
         Ok(())
     }
 }
