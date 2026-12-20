@@ -179,16 +179,7 @@ impl Sink {
                     out.write_all(if *first { b"\n" } else { b",\n" })?;
                 }
                 *first = false;
-                out.write_all(b"{")?;
-                for (index, (key, value)) in keys.iter().zip(row).enumerate() {
-                    if index > 0 {
-                        out.write_all(b",")?;
-                    }
-                    out.write_all(key.as_bytes())?;
-                    out.write_all(b":")?;
-                    write_json_value(out, value)?;
-                }
-                out.write_all(b"}")?;
+                write_json_object(out, keys, row)?;
                 if *lines {
                     out.write_all(b"\n")?;
                 }
@@ -209,6 +200,27 @@ impl Sink {
         }
         Ok(())
     }
+}
+
+/// One row as a JSON object, with the same keys and value types as a JSON export.
+pub fn json_object(columns: &[ColumnMeta], row: &Row) -> Result<String, DbError> {
+    let mut out = Vec::new();
+    write_json_object(&mut out, &json_keys(columns), row)?;
+    String::from_utf8(out).map_err(|error| DbError::Internal(error.to_string()))
+}
+
+fn write_json_object(out: &mut impl Write, keys: &[String], row: &Row) -> Result<(), DbError> {
+    out.write_all(b"{")?;
+    for (index, (key, value)) in keys.iter().zip(row).enumerate() {
+        if index > 0 {
+            out.write_all(b",")?;
+        }
+        out.write_all(key.as_bytes())?;
+        out.write_all(b":")?;
+        write_json_value(out, value)?;
+    }
+    out.write_all(b"}")?;
+    Ok(())
 }
 
 /// JSON-encoded object keys. Repeated names (`SELECT a.id, b.id`) get a

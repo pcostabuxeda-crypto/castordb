@@ -137,6 +137,7 @@ pub enum Message {
     },
     AutoFitColumns,
     CopyCell,
+    CopyRowAs(crate::grid::CopyFormat),
     ExportFormatPicked(ExportFormat),
     Export,
     /// The chosen file and format, for the query that was shown when export started.
@@ -477,7 +478,11 @@ impl App {
                     None => Task::none(),
                 }
             }
-            Message::ToggleEditor | Message::Run(_) | Message::CopyCell | Message::Filter(_)
+            Message::ToggleEditor
+            | Message::Run(_)
+            | Message::CopyCell
+            | Message::CopyRowAs(_)
+            | Message::Filter(_)
                 if self.tab().chart.is_some() =>
             {
                 Task::none()
@@ -748,7 +753,9 @@ impl App {
                 Task::none()
             }
             // Keyboard shortcuts must never run SQL or copy data from a hidden tab.
-            Message::Run(_) | Message::CopyCell | Message::Cancel if self.home => Task::none(),
+            Message::Run(_) | Message::CopyCell | Message::CopyRowAs(_) | Message::Cancel if self.home => {
+                Task::none()
+            }
             Message::Run(_) if !matches!(self.connection, ConnectionState::Connected { .. }) => {
                 self.notice = Some("Connect a database to run SQL".into());
                 Task::none()
@@ -808,6 +815,16 @@ impl App {
                     self.notice = Some(String::from(
                         "Click a cell, or a row number for the whole row, then copy",
                     ));
+                    Task::none()
+                }
+            },
+            Message::CopyRowAs(format) => match self.tab().grid.selected_row_as(format) {
+                Some(value) => {
+                    self.notice = Some(format!("Row copied as {format}"));
+                    iced::clipboard::write(value)
+                }
+                None => {
+                    self.notice = Some(String::from("Click a cell or a row number, then copy the row"));
                     Task::none()
                 }
             },
@@ -2148,6 +2165,17 @@ mod tests {
     }
 
     #[test]
+    fn copy_row_as_without_a_selection_explains_what_to_do() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        let _ = app.update(Message::CopyRowAs(crate::grid::CopyFormat::Markdown));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Click a cell or a row number, then copy the row")
+        );
+    }
+
+    #[test]
     fn home_keeps_sql_and_ignores_shortcuts_for_hidden_tabs() {
         let (mut app, _) = App::with_startup(None);
         assert!(app.home);
@@ -2157,6 +2185,7 @@ mod tests {
         app.notice = None;
         let _ = app.update(Message::Run(RunScope::All));
         let _ = app.update(Message::CopyCell);
+        let _ = app.update(Message::CopyRowAs(crate::grid::CopyFormat::Json));
         let _ = app.update(Message::ToggleEditor);
         assert!(app.notice.is_none());
         assert!(!app.editor_expanded);

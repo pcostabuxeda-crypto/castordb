@@ -58,6 +58,95 @@ fn tsv_field(value: &str) -> String {
     }
 }
 
+/// Formats for copying the selected row together with its column names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyFormat {
+    Json,
+    Csv,
+    Markdown,
+}
+
+impl CopyFormat {
+    pub const ALL: [Self; 3] = [Self::Json, Self::Csv, Self::Markdown];
+}
+
+impl std::fmt::Display for CopyFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Json => "JSON",
+            Self::Csv => "CSV",
+            Self::Markdown => "Markdown",
+        })
+    }
+}
+
+/// One row with its column names: a JSON object, a CSV header and record, or
+/// a Markdown table. NULL stays distinct from the text "NULL" and from "".
+fn format_row(format: CopyFormat, columns: &[ColumnMeta], row: &DataRow) -> Option<String> {
+    let names = || columns.iter().map(|column| column.name.as_str());
+    match format {
+        CopyFormat::Json => castordb_core::export::json_object(columns, row).ok(),
+        CopyFormat::Csv => {
+            let header: Vec<_> = names().map(csv_text).collect();
+            let record: Vec<_> = row
+                .iter()
+                .map(|value| {
+                    // Unquoted empty is NULL, quoted empty ("") is an empty string.
+                    if value.is_null() {
+                        String::new()
+                    } else {
+                        csv_text(&value.to_text())
+                    }
+                })
+                .collect();
+            Some(format!("{}\r\n{}", header.join(","), record.join(",")))
+        }
+        CopyFormat::Markdown => {
+            let line = |cells: Vec<String>| format!("| {} |", cells.join(" | "));
+            let header = line(names().map(markdown_text).collect());
+            let rule = line(columns.iter().map(|_| "---".to_owned()).collect());
+            let record = line(
+                row.iter()
+                    .map(|value| {
+                        if value.is_null() {
+                            "*NULL*".to_owned()
+                        } else {
+                            markdown_text(&value.to_text())
+                        }
+                    })
+                    .collect(),
+            );
+            Some(format!("{header}\n{rule}\n{record}"))
+        }
+    }
+}
+
+/// RFC 4180 quoting. Empty text is quoted too, so it never reads as NULL.
+fn csv_text(value: &str) -> String {
+    if value.is_empty() || value.contains([',', '"', '\r', '\n']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
+/// Escapes a table cell: pipes and Markdown markup get a backslash (so text
+/// can never look like the `*NULL*` marker) and line breaks become `<br>`.
+fn markdown_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.replace("\r\n", "\n").chars() {
+        match c {
+            '\n' | '\r' => out.push_str("<br>"),
+            '\\' | '|' | '*' | '_' | '`' | '<' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn header_id() -> Id {
     Id::new("result-grid-header")
 }
@@ -325,6 +414,12 @@ impl ResultGrid {
                 Some((fields.join("\t"), "Row"))
             }
         }
+    }
+
+    /// The row of the selected cell or row, with its column names, in `format`.
+    pub fn selected_row_as(&self, format: CopyFormat) -> Option<String> {
+        let (Selection::Cell { row, .. } | Selection::Row(row)) = self.selected?;
+        format_row(format, &self.columns, self.rows.get(row)?)
     }
 
     pub fn columns(&self) -> &Arc<[ColumnMeta]> {
@@ -777,5 +872,80 @@ mod tests {
 
         grid.select(Selection::Row(9));
         assert_eq!(grid.selected_text(), None);
+    }
+
+    fn tricky_row() -> (Vec<ColumnMeta>, DataRow) {
+        let column = |name: &str| ColumnMeta {
+            name: name.into(),
+            type_name: String::new(),
+        };
+        let columns = ["id", "null", "word", "empty", "messy", "id"]
+            .map(column)
+            .to_vec();
+        let row = vec![
+            Value::Int(7),
+            Value::Null,
+            Value::Text("NULL".into()),
+            Value::Text(String::new()),
+            Value::Text("a,\"b\" | *c*\r\nd\te".into()),
+            Value::Float(0.5),
+        ];
+        (columns, row)
+    }
+
+    #[test]
+    fn json_copy_keeps_types_null_and_escapes() {
+        let (columns, row) = tricky_row();
+        let json = format_row(CopyFormat::Json, &columns, &row).unwrap();
+        assert_eq!(
+            json,
+            r#"{"id":7,"null":null,"word":"NULL","empty":"","messy":"a,\"b\" | *c*\r\nd\te","id_2":0.5}"#
+        );
+    }
+
+    #[test]
+    fn csv_copy_quotes_per_rfc_4180_and_tells_null_from_empty() {
+        let (columns, row) = tricky_row();
+        assert_eq!(
+            format_row(CopyFormat::Csv, &columns, &row).unwrap(),
+            "id,null,word,empty,messy,id\r\n7,,NULL,\"\",\"a,\"\"b\"\" | *c*\r\nd\te\",0.5"
+        );
+    }
+
+    #[test]
+    fn markdown_copy_escapes_pipes_markup_and_line_breaks() {
+        let (columns, row) = tricky_row();
+        assert_eq!(
+            format_row(CopyFormat::Markdown, &columns, &row).unwrap(),
+            "| id | null | word | empty | messy | id |\n\
+             | --- | --- | --- | --- | --- | --- |\n\
+             | 7 | *NULL* | NULL |  | a,\"b\" \\| \\*c\\*<br>d\te | 0.5 |"
+        );
+        assert_eq!(markdown_text("*NULL*"), "\\*NULL\\*");
+        assert_eq!(
+            markdown_text("snake_case \\ `x` <br>"),
+            "snake\\_case \\\\ \\`x\\` \\<br>"
+        );
+    }
+
+    #[test]
+    fn copy_as_uses_the_row_of_the_selected_cell() {
+        let mut grid = grid_with(vec![
+            vec![Value::Int(1), Value::Text("one".into())],
+            vec![Value::Int(2), Value::Null],
+        ]);
+        assert_eq!(grid.selected_row_as(CopyFormat::Json), None);
+        grid.select(Selection::Cell { row: 1, column: 0 });
+        assert_eq!(
+            grid.selected_row_as(CopyFormat::Json).as_deref(),
+            Some(r#"{"id":2,"note":null}"#)
+        );
+        // Ctrl/Cmd+C is unchanged: still just the cell.
+        assert_eq!(grid.selected_text(), Some(("2".into(), "Cell")));
+        grid.select(Selection::Row(0));
+        assert_eq!(
+            grid.selected_row_as(CopyFormat::Csv).as_deref(),
+            Some("id,note\r\n1,one")
+        );
     }
 }
