@@ -48,6 +48,7 @@ pub struct QueryTab {
     pub completion: Option<Menu>,
     pub grid: ResultGrid,
     pub chart: Option<crate::chart::Chart>,
+    pub plan: Option<crate::plan::Plan>,
     pub filters: Filters,
     /// The query whose results the grid shows, if any.
     pub query: Option<QueryId>,
@@ -73,6 +74,7 @@ impl QueryTab {
             completion: None,
             grid: ResultGrid::default(),
             chart: None,
+            plan: None,
             filters: Filters::default(),
             query: None,
             status: QueryStatus::Idle,
@@ -94,6 +96,7 @@ impl QueryTab {
 
     /// Replaces the editor with the contents of a `.sql` file.
     pub fn load_file(&mut self, path: PathBuf, contents: &str) {
+        self.plan = None;
         self.editor = text_editor::Content::with_text(contents);
         self.saved_text = self.editor.text();
         self.crlf = contents.contains("\r\n");
@@ -140,6 +143,7 @@ impl QueryTab {
 
     /// Switches the tab to query `id`, which has just been sent.
     pub fn start(&mut self, id: QueryId) -> Task<Message> {
+        self.plan = None;
         self.chart = None;
         self.exporting = None;
         self.query = Some(id);
@@ -180,6 +184,14 @@ impl QueryTab {
     }
 
     pub fn status_text(&self) -> String {
+        if let Some(plan) = &self.plan {
+            return match &plan.result {
+                None => "Requesting query plan…",
+                Some(Ok(_)) => "Estimated plan · SQL not executed",
+                Some(Err(_)) => "Could not explain query",
+            }
+            .into();
+        }
         match &self.status {
             QueryStatus::Idle => String::from("Ready"),
             QueryStatus::Running { .. } => String::from("Running…"),
@@ -270,8 +282,19 @@ impl QueryTab {
         } else {
             "Ctrl + Enter    /    F5"
         };
+        let explain = ui::action(Icon::Diagram, "Explain", Message::Plan(crate::plan::Action::Open)).style(
+            if self.plan.is_some() {
+                ui::selected
+            } else {
+                ui::quiet
+            },
+        );
         let mut toolbar = row![run, script].align_y(Center).spacing(6);
+        if connected && !self.is_busy() && self.exporting.is_none() {
+            toolbar = toolbar.push(explain);
+        }
         if connected
+            && self.plan.is_none()
             && self.preview_of.is_some()
             && self.exporting.is_none()
             && matches!(self.status, QueryStatus::Ready { .. })
@@ -300,6 +323,14 @@ impl QueryTab {
             .push(ui::tool(toggle.0, toggle.1, Message::ToggleEditor));
         let mut layout = column![container(toolbar).padding([9, 14]).width(Fill), sql_editor].height(Fill);
         if expanded {
+            return completion::overlay(layout.into(), self.completion.as_ref());
+        }
+        if let Some(plan) = &self.plan {
+            layout = layout.push(
+                container(plan.view())
+                    .height(iced::Length::FillPortion(3))
+                    .width(Fill),
+            );
             return completion::overlay(layout.into(), self.completion.as_ref());
         }
 

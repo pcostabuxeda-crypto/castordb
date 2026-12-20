@@ -181,7 +181,22 @@ impl Palette {
                     "Esc",
                     Message::Chart(crate::chart::Action::Close),
                 );
+            } else if tab.plan.is_some() {
+                command(
+                    "Close query plan",
+                    Icon::Close,
+                    "Esc",
+                    Message::Plan(crate::plan::Action::Close),
+                );
             } else {
+                if connected && !tab.is_busy() && tab.exporting.is_none() {
+                    command(
+                        "Explain query plan",
+                        Icon::Diagram,
+                        "SQL",
+                        Message::Plan(crate::plan::Action::Open),
+                    );
+                }
                 if tab.grid.visible_count() > 0 && !tab.is_busy() {
                     command(
                         "Chart query results",

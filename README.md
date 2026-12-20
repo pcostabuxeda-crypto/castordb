@@ -139,6 +139,33 @@ Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the stateme
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
+### Visual query plans (unreleased)
+
+Select one statement or put the cursor inside it and choose **Explain** beside
+**Run**. For example, try this query on the sample database.
+
+```sql
+SELECT c.name, c.country,
+       (SELECT COUNT(*) FROM orders o
+        WHERE o.customer_id = c.id) AS orders
+FROM customers c
+WHERE c.country = 'Ireland'
+ORDER BY orders DESC
+LIMIT 10;
+```
+
+Expand a branch to see its child operations. Teal keys mark index access.
+Orange tables mark scans, which can be a good choice for small tables.
+PostgreSQL also shows estimated row counts and relative costs in planner units.
+Press **Esc** or **Close plan** to return to the previous results.
+
+CastorDB requests an estimated plan without running the statement. It uses
+`EXPLAIN QUERY PLAN` on SQLite and `EXPLAIN (FORMAT JSON)` on PostgreSQL.
+Select a single `SELECT`, `WITH`, `VALUES`, `INSERT`, `UPDATE` or `DELETE` statement
+without adding your own `EXPLAIN` options.
+
+![A customer scan and an indexed lookup of orders in the sample database](docs/assets/workspace-plan.png)
+
 ### Multiple connections (unreleased)
 
 With a database connected, click **+** beside **Connections** in the explorer.

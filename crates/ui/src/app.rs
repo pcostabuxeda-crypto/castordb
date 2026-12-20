@@ -37,6 +37,7 @@ use crate::filters::{Action, Filters};
 use crate::grid::Selection;
 use crate::history::{self, History, HistoryFile, HistoryStore, Outcome};
 use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWizard};
+use crate::plan::{self, Plan};
 use crate::profiles::{self, Profile, ProfileStore};
 use crate::query_tab::QueryTab;
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
@@ -121,6 +122,7 @@ pub enum Message {
     EditorAction(text_editor::Action),
     Complete(Completion),
     Run(RunScope),
+    Plan(plan::Action),
     Cancel,
 
     Filter(Action),
@@ -458,6 +460,25 @@ impl App {
                 }
                 Task::none()
             }
+            Message::Plan(plan::Action::Open) => self.explain(),
+            Message::Plan(plan::Action::Close) | Message::Cancel
+                if !self.home && self.tab().plan.is_some() =>
+            {
+                self.tab_mut().plan = None;
+                self.tab().grid.restore_scroll()
+            }
+            Message::Plan(plan::Action::Toggle(index)) => {
+                if let Some(plan) = &mut self.tab_mut().plan {
+                    plan.toggle(index);
+                }
+                Task::none()
+            }
+            Message::Plan(plan::Action::Close) => Task::none(),
+            Message::Chart(_) | Message::Filter(_) | Message::CopyCell | Message::CopyRowAs(_)
+                if self.tab().plan.is_some() =>
+            {
+                Task::none()
+            }
             Message::Chart(crate::chart::Action::Open) => {
                 let tab = self.tab_mut();
                 if !tab.is_busy() {
@@ -739,10 +760,11 @@ impl App {
                     Edit::{Backspace, Delete, Insert},
                 };
                 let automatic = matches!(action, Edit(Insert(_) | Backspace | Delete));
-                if matches!(action, text_editor::Action::Edit(_)) {
+                let edit = matches!(action, text_editor::Action::Edit(_));
+                if edit {
+                    self.tab_mut().plan = None;
                     self.tab_mut().detach_preview();
                 }
-                let edit = matches!(action, text_editor::Action::Edit(_));
                 self.tab_mut().editor.perform(action);
                 if edit {
                     self.tab_mut().refresh_dirty();
@@ -1035,8 +1057,21 @@ impl App {
             Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected
         ) {
             self.diagram = None;
+            for tab in &mut self.tabs {
+                tab.plan = None;
+            }
         }
         match event {
+            Event::Explained { id, result } => {
+                if let Some(plan) = self
+                    .tabs
+                    .iter_mut()
+                    .filter_map(|tab| tab.plan.as_mut())
+                    .find(|plan| plan.id == id)
+                {
+                    plan.result = Some(result);
+                }
+            }
             Event::SchemaLoaded { id, result } => {
                 if let Some(diagram) = self.diagram.as_mut().filter(|d| d.id == id) {
                     diagram.loaded(result);
@@ -1598,6 +1633,39 @@ impl App {
         }
     }
 
+    fn explain(&mut self) -> Task<Message> {
+        let tab = self.tab();
+        if self.home
+            || self.import.is_some()
+            || self.pending_close.is_some()
+            || self.pending_edit.is_some()
+            || tab.plan.as_ref().is_some_and(|plan| plan.result.is_none())
+            || tab.is_busy()
+            || tab.exporting.is_some()
+            || tab.chart.is_some()
+            || !matches!(self.connection, ConnectionState::Connected { .. })
+        {
+            return Task::none();
+        }
+        let Some(sql) = editor::sql_to_run(
+            &tab.editor.text(),
+            tab.editor.selection(),
+            editor::cursor_offset(&tab.editor),
+            RunScope::Current,
+        ) else {
+            self.notice = Some("Select a statement or place the cursor in a query to explain.".into());
+            return Task::none();
+        };
+        let id = self.next_query_id;
+        self.next_query_id += 1;
+        if self.send(Request::Explain { id, sql }) {
+            self.notice = None;
+            self.editor_expanded = false;
+            self.tab_mut().plan = Some(Plan::loading(id));
+        }
+        Task::none()
+    }
+
     fn execute(&mut self, scope: RunScope) -> Task<Message> {
         let tab = self.tab();
         let text = tab.editor.text();
@@ -2134,6 +2202,75 @@ mod tests {
 
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn late_plan_events_cannot_replace_a_new_plan_or_a_different_tab() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        app.tab_mut().plan = Some(Plan::loading(42));
+        let _ = app.update(Message::NewTab);
+        let reply = |id| {
+            Message::Engine(Event::Explained {
+                id,
+                result: Err("No such table".into()),
+            })
+        };
+        let _ = app.update(reply(41));
+        assert!(app.tabs[0].plan.as_ref().is_some_and(|p| p.result.is_none()));
+        let _ = app.update(reply(42));
+        assert!(app.tab().plan.is_none());
+        assert!(matches!(
+            app.tabs[0].plan.as_ref().and_then(|p| p.result.as_ref()),
+            Some(Err(_))
+        ));
+        let _ = app.update(Message::SelectTab(0));
+        let _ = app.update(Message::EditorAction(text_editor::Action::Edit(
+            text_editor::Edit::Insert('x'),
+        )));
+        let _ = app.update(reply(42));
+        assert!(app.tab().plan.is_none());
+        app.tab_mut().plan = Some(Plan::loading(43));
+        let _ = app.update(Message::Engine(Event::Disconnected));
+        assert!(app.tab().plan.is_none());
+    }
+
+    #[tokio::test]
+    async fn explain_preserves_the_open_result_cursor_and_history() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("explain.db");
+        std::fs::File::create(&path)?;
+        let (mut app, _) = App::with_startup(Some(Startup::Sqlite(path)));
+        let (handle, mut events) = engine::spawn(1);
+        let _ = app.update(Message::EngineReady(handle));
+        let mut receive = async |app: &mut App| -> Result<(), Box<dyn std::error::Error>> {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+                .await?
+                .ok_or("Engine stopped")?;
+            let _ = app.update(Message::Engine(event));
+            Ok(())
+        };
+        receive(&mut app).await?;
+        app.tab_mut().editor =
+            text_editor::Content::with_text("SELECT 1 UNION ALL SELECT 2; SELECT * FROM missing;");
+        let _ = app.update(Message::Run(RunScope::Current));
+        receive(&mut app).await?;
+        let cursor = app.tab().query;
+        assert!(app.tab().grid.has_more());
+        let _ = app.update(Message::Plan(plan::Action::Open));
+        receive(&mut app).await?;
+        assert!(
+            matches!(app.tab().plan.as_ref().and_then(|p| p.result.as_ref()), Some(Ok(steps)) if !steps.is_empty())
+        );
+        let _ = app.update(Message::Cancel);
+        assert!(app.tab().plan.is_none());
+        assert_eq!(app.tab().query, cursor);
+        assert_eq!(app.history.entries.len(), 1);
+        let _ = app.update(Message::LoadMore);
+        receive(&mut app).await?;
+        assert_eq!(app.tab().grid.row_count(), 2);
+        Ok(())
     }
 
     #[test]

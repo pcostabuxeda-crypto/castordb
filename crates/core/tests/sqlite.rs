@@ -18,6 +18,28 @@ const ROWS: i64 = 1234;
 mod common;
 
 #[tokio::test]
+async fn explain_preserves_rows_and_finds_indexes_and_subqueries() -> Result<(), DbError> {
+    use castordb_core::plan::Access;
+    let fx = fixture().await;
+    let plan = fx
+        .driver
+        .explain("SELECT * FROM people WHERE id = (SELECT max(id) FROM people WHERE name LIKE 'A%')")
+        .await?;
+    assert!(plan.iter().any(|step| step.access == Access::Index));
+    assert!(plan.iter().any(|step| step.depth == 1));
+    let scan = fx.driver.explain("SELECT * FROM people").await?;
+    assert_eq!(scan[0].access, Access::Scan);
+    fx.driver.explain("DELETE FROM people WHERE id = 1").await?;
+    assert!(fx.driver.explain("SELECT 1; DELETE FROM people").await.is_err());
+    let mut cursor = fx
+        .driver
+        .execute("SELECT COUNT(*) FROM people".into(), QueryOptions::new(1));
+    let page = cursor.next_page().await?.ok_or(DbError::NotConnected)?;
+    assert_eq!(page.rows[0][0], Value::Int(ROWS));
+    Ok(())
+}
+
+#[tokio::test]
 async fn diagram_pairs_implicit_composite_keys_and_skips_views() {
     let fx = fixture().await;
     let sql = "CREATE TABLE Parent (a TEXT, b INT, PRIMARY KEY (b,a));

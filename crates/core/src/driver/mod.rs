@@ -36,6 +36,13 @@ pub trait DatabaseDriver: Send + Sync + 'static {
     /// Columns of one table or view, in declaration order.
     async fn list_columns(&self, table: &TableRef) -> Result<Vec<ColumnInfo>, DbError>;
 
+    /// Ask the planner for estimates without running the underlying statement.
+    async fn explain(&self, _sql: &str) -> Result<Vec<crate::plan::Step>, DbError> {
+        Err(DbError::InvalidConfig(
+            "Query plans are unavailable for this driver.".into(),
+        ))
+    }
+
     /// Loads the accessible tables, columns and foreign key pairs in bulk.
     async fn schema(&self) -> Result<crate::schema::Schema, DbError> {
         Err(DbError::InvalidConfig(

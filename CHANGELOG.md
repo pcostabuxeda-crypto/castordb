@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Inspect estimated SQLite and PostgreSQL query plans with **Explain**. Expand
+  branches, distinguish index lookups from scans and return to existing results.
 - Keep multiple database connections open in one window. Each workspace keeps
   its own query tabs, results and explorer while queries run in the background.
 - Search commands, open tabs, tables and views from the command palette with
@@ -22,6 +24,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking (`castordb-core`):** exhaustive engine matches must handle
+  `Request::Explain` and `Event::Explained`.
 - **Breaking (`castordb-core`):** exhaustive engine matches must handle
   `Request::LoadSchema` and `Event::SchemaLoaded`.
 

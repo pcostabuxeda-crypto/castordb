@@ -39,6 +39,10 @@ pub enum Request {
     /// Lists tables again (e.g. after running DDL).
     RefreshTables,
     LoadColumns(TableRef),
+    Explain {
+        id: QueryId,
+        sql: String,
+    },
     LoadSchema {
         id: QueryId,
     },
@@ -84,6 +88,10 @@ pub enum Request {
 
 #[derive(Debug, Clone)]
 pub enum Event {
+    Explained {
+        id: QueryId,
+        result: Result<Arc<[crate::plan::Step]>, String>,
+    },
     SchemaLoaded {
         id: QueryId,
         result: Result<Arc<crate::schema::Schema>, String>,
@@ -261,6 +269,20 @@ impl Engine {
             }
             Request::RefreshTables => self.refresh_tables(),
             Request::LoadColumns(table) => self.load_columns(table),
+            Request::Explain { id, sql } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => driver.explain(&sql).await.map(Arc::from),
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::Explained {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
             Request::LoadSchema { id } => {
                 let driver = self.driver.clone();
                 let events = self.events.clone();

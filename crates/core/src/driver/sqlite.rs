@@ -56,6 +56,19 @@ impl SqliteDriver {
 
 #[async_trait]
 impl DatabaseDriver for SqliteDriver {
+    async fn explain(&self, sql: &str) -> Result<Vec<crate::plan::Step>, DbError> {
+        let command = crate::plan::command(self.kind(), sql)?;
+        let rows = sqlx::query(AssertSqlSafe(command))
+            .persistent(false)
+            .fetch_all(&self.pool)
+            .await?;
+        let mut steps = Vec::with_capacity(rows.len());
+        for row in rows {
+            steps.push((row.try_get(0)?, row.try_get(1)?, row.try_get(3)?));
+        }
+        Ok(crate::plan::sqlite(steps))
+    }
+
     fn kind(&self) -> DriverKind {
         DriverKind::Sqlite
     }

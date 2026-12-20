@@ -46,6 +46,26 @@ fn config(url: &str) -> PostgresConfig {
 }
 
 #[tokio::test]
+async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbError> {
+    use castordb_core::plan::Access;
+    let Some(url) = pg_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_explain").await;
+    let plan = driver
+        .explain("SELECT * FROM castor_explain.people WHERE id = 1")
+        .await?;
+    assert!(plan.iter().any(|step| step.access == Access::Index));
+    assert!(plan[0].cost.is_some() && plan[0].rows.is_some());
+    driver.explain("DELETE FROM castor_explain.people").await?;
+    assert!(driver
+        .explain("SELECT 1; DELETE FROM castor_explain.people")
+        .await
+        .is_err());
+    let pages = run_all(&driver, "SELECT COUNT(*) FROM castor_explain.people", 10).await?;
+    assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
+    Ok(())
+}
+
+#[tokio::test]
 async fn diagram_distinguishes_cross_schema_and_self_references() {
     let url = require_pg!();
     let driver = fixture(&url, "castor_diagram").await;

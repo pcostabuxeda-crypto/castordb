@@ -79,6 +79,25 @@ impl PostgresDriver {
 
 #[async_trait]
 impl DatabaseDriver for PostgresDriver {
+    async fn explain(&self, sql: &str) -> Result<Vec<crate::plan::Step>, DbError> {
+        let command = crate::plan::command(self.kind(), sql)?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION READ ONLY").execute(&mut *tx).await?;
+        sqlx::query("SET LOCAL statement_timeout = '15s'")
+            .execute(&mut *tx)
+            .await?;
+        let row = sqlx::query(AssertSqlSafe(command))
+            .persistent(false)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        let raw = row.try_get_raw(0)?;
+        let bytes = raw
+            .as_bytes()
+            .map_err(|_| DbError::Internal("Missing PostgreSQL query plan.".into()))?;
+        crate::plan::postgres(bytes)
+    }
+
     fn kind(&self) -> DriverKind {
         DriverKind::Postgres
     }
