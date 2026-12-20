@@ -10,6 +10,7 @@ use crate::error::DbError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DriverKind {
     Sqlite,
+    DuckDb,
     Postgres,
     MySql,
     SqlServer,
@@ -19,6 +20,7 @@ impl fmt::Display for DriverKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Sqlite => "SQLite",
+            Self::DuckDb => "DuckDB",
             Self::Postgres => "PostgreSQL",
             Self::MySql => "MySQL",
             Self::SqlServer => "SQL Server",
@@ -34,6 +36,10 @@ pub enum ConnectionConfig {
     Sqlite {
         path: PathBuf,
     },
+    /// An existing local file or a private `:memory:` database.
+    DuckDb {
+        path: PathBuf,
+    },
     Postgres(PostgresConfig),
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
@@ -43,6 +49,7 @@ impl ConnectionConfig {
     pub fn kind(&self) -> DriverKind {
         match self {
             Self::Sqlite { .. } => DriverKind::Sqlite,
+            Self::DuckDb { .. } => DriverKind::DuckDb,
             Self::Postgres(_) => DriverKind::Postgres,
             Self::MySql(_) => DriverKind::MySql,
             Self::SqlServer(_) => DriverKind::SqlServer,

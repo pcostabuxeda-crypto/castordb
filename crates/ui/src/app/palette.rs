@@ -164,6 +164,14 @@ impl Palette {
         let connected = matches!(app.connection, ConnectionState::Connected { .. });
         command("New query tab", Icon::Plus, "Ctrl+T", Message::NewTab);
         command("Open SQL file", Icon::Folder, "Ctrl+O", Message::OpenSqlFile);
+        if !connected {
+            command(
+                "Start DuckDB in memory",
+                Icon::Database,
+                "Temporary",
+                Message::DuckDbMemory,
+            );
+        }
         if connected {
             command(
                 "Show schema diagram",

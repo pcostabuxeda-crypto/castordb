@@ -69,12 +69,12 @@ impl ColumnType {
             (DriverKind::SqlServer, Self::Boolean) => "BIT",
             (DriverKind::SqlServer, Self::Date) => "DATE",
             (DriverKind::SqlServer, Self::DateTime) => "DATETIME2",
-            (DriverKind::Postgres, Self::Text) => "text",
-            (DriverKind::Postgres, Self::Integer) => "bigint",
-            (DriverKind::Postgres, Self::Decimal) => "double precision",
-            (DriverKind::Postgres, Self::Boolean) => "boolean",
-            (DriverKind::Postgres, Self::Date) => "date",
-            (DriverKind::Postgres, Self::DateTime) => "timestamp",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::Text) => "text",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::Integer) => "bigint",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::Decimal) => "double precision",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::Boolean) => "boolean",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::Date) => "date",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::DateTime) => "timestamp",
         }
     }
 

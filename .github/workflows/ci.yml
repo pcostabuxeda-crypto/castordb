@@ -20,6 +20,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Each bundled DuckDB C++ translation unit can use substantial memory.
+  CARGO_BUILD_JOBS: 3
   # Linux libraries for the windowing (winit), keyboard and keychain (D-Bus) stacks.
   LINUX_PACKAGES: >-
     pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev

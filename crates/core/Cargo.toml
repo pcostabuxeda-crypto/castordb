@@ -12,6 +12,7 @@ name = "castordb_core"
 [dependencies]
 async-trait.workspace = true
 csv.workspace = true
+duckdb.workspace = true
 futures-util.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

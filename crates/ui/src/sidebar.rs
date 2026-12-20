@@ -187,6 +187,7 @@ impl<'a> SidebarView<'a> {
                 let id = profile.id.as_str();
                 let kind = match profile.kind() {
                     DriverKind::Sqlite => "SQLite",
+                    DriverKind::DuckDb => "DuckDB",
                     DriverKind::Postgres => "PostgreSQL",
                     DriverKind::MySql => "MySQL",
                     DriverKind::SqlServer => "SQL Server",

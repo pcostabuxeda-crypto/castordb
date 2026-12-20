@@ -47,6 +47,9 @@ pub struct Profile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Target {
+    DuckDb {
+        path: PathBuf,
+    },
     Sqlite {
         path: PathBuf,
     },
@@ -90,6 +93,7 @@ impl Profile {
     pub fn kind(&self) -> DriverKind {
         match self.target {
             Target::Sqlite { .. } => DriverKind::Sqlite,
+            Target::DuckDb { .. } => DriverKind::DuckDb,
             Target::Postgres { .. } => DriverKind::Postgres,
             Target::Mysql { .. } => DriverKind::MySql,
             Target::Sqlserver { .. } => DriverKind::SqlServer,
@@ -99,7 +103,7 @@ impl Profile {
     /// Short, password-free description shown under the name.
     pub fn detail(&self) -> String {
         match &self.target {
-            Target::Sqlite { path } => path
+            Target::Sqlite { path } | Target::DuckDb { path } => path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string()),
@@ -130,6 +134,7 @@ impl Profile {
     pub fn to_config(&self, password: Option<String>) -> ConnectionConfig {
         match &self.target {
             Target::Sqlite { path } => ConnectionConfig::Sqlite { path: path.clone() },
+            Target::DuckDb { path } => ConnectionConfig::DuckDb { path: path.clone() },
             Target::Postgres {
                 host,
                 port,

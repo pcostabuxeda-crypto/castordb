@@ -106,6 +106,28 @@ async fn render_safety() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "generates README images in target/readme"]
+async fn render_duckdb() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    app.notice = None;
+    capture(&app, &mut renderer, "home")?;
+    let _ = app.update(Message::Form(FormMessage::Kind(
+        castordb_core::DriverKind::DuckDb,
+    )));
+    capture(&app, &mut renderer, "duckdb-form")?;
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    let _ = app.update(Message::DuckDbMemory);
+    receive(&mut app, &mut events).await?;
+    query(&mut app,"SELECT i AS id, [i, i * 2] AS samples,\n       (i * 1.25)::DECIMAL(10, 2) AS amount\nFROM range(1, 21) AS t(i);");
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "duckdb")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
 async fn render_readme() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await

@@ -57,9 +57,10 @@ pub enum Message {
     Engine(Event),
 
     Form(FormMessage),
-    BrowseSqlite,
+    BrowseLocal,
     OpenFile,
     FilePicked(Option<PathBuf>),
+    DuckDbMemory,
     NewPostgres,
     NewMySql,
     NewSqlServer,
@@ -69,7 +70,7 @@ pub enum Message {
     FilterTables(String),
     Chart(crate::chart::Action),
     ChartSaved(Result<Option<String>, String>),
-    SqliteFilePicked(Option<PathBuf>),
+    LocalFilePicked(Option<PathBuf>),
     Connect,
     OpenSample,
     FileDropped(PathBuf),
@@ -214,7 +215,7 @@ pub struct App {
 /// `castordb sqlserver://user@host/db`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Startup {
-    Sqlite(PathBuf),
+    Local(PathBuf),
     Postgres(PostgresConfig),
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
@@ -236,7 +237,7 @@ impl Startup {
                 .map(Self::SqlServer)
                 .map_err(|error| error.to_string())
         } else {
-            Ok(Self::Sqlite(PathBuf::from(argument)))
+            Ok(Self::Local(PathBuf::from(argument)))
         }
     }
 }
@@ -377,13 +378,14 @@ impl App {
                     | Message::ProfileConnect(_)
                     | Message::ProfileEdit(_)
                     | Message::NewProfile
+                    | Message::DuckDbMemory
                     | Message::NewPostgres
                     | Message::NewMySql
                     | Message::NewSqlServer
                     | Message::OpenSample
                     | Message::FileDropped(_)
                     | Message::FilePicked(_)
-                    | Message::SqliteFilePicked(_)
+                    | Message::LocalFilePicked(_)
                     | Message::Disconnect
             )
         {
@@ -401,7 +403,7 @@ impl App {
                 | Message::SqlFileLoaded(..)
                 | Message::FilePicked(_)
                 | Message::SqlFilePicked(_)
-                | Message::SqliteFilePicked(_)
+                | Message::LocalFilePicked(_)
                 | Message::Import(_) => self.pending_run = None,
                 Message::Engine(_)
                 | Message::ChartSaved(_)
@@ -435,7 +437,7 @@ impl App {
                 | Message::ExportPathPicked(..)
                 | Message::FilePicked(_)
                 | Message::SqlFilePicked(_)
-                | Message::SqliteFilePicked(_)
+                | Message::LocalFilePicked(_)
                 | Message::SavePathPicked(..)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 _ => return Task::none(),
@@ -545,7 +547,7 @@ impl App {
             Message::EngineReady(handle) => {
                 self.engine = Some(handle);
                 match self.startup.take() {
-                    Some(Startup::Sqlite(path)) => self.open_sqlite_file(path),
+                    Some(Startup::Local(path)) => self.open_local_file(path),
                     Some(Startup::Postgres(config)) => {
                         self.form = ConnectionForm::from_postgres(config);
                         self.connect()
@@ -565,7 +567,9 @@ impl App {
             Message::FileDropped(path) if import_wizard::is_csv_file(&path) => {
                 self.import_action(ImportAction::FilePicked(Some(path)))
             }
-            Message::FileDropped(path) => self.open_sqlite_file(path),
+            Message::FileDropped(path) if data_reader(&path).is_some() => self.open_data_file(path),
+            Message::FileDropped(path) => self.open_local_file(path),
+            Message::DuckDbMemory => self.open_local_file(":memory:".into()),
             Message::Home => {
                 self.home = true;
                 Task::none()
@@ -654,8 +658,8 @@ impl App {
                 self.pending_delete = None;
                 Task::none()
             }
-            Message::OpenFile => Task::perform(pick_sqlite_file(), Message::FilePicked),
-            Message::FilePicked(Some(path)) => self.open_sqlite_file(path),
+            Message::OpenFile => Task::perform(pick_local_file(), Message::FilePicked),
+            Message::FilePicked(Some(path)) => self.open_local_file(path),
             Message::FilePicked(None) => Task::none(),
             Message::OpenSample => self.open_sample(),
             Message::OpenTable(index) => self.open_table(index),
@@ -733,12 +737,15 @@ impl App {
                 }
                 Task::none()
             }
-            Message::BrowseSqlite => Task::perform(pick_sqlite_file(), Message::SqliteFilePicked),
-            Message::SqliteFilePicked(Some(path)) => {
-                self.form.sqlite_path = path.display().to_string();
+            Message::BrowseLocal => Task::perform(pick_local_file(), Message::LocalFilePicked),
+            Message::LocalFilePicked(Some(path)) => {
+                if let Some(kind) = local_driver(&path) {
+                    self.form.kind = kind;
+                }
+                self.form.local_path = path.display().to_string();
                 Task::none()
             }
-            Message::SqliteFilePicked(None) => Task::none(),
+            Message::LocalFilePicked(None) => Task::none(),
             Message::Connect => self.connect(),
             Message::StoredPasswordLoaded(Ok(password)) => {
                 if password.is_none() {
@@ -1408,9 +1415,40 @@ impl App {
         Task::none()
     }
 
-    /// Connects to a SQLite file given on the command line or dropped on the window.
-    fn open_sqlite_file(&mut self, path: PathBuf) -> Task<Message> {
-        self.form = ConnectionForm::from_sqlite_path(path);
+    /// Never execute dropped data paths, and keep the SQL tab independent of the source file.
+    fn open_data_file(&mut self, path: PathBuf) -> Task<Message> {
+        let Some(reader) = data_reader(&path) else {
+            return Task::none();
+        };
+        let Some(path) = path.to_str() else {
+            self.notice = Some("The file path must be valid UTF-8.".into());
+            return Task::none();
+        };
+        let connect = match self.connection {
+            ConnectionState::Disconnected => self.open_local_file(":memory:".into()),
+            ConnectionState::Connected {
+                kind: castordb_core::DriverKind::DuckDb,
+                ..
+            } if !self.safety.read_only => Task::none(),
+            _ => {
+                self.notice = Some("Open a writable DuckDB workspace to query local files.".into());
+                return Task::none();
+            }
+        };
+        let mut tab = QueryTab::new(self.next_tab_number);
+        self.next_tab_number += 1;
+        tab.editor = text_editor::Content::with_text(&format!(
+            "SELECT * FROM {reader}('{}') LIMIT 1000;",
+            path.replace('\'', "''")
+        ));
+        self.tabs.push(tab);
+        Task::batch([connect, self.select_tab(self.tabs.len() - 1)])
+    }
+
+    /// Connect to a local file or a private DuckDB session.
+    fn open_local_file(&mut self, path: PathBuf) -> Task<Message> {
+        let kind = local_driver(&path).unwrap_or(castordb_core::DriverKind::Sqlite);
+        self.form = ConnectionForm::from_local_path(path, kind);
         self.connect()
     }
 
@@ -2632,7 +2670,7 @@ fn sample_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", "CastorDB").map(|dirs| dirs.data_dir().join(SAMPLE_FILE_NAME))
 }
 
-/// A file dropped on the window: `.sql` opens in a tab, anything else as a SQLite database.
+/// A file dropped on the window: `.sql` opens in a tab, data files are handled by extension.
 fn dropped_file(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     match event {
         iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
@@ -2698,9 +2736,34 @@ async fn pick_sql_save_path(file_name: String) -> Option<PathBuf> {
         .map(|file| file.path().to_path_buf())
 }
 
-async fn pick_sqlite_file() -> Option<PathBuf> {
+fn local_driver(path: &std::path::Path) -> Option<castordb_core::DriverKind> {
+    use castordb_core::DriverKind;
+    if path == std::path::Path::new(":memory:") {
+        return Some(DriverKind::DuckDb);
+    }
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "duckdb" | "ddb" => Some(DriverKind::DuckDb),
+        "db" | "sqlite" | "sqlite3" | "db3" => Some(DriverKind::Sqlite),
+        _ => None,
+    }
+}
+
+fn data_reader(path: &std::path::Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "parquet" | "pq" => Some("read_parquet"),
+        "json" | "jsonl" | "ndjson" => Some("read_json_auto"),
+        _ => None,
+    }
+}
+
+async fn pick_local_file() -> Option<PathBuf> {
     rfd::AsyncFileDialog::new()
-        .set_title("Open SQLite database")
+        .set_title("Open local database")
+        .add_filter(
+            "SQLite or DuckDB",
+            &["db", "sqlite", "sqlite3", "db3", "duckdb", "ddb"],
+        )
+        .add_filter("DuckDB database", &["duckdb", "ddb"])
         .add_filter("SQLite database", &["db", "sqlite", "sqlite3", "db3"])
         .add_filter("All files", &["*"])
         .pick_file()
@@ -2927,7 +2990,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("explain.db");
         std::fs::File::create(&path)?;
-        let (mut app, _) = App::with_startup(Some(Startup::Sqlite(path)));
+        let (mut app, _) = App::with_startup(Some(Startup::Local(path)));
         let (handle, mut events) = engine::spawn(1);
         let _ = app.update(Message::EngineReady(handle));
         let mut receive = async |app: &mut App| -> Result<(), Box<dyn std::error::Error>> {
@@ -3354,7 +3417,7 @@ mod startup_tests {
     fn command_line_argument_is_a_file_or_a_postgres_url() {
         assert_eq!(
             Startup::parse(OsStr::new("data/shop.db")),
-            Ok(Startup::Sqlite(PathBuf::from("data/shop.db")))
+            Ok(Startup::Local(PathBuf::from("data/shop.db")))
         );
         let Ok(Startup::Postgres(config)) =
             Startup::parse(OsStr::new("postgresql://me:pw@db.local:6543/app?sslmode=require"))
@@ -3433,9 +3496,70 @@ mod startup_tests {
         let _ = app.update(Message::FileDropped(PathBuf::from("C:/data/shop.sqlite")));
         assert_eq!(app.form.kind, castordb_core::DriverKind::Sqlite);
         assert_eq!(
-            app.form.sqlite_path,
+            app.form.local_path,
             PathBuf::from("C:/data/shop.sqlite").display().to_string()
         );
+    }
+
+    #[test]
+    fn duckdb_file_drop_profile_and_data_preview() {
+        use castordb_core::DriverKind;
+        for path in ["test.DUCKDB", "test.ddb", ":memory:"] {
+            let (mut app, _) = App::with_startup(None);
+            let _ = app.update(Message::FileDropped(path.into()));
+            assert_eq!(app.form.kind, DriverKind::DuckDb);
+            app.form.save_password = true;
+            let profile = app.form.to_profile("local".into()).unwrap();
+            assert!(!profile.save_password);
+            let saved = toml::to_string(&profile).unwrap();
+            let form = ConnectionForm::from_profile(&toml::from_str(&saved).unwrap());
+            assert_eq!(form.local_path, path);
+            assert!(!form.needs_stored_password());
+            assert_eq!(
+                form.to_config(None).unwrap(),
+                castordb_core::ConnectionConfig::DuckDb { path: path.into() }
+            );
+        }
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::FileDropped("O'Brien.parquet".into()));
+        assert_eq!(
+            app.tab().editor.text(),
+            "SELECT * FROM read_parquet('O''Brien.parquet') LIMIT 1000;"
+        );
+        assert!(app.tab().file.is_none() && app.tab().query.is_none());
+        assert_eq!(app.form.local_path, ":memory:");
+    }
+
+    #[tokio::test]
+    async fn home_opens_duckdb_and_runs_a_query() -> Result<(), Box<dyn std::error::Error>> {
+        let (mut app, _) = App::with_startup(None);
+        let (handle, mut events) = engine::spawn(10);
+        let _ = app.update(Message::EngineReady(handle));
+        let _ = app.update(Message::DuckDbMemory);
+        let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await?
+            .ok_or("Engine stopped")?;
+        let _ = app.update(Message::Engine(event));
+        assert!(
+            matches!(
+                app.connection,
+                ConnectionState::Connected {
+                    kind: castordb_core::DriverKind::DuckDb,
+                    ..
+                }
+            ),
+            "{:?}",
+            app.notice
+        );
+        assert!(!app.home);
+        app.tab_mut().editor = text_editor::Content::with_text("SELECT * FROM range(3)");
+        let _ = app.update(Message::Run(RunScope::All));
+        let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await?
+            .ok_or("Engine stopped")?;
+        let _ = app.update(Message::Engine(event));
+        assert_eq!(app.tab().grid.visible_count(), 3);
+        Ok(())
     }
 
     fn tab_titles(app: &App) -> Vec<&str> {
