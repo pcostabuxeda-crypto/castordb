@@ -172,6 +172,14 @@ impl Palette {
                 Message::DuckDbMemory,
             );
         }
+        if super::data_files::available(&app.connection, app.safety.read_only) {
+            command(
+                "Explore data files",
+                Icon::Folder,
+                "DuckDB",
+                Message::DataFiles(super::data_files::Action::Open),
+            );
+        }
         if connected {
             command(
                 "Show schema diagram",
