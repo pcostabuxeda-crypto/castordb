@@ -1,0 +1,233 @@
+use super::{label, Action, Command, Comparison, Difference, Kind, Source, State};
+use crate::design::{self as ui, Icon};
+use iced::widget::{
+    button, column, container, pick_list, row, scrollable, space, text, text_input, Column, Row,
+};
+use iced::{Center, Color, Element, Fill, Length, Padding};
+
+fn cmd(command: Command) -> Action {
+    Action::Compare(command)
+}
+
+fn color(kind: Kind) -> Color {
+    match kind {
+        Kind::Added => ui::ACCENT,
+        Kind::Removed => ui::RED,
+        Kind::Changed => ui::ORANGE,
+    }
+}
+
+fn control(icon: Icon, title: &'static str, action: Command) -> iced::widget::Button<'static, Action> {
+    button(
+        row![icon.draw(16.0, ui::SOFT), text(title).size(13)]
+            .spacing(7)
+            .align_y(Center),
+    )
+    .padding([7, 10])
+    .style(ui::secondary)
+    .on_press(cmd(action))
+}
+
+fn divider() -> Element<'static, Action> {
+    container(space())
+        .width(Fill)
+        .height(1)
+        .style(ui::surface(ui::LINE))
+        .into()
+}
+
+fn info(message: &str, color: Color) -> Element<'_, Action> {
+    container(text(message).size(15).color(color).center())
+        .padding(24)
+        .center(Fill)
+        .into()
+}
+
+impl Comparison {
+    pub(in super::super) fn view(&self, sources: Vec<Source>) -> Element<'_, Action> {
+        let title = row![
+            Icon::Columns.draw(21.0, ui::ACCENT),
+            text("Schema comparison").font(ui::BOLD).size(19),
+            container(text("Read only").color(ui::ACCENT).size(12))
+                .style(ui::frame(ui::TINT, ui::TINT))
+                .padding([4, 8]),
+            space().width(Fill),
+            control(Icon::Refresh, "Refresh", Command::Refresh),
+            control(Icon::Download, "Export JSON", Command::Export).on_press_maybe(
+                (matches!(self.state, State::Ready(_)) && !self.saving).then_some(cmd(Command::Export))
+            ),
+            control(Icon::Close, "Close", Command::Close).style(ui::quiet)
+        ]
+        .spacing(10)
+        .align_y(Center);
+        let source = |side: usize, title: &'static str| {
+            column![
+                ui::heading(title),
+                pick_list(sources.clone(), Some(self.pair[side].clone()), move |s| cmd(
+                    Command::Select(side, s.id)
+                ))
+                .width(Fill)
+                .text_size(14)
+                .padding(10)
+            ]
+            .spacing(7)
+            .width(Fill)
+        };
+        let direction = row![
+            source(0, "BASELINE"),
+            container(control(Icon::Swap, "Swap", Command::Swap).style(ui::quiet))
+                .padding(Padding::default().top(20)),
+            source(1, "TARGET")
+        ]
+        .spacing(12)
+        .align_y(Center);
+        let mut top = column![title, direction].spacing(18);
+        if self.pair[0].kind != self.pair[1].kind {
+            top = top.push(
+                text("SQLite main is matched to PostgreSQL public. Types are compared as declared.")
+                    .size(13)
+                    .color(ui::ORANGE),
+            );
+        }
+        let body = match &self.state {
+            State::Loading(_) => info("Reading both schemas…", ui::SOFT),
+            State::Computing => info("Comparing tables and columns…", ui::SOFT),
+            State::Failed(reason) => info(reason, ui::RED),
+            State::Ready(report) if report.is_empty() => info(
+                "No differences in the visible tables, columns or key references.",
+                ui::ACCENT,
+            ),
+            State::Ready(report) => self.results(report),
+        };
+        let footer = self
+            .notice
+            .as_deref()
+            .unwrap_or("Only visible schema metadata is compared. Export includes all differences.");
+        column![
+            container(top)
+                .padding([18, 24])
+                .width(Fill)
+                .style(ui::surface(ui::PANEL)),
+            divider(),
+            body,
+            divider(),
+            container(text(footer).size(12).color(ui::SOFT))
+                .padding([9, 24])
+                .width(Fill)
+                .style(ui::surface(ui::PANEL))
+        ]
+        .height(Fill)
+        .into()
+    }
+
+    fn results<'a>(&'a self, report: &'a [Difference]) -> Element<'a, Action> {
+        let mut filters = Row::new().spacing(6).align_y(Center);
+        for kind in [None, Some(Kind::Added), Some(Kind::Removed), Some(Kind::Changed)] {
+            let count = kind.map_or(report.len(), |k| report.iter().filter(|d| d.kind() == k).count());
+            let title = format!("{}  {count}", kind.map(label).unwrap_or("All"));
+            filters = filters.push(
+                button(text(title).size(13).color(kind.map(color).unwrap_or(ui::TEXT)))
+                    .style(if self.filter == kind {
+                        ui::selected
+                    } else {
+                        ui::quiet
+                    })
+                    .padding([7, 10])
+                    .on_press(cmd(Command::Filter(kind))),
+            );
+        }
+        let search = text_input("Find a table or column", &self.search)
+            .on_input(|s| cmd(Command::Search(s)))
+            .style(ui::input)
+            .size(13)
+            .padding(9)
+            .width(Fill);
+        let toolbar = row![filters, space().width(18), search].align_y(Center);
+        let headings = row![
+            ui::heading("CHANGE").width(104),
+            ui::heading("OBJECT").width(Length::FillPortion(3)),
+            ui::heading("BASELINE").width(Length::FillPortion(4)),
+            ui::heading("TARGET").width(Length::FillPortion(4)),
+        ]
+        .spacing(14);
+        let mut rows = Column::new().width(Fill);
+        let mut matches = self.matches(report).peekable();
+        if matches.peek().is_none() {
+            rows = rows.push(
+                container(
+                    text("No differences match these filters.")
+                        .size(14)
+                        .color(ui::MUTED),
+                )
+                .padding(24),
+            );
+        }
+        for d in matches.by_ref().take(self.limit) {
+            rows = rows.push(change(d)).push(divider());
+        }
+        if matches.next().is_some() {
+            rows = rows.push(
+                container(
+                    button(text("Show more").size(13))
+                        .style(ui::secondary)
+                        .padding([7, 10])
+                        .on_press(cmd(Command::More)),
+                )
+                .padding(12),
+            );
+        }
+        column![
+            container(toolbar).padding([14, 24]).width(Fill),
+            container(headings)
+                .width(Fill)
+                .padding([12, 24])
+                .style(ui::surface(ui::RAISED)),
+            scrollable(rows).height(Fill)
+        ]
+        .height(Fill)
+        .into()
+    }
+
+    pub(super) fn matches<'a>(&self, report: &'a [Difference]) -> impl Iterator<Item = &'a Difference> {
+        let query = self.search.trim().to_lowercase();
+        let kind = self.filter;
+        report.iter().filter(move |d| {
+            kind.is_none_or(|k| d.kind() == k)
+                && (query.is_empty()
+                    || d.table.to_lowercase().contains(&query)
+                    || d.column
+                        .as_ref()
+                        .is_some_and(|c| c.to_lowercase().contains(&query)))
+        })
+    }
+}
+
+fn change(d: &Difference) -> Element<'_, Action> {
+    let tint = color(d.kind());
+    let tag = container(text(label(d.kind())).font(ui::BOLD).size(12).color(tint))
+        .style(ui::frame(tint.scale_alpha(0.10), tint.scale_alpha(0.25)))
+        .padding([4, 9]);
+    let object = column![
+        text(&d.table).font(ui::BOLD).size(14).color(ui::TEXT),
+        text(d.column.as_deref().unwrap_or("Entire table"))
+            .size(13)
+            .color(ui::MUTED),
+    ]
+    .spacing(4)
+    .width(Length::FillPortion(3));
+    let line = row![
+        container(tag).width(104),
+        object,
+        text(d.before.as_deref().unwrap_or("—"))
+            .size(13)
+            .color(if d.before.is_some() { ui::SOFT } else { ui::MUTED })
+            .width(Length::FillPortion(4)),
+        text(d.after.as_deref().unwrap_or("—"))
+            .size(13)
+            .color(if d.after.is_some() { ui::TEXT } else { ui::MUTED })
+            .width(Length::FillPortion(4))
+    ]
+    .align_y(Center)
+    .spacing(14);
+    container(line).padding([6, 24]).width(Fill).into()
+}

@@ -17,6 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Excel and other spreadsheets, with or without headers.
 - Right-click result cells, row numbers and headers for copy, inspect, profile
   and column layout actions.
+- Compare visible table and column definitions across two connected workspaces.
+  Filter additions, removals and changes, swap sides and export a JSON report.
 - Inspect estimated SQLite and PostgreSQL query plans with **Explain**. Expand
   branches, distinguish index lookups from scans and return to existing results.
 - Profile a result column from the inspector: rows analyzed, distinct values,

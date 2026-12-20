@@ -3,6 +3,8 @@
 use crate::{ColumnInfo, DriverKind, TableRef};
 use std::collections::HashMap;
 
+pub mod compare;
+
 #[derive(Debug, Default)]
 pub struct Schema {
     pub tables: Vec<Entity>,
