@@ -570,7 +570,7 @@ async fn drive_grid_with_window_events() -> Result<()> {
     driver.release(&mut app, left);
     assert!(header_x(&mut driver, &app, "status")? < header_x(&mut driver, &app, "customer_id")?);
 
-    // Shift extends a rectangle from the anchor; Ctrl adds one more cell.
+    // Shift extends a rectangle from the anchor; Ctrl (Cmd on macOS) adds one more cell.
     let id = header_x(&mut driver, &app, "id")?;
     let ordered = header_x(&mut driver, &app, "ordered_at")?;
     let customer = header_x(&mut driver, &app, "customer_id")?;
@@ -584,7 +584,7 @@ async fn drive_grid_with_window_events() -> Result<()> {
     modifiers(&mut driver, &mut app, keyboard::Modifiers::SHIFT);
     click(&mut driver, &mut app, iced::Point::new(ordered, row(2.0)), left);
     assert_eq!(app.tab().grid.selected_cell_count(), 12);
-    modifiers(&mut driver, &mut app, keyboard::Modifiers::CTRL);
+    modifiers(&mut driver, &mut app, keyboard::Modifiers::COMMAND);
     click(&mut driver, &mut app, iced::Point::new(customer, row(5.0)), left);
     modifiers(&mut driver, &mut app, keyboard::Modifiers::empty());
     assert_eq!(app.tab().grid.selected_cell_count(), 13);
