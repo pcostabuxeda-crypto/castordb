@@ -108,6 +108,7 @@ pub const KEYWORDS: &[&str] = &[
     "GROUP",
     "HAVING",
     "IF",
+    "IGNORE",
     "ILIKE",
     "IN",
     "INDEX",
@@ -332,6 +333,9 @@ pub fn tokenize(text: &str, state: &mut LexState) -> Vec<Token> {
                         *state = LexState::DoubleQuoted;
                     }
                     (TokenKind::QuotedIdentifier, end)
+                } else if c == '`' {
+                    // SQLite (and MySQL) also quote identifiers with backticks.
+                    (TokenKind::QuotedIdentifier, scan_quoted(text, pos + 1, '`').0)
                 } else if c == '$' {
                     lex_dollar(text, pos, state)
                 } else if c.is_ascii_digit() || (c == '.' && next_is_digit(rest)) {
@@ -556,6 +560,15 @@ mod tests {
                 ("=", Operator),
                 ("'it''s'", String),
                 ("-- done", Comment),
+            ]
+        );
+        assert_eq!(
+            kinds("select `order id` from t"),
+            [
+                ("select", Keyword),
+                ("`order id`", QuotedIdentifier),
+                ("from", Keyword),
+                ("t", Identifier),
             ]
         );
         assert_eq!(
