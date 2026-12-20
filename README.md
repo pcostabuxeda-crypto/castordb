@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  Browse SQLite, PostgreSQL and MySQL, run queries and export results on Windows, macOS and Linux.
+  Browse SQLite, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux.
 </p>
 
 <p align="center">
@@ -77,8 +77,10 @@ with your OS and the step that failed. Please use sample data only.
 
 ## Features
 
-- **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL
-  or MySQL and MariaDB, paste a URL or enter the host, port, database, user, password and SSL mode.
+- **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
+  MySQL, MariaDB or SQL Server, paste a URL or enter the host, port, database, user, password and SSL mode.
+  SQL Server connections use a SQL Server login; Windows authentication and named
+  instances (`host\instance`) are not supported, so give the instance's port.
 - **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
@@ -91,7 +93,7 @@ with your OS and the step that failed. Please use sample data only.
   column names and types.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
-  Cancelling stops the row stream and requests server-side cancellation on PostgreSQL and MySQL.
+  Cancelling stops the row stream and requests server-side cancellation on PostgreSQL, MySQL and SQL Server.
 - **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
   cells. A tinted background and italics distinguish `NULL` from text.
 - **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
@@ -106,7 +108,7 @@ Version 0.3.0 does not support SSH tunnels, advanced SSL certificate settings, t
 
 ### Workspace
 
-The [Home tab](docs/assets/workspace-home.png) opens SQLite, PostgreSQL, MySQL, the sample database
+The [Home tab](docs/assets/workspace-home.png) opens SQLite, PostgreSQL, MySQL, SQL Server, the sample database
 or a new SQL tab. Filter tables and views in the explorer, toggle the
 sidebar with **Ctrl/Cmd+B** and show or hide results with **Ctrl/Cmd+J**.
 
@@ -128,7 +130,7 @@ original JSON and **Copy** always copies the original value. Large or deeply nes
 documents open as plain text. Drag a header divider to resize a column, or double-click
 the divider to restore automatic widths.
 
-**Edit a table preview.** Open a SQLite, PostgreSQL or MySQL table with a primary key in the
+**Edit a table preview.** Open a SQLite, PostgreSQL, MySQL or SQL Server table with a primary key in the
 explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.png).
 Use **Add row** or **Delete row** to stage inserts or deletions. **Revert** resets a field
 and **Undo** reverses a pending row change. On inserts, **Default** leaves the column out
@@ -204,12 +206,12 @@ LIMIT 10;
 
 Expand a branch to see its child operations. Teal keys mark index access.
 Orange tables mark scans, which can be a good choice for small tables.
-PostgreSQL and MySQL also show estimated row counts and costs in planner units.
+PostgreSQL, MySQL and SQL Server also show estimated row counts and costs in planner units.
 Press **Esc** or **Close plan** to return to the previous results.
 
 CastorDB requests an estimated plan without running the statement. It uses
-`EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN (FORMAT JSON)` on PostgreSQL and
-`EXPLAIN FORMAT=JSON` on MySQL.
+`EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN (FORMAT JSON)` on PostgreSQL,
+`EXPLAIN FORMAT=JSON` on MySQL and `SET SHOWPLAN_ALL ON` on SQL Server.
 Select a single `SELECT`, `WITH`, `VALUES`, `INSERT`, `UPDATE` or `DELETE` statement
 without adding your own `EXPLAIN` options.
 
@@ -256,6 +258,8 @@ PostgreSQL and MySQL also accept `SHOW` and `TABLE`. Browsing and exports stay a
 CastorDB disables grid edits and CSV imports, opens SQLite files read-only with
 [`query_only`](https://www.sqlite.org/pragma.html#pragma_query_only) enabled and
 runs PostgreSQL and MySQL queries in [read-only transactions](https://www.postgresql.org/docs/17/sql-set-transaction.html).
+SQL Server has no read-only session, so CastorDB asks the server to compile the
+query first, runs it only if it is a single `SELECT` and rolls its transaction back.
 
 On writable connections, the editor asks before running SQL containing operations
 such as `DELETE`, `UPDATE`, `DROP` or `TRUNCATE`. Cancel with **Esc**. This warning
@@ -288,7 +292,7 @@ PostgreSQL `public` and types keep their native names.
 
 ### Schema diagram
 
-Open **Schema diagram** in Explorer with a SQLite, PostgreSQL or MySQL connection.
+Open **Schema diagram** in Explorer with any connection.
 Find a table by name or click its card to highlight foreign keys. Drag cards to
 rearrange them, drag the background to pan, and scroll to zoom. **Export SVG**
 saves the full layout, including tables outside the viewport. The diagram
@@ -371,7 +375,8 @@ cargo run --release --locked -p castordb-ui
 ```
 
 The executable is in `target/release/`. You can also launch it with a SQLite file or a
-PostgreSQL or MySQL URL, for example `castordb shop.db` or `castordb mysql://localhost/shop`.
+PostgreSQL, MySQL or SQL Server URL, for example `castordb shop.db` or
+`castordb sqlserver://sa@localhost/shop`.
 
 ## Contributing
 
@@ -408,6 +413,7 @@ crates/
       driver/sqlite.rs     SQLite driver
       driver/postgres.rs   PostgreSQL driver
       driver/mysql.rs      MySQL and MariaDB driver
+      driver/sqlserver.rs  SQL Server driver (TDS via tiberius)
       query.rs             QueryCursor (paged, cancellable) + generic row pump
       export.rs            streaming CSV, JSON and JSON Lines export
       import.rs            CSV sniffing, preview and transactional import
@@ -418,6 +424,7 @@ crates/
     tests/import.rs        CSV import into SQLite: types, mapping, rollback
     tests/postgres.rs      end-to-end tests (PostgreSQL, opt-in)
     tests/mysql.rs         end-to-end tests (MySQL and MariaDB, opt-in)
+    tests/sqlserver.rs     end-to-end tests (SQL Server, opt-in)
     tests/sample.rs        sample database content and integrity
   ui/                      castordb-ui: Iced front-end, binary `castordb`
     src/
@@ -455,6 +462,14 @@ MySQL tests skip when `CASTORDB_MYSQL_URL` is unset. They also run against Maria
 docker run -d --name castordb-mysql -e MYSQL_ROOT_PASSWORD=castordb -e MYSQL_DATABASE=castordb_test \
     -p 127.0.0.1:53306:3306 mysql:8
 CASTORDB_MYSQL_URL=mysql://root:castordb@127.0.0.1:53306/castordb_test cargo test --workspace --locked
+```
+
+SQL Server tests skip when `CASTORDB_MSSQL_URL` is unset:
+
+```sh
+docker run -d --name castordb-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Castor_db1 \
+    -p 127.0.0.1:51433:1433 mcr.microsoft.com/mssql/server:2022-latest
+CASTORDB_MSSQL_URL=sqlserver://sa:Castor_db1@127.0.0.1:51433/master cargo test --workspace --locked
 ```
 
 The optional keychain test uses your real OS credential store. Run it explicitly with

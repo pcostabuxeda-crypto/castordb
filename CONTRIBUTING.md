@@ -207,6 +207,7 @@ them to be green before merging:
 | Test (Linux / Windows / macOS) | `cargo test --workspace --locked` on each OS |
 | PostgreSQL | the PostgreSQL tests against a PostgreSQL 17 service |
 | MySQL | the MySQL tests against a MySQL 8 service |
+| SQL Server | the SQL Server tests against a SQL Server 2022 service |
 | MSRV (Rust 1.94) | `cargo check` with the minimum supported Rust version (`rust-version` in `Cargo.toml`) |
 
 Run the same commands locally before pushing:
@@ -232,6 +233,15 @@ with `mariadb:10.6`. The account needs `CREATE DATABASE`, because each test uses
 docker run -d --name castordb-mysql -e MYSQL_ROOT_PASSWORD=castordb -e MYSQL_DATABASE=castordb_test \
     -p 127.0.0.1:53306:3306 mysql:8
 CASTORDB_MYSQL_URL=mysql://root:castordb@127.0.0.1:53306/castordb_test cargo test --workspace
+```
+
+Changes that touch SQL Server code must also pass the SQL Server tests. The login needs
+`CREATE DATABASE`, because each test uses its own database:
+
+```sh
+docker run -d --name castordb-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Castor_db1 \
+    -p 127.0.0.1:51433:1433 mcr.microsoft.com/mssql/server:2022-latest
+CASTORDB_MSSQL_URL=sqlserver://sa:Castor_db1@127.0.0.1:51433/master cargo test --workspace
 ```
 
 UI changes must be tried in the running app (`cargo run -p castordb-ui`) and described in the PR,
