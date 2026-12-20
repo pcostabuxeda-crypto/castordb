@@ -139,6 +139,21 @@ Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the stateme
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
 
+### Column profile (unreleased)
+
+Select a cell, open the inspector and choose **Profile column** to summarize that
+column. The panel shows how many rows were analyzed, distinct values, the share of
+NULLs and a completeness bar. It also charts the eight most frequent values with
+counts and percentages, and adds minimum, maximum and mean for numbers, or minimum,
+maximum and mean length for text. Numbers stored as text, like PostgreSQL `numeric`,
+count as numbers.
+
+The profile uses the rows loaded in the grid, after any search or filter, and says
+when more rows are available. Use **Load more** to include them. Click a cell in
+another column to profile it instead, or choose **Value** to go back to the cell.
+
+![Order value bands profiled in the inspector: 500 rows, 8 distinct values and 20% NULL](docs/assets/workspace-profile.png)
+
 ### Multiple connections (unreleased)
 
 With a database connected, click **+** beside **Connections** in the explorer.

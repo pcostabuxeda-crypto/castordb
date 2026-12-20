@@ -249,6 +249,42 @@ ORDER BY units DESC;";
     draw(desktop.view(), &mut renderer, "connections")
 }
 
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_profile() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(
+        &mut app,
+        "-- Order value bands, without cancelled orders
+SELECT o.id, o.status, t.total,
+       CASE WHEN o.status <> 'cancelled'
+            THEN CAST(t.total / 250 AS INTEGER) * 250 END AS value_band
+FROM orders AS o
+JOIN order_totals AS t ON t.order_id = o.id
+ORDER BY o.id;",
+    );
+    receive(&mut app, &mut events).await?;
+    assert!(app.tab().grid.has_more());
+    let _ = app.update(Message::GridSelect(Selection::Cell { row: 2, column: 3 }));
+    let _ = app.update(Message::OpenInspector);
+    let _ = app.update(Message::InspectorProfile(true));
+    let profile = app.tab().grid.column_profile().ok_or("Missing profile")?;
+    assert_eq!((profile.rows, profile.nulls), (PAGE_SIZE, PAGE_SIZE / 5));
+    app.notice = None;
+    capture(&app, &mut renderer, "profile")
+}
+
 fn query(app: &mut App, sql: &str) {
     app.tab_mut().editor = text_editor::Content::with_text(sql);
     app.tab_mut()
