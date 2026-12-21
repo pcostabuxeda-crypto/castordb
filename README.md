@@ -93,6 +93,8 @@ with your OS and the step that failed. Please use sample data only.
 - **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
+- **[SQL snippets](#sql-snippets)** (unreleased). Save queries in folders, search your
+  library and fill in reusable templates with **Ctrl/Cmd+Shift+K**.
 - **Work with SQL files.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
   Save with **Ctrl/Cmd+S**. A dot on the tab marks unsaved changes, and closing the tab or window asks
   before discarding them. Line endings are kept.
@@ -170,6 +172,33 @@ Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the stateme
 **Commit changes** to apply them in one transaction. If a row has changed since you loaded
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
+
+### SQL snippets
+
+Open **SQL snippets** in the sidebar, the command palette or with **Ctrl/Cmd+Shift+K**.
+Choose **New** to write a template or **From editor** to start with the selection
+or the whole query. Give it a name, an optional description and a folder. Search
+matches these fields and the SQL itself. The built-in examples cover all five
+drivers. Choose **Save a copy** to customize one.
+
+Try **Count rows by category** with the sample SQLite database. Enter `category`
+for `column` and `products` for `table`. Use **Tab** or **Shift+Tab** to move
+between inputs. Review the preview, then press **Enter**
+in the last field or click **Insert into editor**. This replaces the selection
+or inserts at the cursor. **Ctrl/Cmd+Z** undoes the insertion in one step.
+From Home, insertion opens a new tab. You choose when to run the SQL.
+
+Use `{{name}}` anywhere in a template. Variable names are case-sensitive and use
+letters A–Z, digits and underscores. Repeating a name reuses its value. Substitution
+is literal, so include quotes where needed and review SQL from other people carefully.
+Filled values stay out of the library, though running the query can add them to history.
+
+Saved snippets live in plain text in `snippets.json` in the CastorDB data directory,
+shared by all workspaces. Keep credentials and sensitive data out of snippets.
+**Export JSON** includes only your saved snippets. **Import JSON** skips identical
+copies and stops the entire import if a name in the same folder has different content.
+
+![SQL snippet library showing variables and a query preview](docs/assets/workspace-snippets.png)
 
 ### Find and replace
 
@@ -373,6 +402,7 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 | Action | Keys |
 | --- | --- |
 | Search commands, tabs and database objects | **Ctrl+Shift+P** |
+| Open SQL snippets | **Ctrl+Shift+K** |
 | Find a table or view | **Ctrl+P** |
 | Open or close a query tab | **Ctrl+T** / **Ctrl+W** |
 | Open a `.sql` file | **Ctrl+O** |

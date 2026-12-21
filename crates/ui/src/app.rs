@@ -9,6 +9,7 @@ pub(crate) mod data_files;
 mod palette;
 #[cfg(test)]
 mod screenshots;
+pub(crate) mod snippets;
 mod workspaces;
 pub use palette::shortcut as palette_shortcut;
 pub use workspaces::Desktop;
@@ -50,6 +51,7 @@ const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Snippets(snippets::Action),
     DataFiles(data_files::Action),
     Palette(palette::Action),
     Diagram(diagram::Action),
@@ -182,6 +184,7 @@ pub struct App {
     safety: crate::safety::Safety,
     pending_run: Option<PendingRun>,
     palette: Option<palette::Palette>,
+    snippets: Option<snippets::Library>,
     diagram: Option<Diagram>,
     files: data_files::Browser,
     editing: Option<Editing>,
@@ -306,6 +309,7 @@ impl App {
     ) -> Self {
         Self {
             palette: None,
+            snippets: None,
             diagram: None,
             files: Default::default(),
             editing: None,
@@ -357,6 +361,8 @@ impl App {
             window::close_requests().map(Message::CloseWindow),
             if self.palette.is_some() {
                 event::listen_with(palette::navigation)
+            } else if self.snippets.is_some() {
+                event::listen_with(snippets::navigation)
             } else {
                 keyboard::listen().filter_map(global_shortcut)
             },
@@ -378,6 +384,32 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        if self.snippets.is_some() {
+            match message {
+                Message::Cancel => return self.snippet_action(snippets::Action::Close),
+                Message::CloseWindow(id) => {
+                    let task = self.snippet_action(snippets::Action::Close);
+                    return if self.snippets.is_some() {
+                        task
+                    } else {
+                        self.request_close_all(CloseTarget::Window(id))
+                    };
+                }
+                Message::Snippets(_)
+                | Message::Engine(_)
+                | Message::EngineReady(_)
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::SavePathPicked(..)
+                | Message::ExportPathPicked(..)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                _ => return Task::none(),
+            }
+        }
         // Keep the form and credential lookup bound to one connection attempt.
         if matches!(self.connection, ConnectionState::Connecting)
             && matches!(
@@ -539,6 +571,7 @@ impl App {
         }
         match message {
             Message::DataFiles(action) => self.file_action(action),
+            Message::Snippets(action) => self.snippet_action(action),
             Message::Palette(action) => self.palette_action(action),
             Message::Cancel if !self.home && self.tab().grid.menu_open() => {
                 self.tab_mut().grid.close_menu();
@@ -2389,6 +2422,9 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if let Some(library) = &self.snippets {
+            return library.view();
+        }
         if self.files.open {
             return self.files.view();
         }
@@ -2711,6 +2747,7 @@ pub fn file_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<Messag
     }
     // With Shift held the key may arrive as "S".
     match character.to_ascii_lowercase().as_str() {
+        "k" if modifiers.shift() && !modifiers.alt() => Some(snippets::open()),
         "o" if !modifiers.shift() => Some(Message::OpenSqlFile),
         "s" if modifiers.shift() => Some(Message::SaveFileAs),
         "s" => Some(Message::SaveFile),
