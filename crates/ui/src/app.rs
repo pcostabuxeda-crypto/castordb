@@ -135,6 +135,7 @@ pub enum Message {
     },
 
     EditorAction(text_editor::Action),
+    Lines(editor::LineAction),
     Undo,
     Redo,
     Format(formatting::Action),
@@ -1008,12 +1009,23 @@ impl App {
             } => self.on_file_saved(tab, path, text, result),
 
             Message::Complete(action) => self.complete(action),
-            Message::Undo | Message::Redo | Message::Format(formatting::Action::Run) | Message::Find(_)
+            Message::Undo
+            | Message::Redo
+            | Message::Lines(_)
+            | Message::Format(formatting::Action::Run)
+            | Message::Find(_)
                 if self.home =>
             {
                 Task::none()
             }
             Message::Find(action) => self.find(action),
+            Message::Lines(action) => {
+                let tab = self.tab_mut();
+                if action.apply(&mut tab.editor, &mut tab.undo) {
+                    self.editor_replaced();
+                }
+                iced::widget::operation::focus("sql-editor")
+            }
             Message::Undo | Message::Redo => {
                 let tab = self.tab_mut();
                 let changed = if matches!(message, Message::Undo) {
@@ -2091,7 +2103,7 @@ impl App {
         Task::none()
     }
 
-    /// After undo, redo or a format replaced the editor text.
+    /// Refresh derived state after a command replaced editor text.
     fn editor_replaced(&mut self) {
         let tab = self.tab_mut();
         tab.plan = None;
@@ -3103,6 +3115,23 @@ mod tests {
         // Esc closes the bar when no query is running.
         let _ = app.update(Message::Cancel);
         assert!(app.tab().find.is_none());
+    }
+
+    #[test]
+    fn line_actions_are_local_undoable_and_ignore_home() {
+        let (mut app, _) = App::with_startup(None);
+        app.tab_mut()
+            .load_file("sample.sql".into(), "SELECT 1;\r\nSELECT 2;");
+        let _ = app.update(Message::Lines(editor::LineAction::Comment));
+        assert!(!app.tab().dirty);
+        let _ = app.update(Message::SelectTab(0));
+        let _ = app.update(Message::Lines(editor::LineAction::Comment));
+        assert_eq!(app.tab().file_contents(), "-- SELECT 1;\r\nSELECT 2;");
+        assert!(app.tab().dirty && app.tab().query.is_none());
+        let _ = app.update(Message::Undo);
+        assert!(!app.tab().dirty);
+        let _ = app.update(Message::Redo);
+        assert!(app.tab().dirty && app.tab().query.is_none());
     }
 
     #[test]
