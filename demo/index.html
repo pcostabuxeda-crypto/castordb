@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CastorDB in 30 seconds — SQL client demo</title>
+  <meta name="description" content="Watch CastorDB open a sample SQLite database with 810,500 rows, format SQL, review a DELETE query and explore diagrams and charts.">
+  <link rel="canonical" href="https://www.castordb.dev/demo/">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+  <meta property="og:type" content="video.other">
+  <meta property="og:site_name" content="CastorDB">
+  <meta property="og:title" content="CastorDB in 30 seconds">
+  <meta property="og:description" content="Watch CastorDB open a sample SQLite database with 810,500 rows, format SQL, review a DELETE query and explore diagrams and charts.">
+  <meta property="og:url" content="https://www.castordb.dev/demo/">
+  <meta property="og:image" content="https://www.castordb.dev/assets/castordb-demo-poster.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="720">
+  <meta property="og:image:alt" content="CastorDB's welcome screen with the sample SQLite database">
+  <meta property="og:video" content="https://www.castordb.dev/assets/castordb-demo.mp4">
+  <meta property="og:video:type" content="video/mp4">
+  <meta property="og:video:width" content="1920">
+  <meta property="og:video:height" content="1080">
+  <meta property="video:duration" content="30">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "VideoObject",
+    "@id": "https://www.castordb.dev/demo/#video",
+    "mainEntityOfPage": "https://www.castordb.dev/demo/",
+    "name": "CastorDB in 30 seconds",
+    "description": "Watch CastorDB open a sample SQLite database with 810,500 rows, format SQL, review a DELETE query and explore diagrams and charts.",
+    "thumbnailUrl": "https://www.castordb.dev/assets/castordb-demo-poster.jpg",
+    "uploadDate": "2026-12-20T17:25:55+01:00",
+    "duration": "PT30.4S",
+    "contentUrl": "https://www.castordb.dev/assets/castordb-demo.mp4",
+    "encodingFormat": "video/mp4",
+    "inLanguage": "en",
+    "publisher": {
+      "@type": "Organization",
+      "name": "CastorDB",
+      "url": "https://www.castordb.dev/",
+      "logo": "https://www.castordb.dev/assets/logo-512.png"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --brand: #086961;
+      --ink: #1d2b2a;
+      --border: #cde5da;
+      color: var(--ink);
+      background: #eefaf4;
+      font: 100%/1.55 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body, h1, h2, p, ol { margin: 0; }
+    header { border-bottom: 1px solid var(--border); }
+    nav, .logo, .info { display: flex; align-items: center; gap: .6rem; }
+    nav, .info { justify-content: space-between; flex-wrap: wrap; }
+    nav { max-width: 72rem; margin: auto; padding: .8rem 1rem; }
+    a { color: var(--brand); font-weight: 600; text-underline-offset: .22em; }
+    a:hover { text-decoration-thickness: 2px; }
+    :focus-visible { outline: 3px solid #b45217; outline-offset: 4px; }
+    .logo { font-size: 1.15rem; font-weight: 750; letter-spacing: -.04em; text-decoration: none; }
+    .logo b { color: var(--ink); }
+    .download {
+      padding: .55rem 1rem;
+      background: var(--brand);
+      color: white;
+      font-size: .9rem;
+      border-radius: .65rem;
+      text-decoration: none;
+    }
+    .download:hover { background: #065650; }
+    main { width: min(60rem, 100% - 2rem); margin: clamp(1.2rem, 4vh, 3rem) auto 4rem; }
+    h1 { font-size: clamp(1.7rem, 4vw, 2.45rem); letter-spacing: -.045em; line-height: 1.15; }
+    video {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 70vh;
+      aspect-ratio: 16/9;
+      background: #061315;
+      border-radius: 1rem;
+      margin: 1.2rem auto 1rem;
+      box-shadow: 0 12px 32px #06443c1c;
+    }
+    .info { font-size: .89rem; color: #42605a; }
+    section { margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+    h2 { font-size: 1.3rem; letter-spacing: -.03em; margin-bottom: .75rem; }
+    ol { list-style: none; padding: 0; }
+    li { display: flex; gap: 1rem; padding: .5rem 0; align-items: baseline; }
+    time, button { font: 600 .9rem/1.5 ui-monospace, monospace; color: var(--brand); }
+    button {
+      background: white;
+      border: 1px solid var(--border);
+      padding: .25rem .55rem;
+      border-radius: .4rem;
+      cursor: pointer;
+    }
+    button:hover { color: white; background: var(--brand); }
+    section p { margin-top: 1.5rem; }
+    @media (max-width: 35rem) {
+      nav { padding: .65rem 1rem; }
+      .download { padding: .5rem .75rem; }
+      video { margin-top: 1rem; border-radius: .65rem; }
+      li { gap: .7rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <nav aria-label="Main">
+      <a href="/" class="logo">
+        <img src="/assets/favicon.svg" alt="" width="32" height="32">
+        <span><b>Castor</b>DB</span>
+      </a>
+      <a class="download" href="/#download">Download CastorDB</a>
+    </nav>
+  </header>
+  <main>
+    <h1 id="title">CastorDB in 30 seconds</h1>
+    <video id="video" aria-labelledby="title" aria-describedby="description" controls playsinline
+           width="1920" height="1080" preload="metadata" poster="/assets/castordb-demo-poster.jpg">
+      <source src="/assets/castordb-demo.mp4" type="video/mp4">
+      <track kind="captions" src="/assets/castordb-demo.en.vtt" srclang="en" label="English">
+      <a href="/assets/castordb-demo.mp4">Open the MP4 video</a>
+    </video>
+    <div class="info">
+      <span>English audio and captions · <time datetime="2026-12-20">December 20, 2026</time></span>
+      <a href="/assets/castordb-demo.mp4" download>Download video (2.8 MB)</a>
+    </div>
+    <p id="description" style="margin-top: 1rem">Watch CastorDB open a sample SQLite database with 810,500 rows, format SQL, review a DELETE query and explore diagrams and charts.</p>
+    <section aria-labelledby="transcript">
+      <h2 id="transcript">Video transcript</h2>
+      <ol>
+        <li><time datetime="PT0S">0:00</time> I got tired of heavy database apps, so I built my own.</li>
+        <li><time datetime="PT4.2S">0:04</time> CastorDB opens a sample database with over 800,000 rows in one click.</li>
+        <li><time datetime="PT9.9S">0:09</time> It’s written in pure Rust. No Electron. So scrolling stays smooth.</li>
+        <li><time datetime="PT14.9S">0:14</time> Paste messy SQL, press Format, and it’s clean.</li>
+        <li><time datetime="PT18.6S">0:18</time> Dangerous queries ask before they run. No more accidents.</li>
+        <li><time datetime="PT22.8S">0:22</time> Schema diagrams and charts are built in.</li>
+        <li><time datetime="PT25.9S">0:25</time> CastorDB is free and open source. Link in my bio.</li>
+      </ol>
+      <p><a href="/#download">Try the sample database in CastorDB</a></p>
+    </section>
+  </main>
+  <script>
+    // Leave the transcript readable even when scripting is disabled.
+    const video = document.querySelector('video');
+    document.querySelectorAll('li time').forEach(time => {
+      const seconds = Number(time.dateTime.slice(2, -1));
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = time.textContent;
+      button.setAttribute('aria-label', 'Play from ' + time.textContent);
+      button.addEventListener('click', () => {
+        video.currentTime = seconds;
+        video.scrollIntoView({ block: 'nearest' });
+        video.focus({ preventScroll: true });
+        video.play().catch(() => video.focus());
+      });
+      time.replaceWith(button);
+    });
+  </script>
+</body>
+</html>
