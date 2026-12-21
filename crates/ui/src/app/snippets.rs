@@ -25,7 +25,7 @@ pub struct Snippet {
     sql: String,
 }
 
-fn sensitive(value: &str) -> bool {
+pub(super) fn sensitive(value: &str) -> bool {
     // Connection strings and comments can also contain spaced assignments.
     let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
     !history::embedded_secrets(&compact.replace("='", "=")).is_empty() || !history::redact(value).1.is_empty()

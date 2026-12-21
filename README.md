@@ -112,6 +112,8 @@ memory on the same machine.
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
 - **[SQL snippets](#sql-snippets)** (unreleased). Save queries in folders, search your
   library and fill in reusable templates with **Ctrl/Cmd+Shift+K**.
+- **[Session restore](#session-restore)** (unreleased). Recover SQL tabs and unsaved drafts
+  across workspaces after a restart or unexpected exit.
 - **Work with SQL files.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
   Save with **Ctrl/Cmd+S**. A dot on the tab marks unsaved changes, and closing the tab or window asks
   before discarding them. Line endings are kept.
@@ -199,6 +201,27 @@ Choose [**Review SQL**](docs/assets/workspace-review.png) to inspect the stateme
 **Commit changes** to apply them in one transaction. If a row has changed since you loaded
 it, the batch rolls back. Exit and reload the table to see the latest data. Views and
 custom SQL results are read-only, as are existing primary keys, binary and multiline cells.
+
+### Session restore
+
+On **Home**, turn on **Restore SQL tabs and drafts on startup**, or search the command
+palette for **Enable session restore**. It is off by default. When you quit with unsaved
+changes, choose **Keep drafts and quit** or **Review tabs** to save or discard them individually.
+Turning the option off deletes the recovery copy and leaves your SQL files open.
+
+CastorDB checks for changes every three seconds and saves again on exit. On the next
+normal launch, workspaces reopen disconnected with the same tab order, active tab, cursor
+positions and sidebar state. SQL files reload from disk. If a file changed or disappeared,
+its unsaved draft opens separately. No queries run automatically. Launching with a database
+file or URL on the command line leaves the saved session alone.
+
+The local recovery file (`session.bin`, up to 16 MiB) is encrypted with a key stored in
+the OS keychain. Connection settings and results stay out of the copy. Drafts that match
+common password or URL patterns are skipped. Detection cannot identify every secret,
+so keep sensitive values out of the editor. Save important work to a file, especially
+if the keychain is unavailable or CastorDB reports a recovery error.
+
+![Session restore enabled on the Home tab](docs/assets/workspace-session.png)
 
 ### SQL snippets
 

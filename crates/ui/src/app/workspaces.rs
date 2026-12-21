@@ -4,6 +4,7 @@ use iced::futures::StreamExt;
 use iced::widget::column;
 
 mod compare;
+mod session;
 pub(super) use compare::Command;
 
 #[cfg(test)]
@@ -47,10 +48,12 @@ pub struct Desktop {
     active: usize,
     next_id: Id,
     comparison: Option<compare::Comparison>,
+    session: session::Session,
 }
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    Session(session::Command),
     Compare(Command),
     Current(Message),
     Scoped(Id, Message),
@@ -62,7 +65,12 @@ pub enum Action {
 impl Desktop {
     pub fn new() -> (Self, Task<Action>) {
         let (app, load) = App::new();
-        (Self::from_app(app), load.map(|m| Action::Scoped(1, m)))
+        let mut desktop = Self::from_app(app);
+        let restore = desktop.load_session();
+        (
+            desktop,
+            Task::batch([restore, load.map(|m| Action::Scoped(1, m))]),
+        )
     }
 
     pub(super) fn from_app(app: App) -> Self {
@@ -71,6 +79,7 @@ impl Desktop {
             active: 0,
             next_id: 2,
             comparison: None,
+            session: session::Session::default(),
         }
     }
 
@@ -98,7 +107,10 @@ impl Desktop {
                 engine_events().map(move |message| Action::Scoped(id, message))
             })
         });
-        Subscription::batch(engines.chain([self.current().app.subscription().map(Action::Current)]))
+        Subscription::batch(engines.chain([
+            self.current().app.subscription().map(Action::Current),
+            self.session.subscription(),
+        ]))
     }
 
     // The active App owns the only live history and profile list. Lend them to
@@ -127,7 +139,8 @@ impl Desktop {
     }
 
     fn add(&mut self) -> Task<Action> {
-        let app = App::empty(None, self.current().app.store.clone(), History::default(), None);
+        let mut app = App::empty(None, self.current().app.store.clone(), History::default(), None);
+        app.session_enabled = self.current().app.session_enabled;
         self.workspaces.push(Workspace {
             id: self.next_id,
             app,
@@ -136,7 +149,7 @@ impl Desktop {
         self.activate(self.workspaces.len() - 1)
     }
 
-    pub fn update(&mut self, action: Action) -> Task<Action> {
+    fn route(&mut self, action: Action) -> Task<Action> {
         if self.comparison.is_some() {
             match &action {
                 Action::Current(Message::Cancel) => return self.compare(Command::Close),
@@ -264,7 +277,7 @@ impl Desktop {
                         .request_close_all(CloseTarget::Window(window))
                         .map(move |m| Action::Scoped(id, m))
                 } else {
-                    window::close(window)
+                    self.finish_session(window)
                 }
             }
             None => Task::none(),
@@ -272,6 +285,9 @@ impl Desktop {
     }
 
     pub fn view(&self) -> Element<'_, Action> {
+        if let Some(view) = self.session.view() {
+            return view;
+        }
         if let Some(comparison) = &self.comparison {
             return comparison.view(self.sources());
         }
