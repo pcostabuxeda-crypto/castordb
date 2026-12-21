@@ -71,6 +71,7 @@ pub enum Message {
     NewSqlServer,
     Home,
     ToggleSidebar,
+    SetSession(bool),
     ToggleEditor,
     FilterTables(String),
     Chart(crate::chart::Action),
@@ -203,6 +204,7 @@ pub struct App {
     form_open: bool,
     home: bool,
     sidebar_open: bool,
+    session_enabled: Option<bool>,
     editor_expanded: bool,
     filter: String,
     connection: ConnectionState,
@@ -332,6 +334,7 @@ impl App {
             form_open: true,
             home: startup.is_none(),
             sidebar_open: true,
+            session_enabled: None,
             editor_expanded: false,
             filter: String::new(),
             connection: ConnectionState::Disconnected,
@@ -649,6 +652,8 @@ impl App {
                 self.home = true;
                 Task::none()
             }
+            // Commands invoked through the palette return to Desktop.
+            Message::SetSession(_) => Task::done(message),
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
                 Task::none()
@@ -1745,6 +1750,11 @@ impl App {
                 self.closing = None;
                 return self.request_close(index);
             }
+            if self.session_enabled == Some(true) {
+                if let Some(target @ CloseTarget::Window(_)) = self.closing {
+                    return self.request_close_all(target);
+                }
+            }
             return self.close_tab(index);
         }
         Task::none()
@@ -2472,7 +2482,7 @@ impl App {
         let busy = matches!(self.connection, ConnectionState::Connecting);
         let connected = matches!(self.connection, ConnectionState::Connected { .. });
         let content = if self.home {
-            crate::welcome::view(busy)
+            crate::welcome::view(busy, self.session_enabled)
         } else if self.pending_close == Some(self.tab().number) {
             column![
                 self.close_prompt(),
