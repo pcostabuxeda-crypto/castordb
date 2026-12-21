@@ -4,6 +4,9 @@
 use castordb_core::sql::statement_at;
 use iced::widget::text_editor::{Action, Content, Cursor, Edit, LineEnding, Position};
 
+mod lines;
+pub use lines::LineAction;
+
 /// Steps kept per tab; each holds a copy of the editor text.
 const UNDO_LIMIT: usize = 200;
 
