@@ -210,6 +210,29 @@ them to be green before merging:
 | SQL Server | the SQL Server tests against a SQL Server 2022 service |
 | MSRV (Rust 1.94) | `cargo check` with the minimum supported Rust version (`rust-version` in `Cargo.toml`) |
 
+### CI for concurrent pull requests
+
+Open independent PRs from `develop`. Pushing a new revision cancels the previous
+CI run for that PR. Other PRs, branch pushes and manual runs have separate
+concurrency groups. After another PR merges, update a branch that GitHub marks
+as behind and wait for checks on the new commit before merging.
+
+CI restores dependencies from `develop`. Only runs on `develop` save caches, so
+parallel PRs do not each upload a copy of the bundled DuckDB build. A change to
+the toolchain or dependencies can still require a rebuild. A maintainer can
+warm the caches by running **Actions → CI → Run workflow** on `develop`.
+
+The three database jobs run independently on Linux with the same stable Rust
+toolchain and core dependencies. They share the `postgres` cache key, with the
+PostgreSQL job as the only writer. If a job changes toolchain, build flags or
+Cargo features, check whether it still needs the same dependencies. Clippy,
+MSRV and the workspace tests keep separate caches per job and platform.
+
+The workflow also accepts `merge_group` checks if a merge queue is enabled in
+the future. This trigger does not enable automatic merging.
+
+### Local checks
+
 Run the same commands locally before pushing:
 
 ```sh
