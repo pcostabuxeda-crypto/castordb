@@ -463,7 +463,9 @@ impl QueryTab {
                     Message::ToggleInspector,
                 ));
             if let Some(rows) = self.exporting {
-                results = results.push(text(format!("Exporting… {rows} rows")).size(13).color(ui::MUTED));
+                results = results
+                    .push(text(format!("Exporting… {rows} rows")).size(13).color(ui::MUTED))
+                    .push(ui::action(Icon::Stop, "Cancel", Message::CancelExport).style(ui::secondary));
             } else {
                 results = results
                     .push(

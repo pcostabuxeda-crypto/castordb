@@ -167,6 +167,7 @@ pub enum Message {
     CopyRowAs(crate::grid::CopyFormat),
     ExportFormatPicked(ExportFormat),
     Export,
+    CancelExport,
     /// The chosen file and format, for the query that was shown when export started.
     ExportPathPicked(QueryId, ExportFormat, Option<PathBuf>),
 
@@ -1073,6 +1074,10 @@ impl App {
                 self.tab_mut().find = None;
                 Task::none()
             }
+            Message::Cancel if self.tab().exporting.is_some() => {
+                self.cancel_export();
+                Task::none()
+            }
             Message::Cancel => {
                 let tab = self.tab();
                 if let Some(id) = tab.query.filter(|_| tab.is_busy()) {
@@ -1157,6 +1162,10 @@ impl App {
                 Task::none()
             }
             Message::ExportPathPicked(_, _, None) => Task::none(),
+            Message::CancelExport => {
+                self.cancel_export();
+                Task::none()
+            }
             Message::Import(action) => self.import_action(action),
         }
     }
@@ -1496,6 +1505,7 @@ impl App {
                 path,
                 rows_written,
                 cursor_drained,
+                cells_truncated,
             } => {
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.exporting = None;
@@ -1503,7 +1513,19 @@ impl App {
                         tab.grid.mark_complete();
                     }
                 }
-                self.notice = Some(format!("Exported {rows_written} rows to {}", path.display()));
+                let mut notice = format!("Exported {rows_written} rows to {}", path.display());
+                if cells_truncated > 0 {
+                    notice.push_str(&format!(
+                        " ({cells_truncated} cells cut to Excel's 32,767-character limit)"
+                    ));
+                }
+                self.notice = Some(notice);
+            }
+            Event::ExportCancelled { id } => {
+                if let Some(tab) = self.tab_of_query(id) {
+                    tab.exporting = None;
+                }
+                self.notice = Some(String::from("Export cancelled; no file was written"));
             }
             Event::ImportProgress { id, progress } => {
                 if let Some(wizard) = self.import_of(id) {
@@ -2447,6 +2469,14 @@ impl App {
                 tab.exporting = Some(0);
             }
             self.notice = Some(String::from("Exporting…"));
+        }
+    }
+
+    /// Stops the current tab's export, and its query: the export has read part of the cursor.
+    fn cancel_export(&mut self) {
+        let tab = self.tab();
+        if let Some(id) = tab.query.filter(|_| tab.exporting.is_some()) {
+            self.send(Request::Cancel { id });
         }
     }
 
