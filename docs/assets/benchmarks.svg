@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="776" viewBox="0 0 880 776" role="img" aria-label="Startup time, memory and disk size of CastorDB and other database clients">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="956" viewBox="0 0 880 956" role="img" aria-label="Startup time, memory and disk size of CastorDB and other database clients">
 <style>
 text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 13px; fill: #191919; }
 .card { fill: #ffffff; stroke: #d0d7de; }
@@ -88,5 +88,22 @@ text { fill: #efefef; }
 <text class="label" x="20" y="143">Size on disk</text>
 <rect class="m3" x="150" y="131" width="20.5" height="16" rx="4"><title>DB Browser for SQLite: Size on disk 47 MiB</title></rect>
 <text class="value" x="178.5" y="143">47 MiB</text>
+</g>
+<g transform="translate(16,760)">
+<rect class="card" width="848" height="168" rx="10"/>
+<text class="name" x="20" y="28">HeidiSQL</text>
+<text class="muted" x="828" y="28" text-anchor="end">12.23</text>
+<text class="label" x="20" y="59">Startup</text>
+<rect class="m0" x="150" y="47" width="92.9" height="16" rx="4"><title>HeidiSQL: Startup 0.79 s</title></rect>
+<text class="value" x="250.9" y="59">0.79 s</text>
+<text class="label" x="20" y="87">Private memory</text>
+<rect class="m1" x="150" y="75" width="13.3" height="16" rx="4"><title>HeidiSQL: Private memory 27 MiB</title></rect>
+<text class="value" x="171.3" y="87">27 MiB</text>
+<text class="label" x="20" y="115">Working set</text>
+<rect class="m2" x="150" y="103" width="25.5" height="16" rx="4"><title>HeidiSQL: Working set 59 MiB</title></rect>
+<text class="value" x="183.5" y="115">59 MiB</text>
+<text class="label" x="20" y="143">Size on disk</text>
+<rect class="m3" x="150" y="131" width="37.0" height="16" rx="4"><title>HeidiSQL: Size on disk 85 MiB</title></rect>
+<text class="value" x="195.0" y="143">85 MiB</text>
 </g>
 </svg>

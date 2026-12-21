@@ -18,8 +18,8 @@ command after `--`:
 | Beekeeper Studio | `"%LOCALAPPDATA%/Programs/Beekeeper Studio/Beekeeper Studio.exe" {db}` |
 | DB Browser for SQLite | `"C:/Program Files/DB Browser for SQLite/DB Browser for SQLite.exe" {db}` |
 
-HeidiSQL cannot open a SQLite file from its command line. Save a session for the file
-first and pass `-d=<session name>`.
+HeidiSQL cannot open a SQLite file from its command line. Save a SQLite session for the
+file first, then pass `"C:/Program Files/HeidiSQL/heidisql.exe" -d=<session name>`.
 
 The script generates `target/benchmark/orders-1000000.db`, one `orders` table with
 1,000,000 rows (about 75 MB), and passes its path wherever the command says `{db}`. Each
@@ -49,3 +49,4 @@ AMD Ryzen 7 5800X, 32 GB RAM, NVIDIA GeForce RTX 5070, Windows 11 Pro, 2026-12-2
 | DBeaver | 26.3.0 CE | 4.40 s / 4.44 s | 501 MiB | 641 MiB | 197 MiB |
 | Beekeeper Studio | 6.3.5 | 0.61 s / 0.61 s | 1068 MiB | 1209 MiB | 1193 MiB |
 | DB Browser for SQLite | 3.13.1 | 0.71 s / 0.57 s | 29 MiB | 66 MiB | 47 MiB |
+| HeidiSQL | 12.23 | 0.78 s / 0.79 s | 27 MiB | 59 MiB | 85 MiB |

@@ -80,7 +80,7 @@ with your OS and the step that failed. Please use sample data only.
 Each card is one app opening the same 1,000,000-row SQLite file on one Windows 11 machine
 (Ryzen 7 5800X, 32 GB RAM). Each measure keeps its colour across cards, and lower is better.
 
-![Startup time, private memory, working set and size on disk of CastorDB, DBeaver, Beekeeper Studio and DB Browser for SQLite](docs/assets/benchmarks.svg)
+![Startup time, private memory, working set and size on disk of CastorDB, DBeaver, Beekeeper Studio, DB Browser for SQLite and HeidiSQL](docs/assets/benchmarks.svg)
 
 Startup is the time until the app shows its window. Beekeeper Studio, an Electron app,
 shows its window before its content has loaded. Memory is read 10 seconds later and adds
