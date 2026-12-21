@@ -7,8 +7,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Explore local Parquet, CSV and JSON files in a writable DuckDB workspace.
+  Preview rows, analyze column statistics and open a query for selected columns
+  in a new tab without importing the data.
+- Open existing DuckDB files and start private in-memory sessions. Query local
+  Parquet, JSON and CSV files, inspect schemas and plans, edit keyed tables
+  and export paged results. Drop Parquet or JSON to prepare a preview query.
+- The core API adds `DuckDb` variants to `DriverKind`, `ConnectionConfig` and
+  `DbError`. Update exhaustive matches when upgrading.
+- Connect to PostgreSQL, MySQL, MariaDB and SQL Server through an SSH tunnel,
+  set in the new **SSH Tunnel** section of the connection form. Log in with a
+  password or a private key. Host keys are checked against `~/.ssh/known_hosts`
+  or confirmed by fingerprint on first connect, and SSH secrets are kept in the
+  OS keychain. Each workspace's tunnel closes with its connection.
+- The core API adds an `ssh` field to `PostgresConfig`, `MySqlConfig` and
+  `SqlServerConfig`, `Ssh` and `UnknownHostKey` variants to `DbError` and an
+  `Event::HostKeyUnknown` engine event.
+
+### Changed
+
+- The connection form's keychain option now reads **Remember passwords in the OS
+  keychain**, as it also covers the SSH password or key passphrase.
+
 ### Fixed
 
+- Compare schemas now matches SQL Server's `dbo` schema to SQLite `main`, the
+  MySQL database and PostgreSQL `public`, instead of listing every table as
+  added and removed.
 - MySQL **Explain** now recognizes `INSERT`, `UPDATE` and `DELETE` statements preceded by leading SQL comments (`--` or `/* */`) instead of failing inside a read-only transaction.
 - MySQL CSV import now drops a newly created table if starting or committing the import transaction fails.
 - SQLite column listing now uses `pragma_table_xinfo` (excluding hidden internal columns), so generated columns appear consistently with the schema explorer.

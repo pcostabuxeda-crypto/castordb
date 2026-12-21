@@ -107,7 +107,7 @@ impl crate::DriverKind {
         match self {
             Self::MySql => format!("`{}`", name.replace('`', "``")),
             Self::SqlServer => format!("[{}]", name.replace(']', "]]")),
-            Self::Sqlite | Self::Postgres => quote_identifier(name),
+            Self::Sqlite | Self::DuckDb | Self::Postgres => quote_identifier(name),
         }
     }
 }

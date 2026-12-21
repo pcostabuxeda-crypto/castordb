@@ -2,13 +2,16 @@
 //!
 //! Non-secret settings live in `connections.toml` in the user's config
 //! directory; passwords live only in the operating system's credential store
-//! (Windows Credential Manager, macOS Keychain, Secret Service on Linux).
+//! (Windows Credential Manager, macOS Keychain, Secret Service on Linux),
+//! as do SSH passwords and private key passphrases.
 //! Every function here does blocking I/O: call them through [`run_blocking`].
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use castordb_core::{ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SslMode};
+use castordb_core::{
+    ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SshAuth, SshConfig, SslMode,
+};
 use serde::{Deserialize, Serialize};
 
 const APP_NAME: &str = "CastorDB";
@@ -47,6 +50,9 @@ pub struct Profile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Target {
+    DuckDb {
+        path: PathBuf,
+    },
     Sqlite {
         path: PathBuf,
     },
@@ -57,6 +63,8 @@ pub enum Target {
         user: String,
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ssh: Option<SshTunnel>,
     },
     /// MySQL or MariaDB.
     Mysql {
@@ -66,6 +74,8 @@ pub enum Target {
         user: String,
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ssh: Option<SshTunnel>,
     },
     Sqlserver {
         host: String,
@@ -74,7 +84,43 @@ pub enum Target {
         user: String,
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ssh: Option<SshTunnel>,
     },
+}
+
+/// An SSH tunnel to reach a server. Its password or key passphrase lives in
+/// the credential store, never here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SshTunnel {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// A private key file; `None` logs in with a password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_path: Option<PathBuf>,
+    /// The `SHA256:...` host key fingerprint the user trusted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_key: Option<String>,
+}
+
+impl SshTunnel {
+    /// `secret` is the password, or the key's passphrase.
+    pub fn to_config(&self, secret: Option<String>) -> SshConfig {
+        SshConfig {
+            host: self.host.clone(),
+            port: self.port,
+            user: self.user.clone(),
+            auth: match &self.key_path {
+                Some(path) => SshAuth::PrivateKey {
+                    path: path.clone(),
+                    passphrase: secret,
+                },
+                None => SshAuth::Password(secret.unwrap_or_default()),
+            },
+            host_key: self.host_key.clone(),
+        }
+    }
 }
 
 /// Serde mirror of the core's [`SslMode`] (the core has no serde dependency).
@@ -90,6 +136,7 @@ impl Profile {
     pub fn kind(&self) -> DriverKind {
         match self.target {
             Target::Sqlite { .. } => DriverKind::Sqlite,
+            Target::DuckDb { .. } => DriverKind::DuckDb,
             Target::Postgres { .. } => DriverKind::Postgres,
             Target::Mysql { .. } => DriverKind::MySql,
             Target::Sqlserver { .. } => DriverKind::SqlServer,
@@ -99,7 +146,7 @@ impl Profile {
     /// Short, password-free description shown under the name.
     pub fn detail(&self) -> String {
         match &self.target {
-            Target::Sqlite { path } => path
+            Target::Sqlite { path } | Target::DuckDb { path } => path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string()),
@@ -108,6 +155,7 @@ impl Profile {
                 port,
                 database,
                 user,
+                ssh,
                 ..
             }
             | Target::Mysql {
@@ -115,6 +163,7 @@ impl Profile {
                 port,
                 database,
                 user,
+                ssh,
                 ..
             }
             | Target::Sqlserver {
@@ -122,20 +171,38 @@ impl Profile {
                 port,
                 database,
                 user,
+                ssh,
                 ..
-            } => format!("{user}@{host}:{port}/{database}"),
+            } => match ssh {
+                Some(ssh) => format!("{user}@{host}:{port}/{database} via {}", ssh.host),
+                None => format!("{user}@{host}:{port}/{database}"),
+            },
         }
     }
 
-    pub fn to_config(&self, password: Option<String>) -> ConnectionConfig {
+    /// The SSH tunnel, for server targets that use one.
+    pub fn ssh(&self) -> Option<&SshTunnel> {
+        match &self.target {
+            Target::Postgres { ssh, .. } | Target::Mysql { ssh, .. } | Target::Sqlserver { ssh, .. } => {
+                ssh.as_ref()
+            }
+            Target::Sqlite { .. } | Target::DuckDb { .. } => None,
+        }
+    }
+
+    /// `ssh_secret` is the SSH password or private key passphrase.
+    pub fn to_config(&self, password: Option<String>, ssh_secret: Option<String>) -> ConnectionConfig {
+        let ssh = self.ssh().map(|ssh| ssh.to_config(ssh_secret));
         match &self.target {
             Target::Sqlite { path } => ConnectionConfig::Sqlite { path: path.clone() },
+            Target::DuckDb { path } => ConnectionConfig::DuckDb { path: path.clone() },
             Target::Postgres {
                 host,
                 port,
                 database,
                 user,
                 ssl_mode,
+                ..
             } => ConnectionConfig::Postgres(PostgresConfig {
                 host: host.clone(),
                 port: *port,
@@ -143,6 +210,7 @@ impl Profile {
                 user: user.clone(),
                 password,
                 ssl_mode: *ssl_mode,
+                ssh,
             }),
             Target::Mysql {
                 host,
@@ -150,6 +218,7 @@ impl Profile {
                 database,
                 user,
                 ssl_mode,
+                ..
             } => ConnectionConfig::MySql(MySqlConfig {
                 host: host.clone(),
                 port: *port,
@@ -157,6 +226,7 @@ impl Profile {
                 user: user.clone(),
                 password,
                 ssl_mode: *ssl_mode,
+                ssh,
             }),
             Target::Sqlserver {
                 host,
@@ -164,6 +234,7 @@ impl Profile {
                 database,
                 user,
                 ssl_mode,
+                ..
             } => ConnectionConfig::SqlServer(SqlServerConfig {
                 host: host.clone(),
                 port: *port,
@@ -171,6 +242,7 @@ impl Profile {
                 user: user.clone(),
                 password,
                 ssl_mode: *ssl_mode,
+                ssh,
             }),
         }
     }
@@ -251,28 +323,37 @@ impl ProfileStore {
     }
 }
 
-fn keyring_entry(profile_id: &str) -> Result<keyring::Entry, ProfileError> {
-    Ok(keyring::Entry::new(
-        KEYRING_SERVICE,
-        &format!("connection/{profile_id}"),
-    )?)
+/// Which of a connection's secrets a credential store entry holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Secret {
+    Database,
+    /// The SSH password or private key passphrase.
+    Ssh,
 }
 
-pub fn load_password(profile_id: &str) -> Result<Option<String>, ProfileError> {
-    match keyring_entry(profile_id)?.get_password() {
+fn keyring_entry(profile_id: &str, secret: Secret) -> Result<keyring::Entry, ProfileError> {
+    let account = match secret {
+        Secret::Database => format!("connection/{profile_id}"),
+        Secret::Ssh => format!("connection/{profile_id}/ssh"),
+    };
+    Ok(keyring::Entry::new(KEYRING_SERVICE, &account)?)
+}
+
+pub fn load_password(profile_id: &str, secret: Secret) -> Result<Option<String>, ProfileError> {
+    match keyring_entry(profile_id, secret)?.get_password() {
         Ok(password) => Ok(Some(password)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
 
-pub fn store_password(profile_id: &str, password: &str) -> Result<(), ProfileError> {
-    Ok(keyring_entry(profile_id)?.set_password(password)?)
+pub fn store_password(profile_id: &str, secret: Secret, password: &str) -> Result<(), ProfileError> {
+    Ok(keyring_entry(profile_id, secret)?.set_password(password)?)
 }
 
 /// Removes a stored password; succeeds if there was none.
-pub fn delete_password(profile_id: &str) -> Result<(), ProfileError> {
-    match keyring_entry(profile_id)?.delete_credential() {
+pub fn delete_password(profile_id: &str, secret: Secret) -> Result<(), ProfileError> {
+    match keyring_entry(profile_id, secret)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(error) => Err(error.into()),
     }
@@ -320,6 +401,13 @@ mod tests {
                     database: "sales".into(),
                     user: "app".into(),
                     ssl_mode: SslMode::Require,
+                    ssh: Some(SshTunnel {
+                        host: "bastion.example.com".into(),
+                        port: 2222,
+                        user: "deploy".into(),
+                        key_path: Some(PathBuf::from("C:/keys/id_ed25519")),
+                        host_key: Some("SHA256:abc".into()),
+                    }),
                 },
                 save_password: true,
             },
@@ -333,6 +421,13 @@ mod tests {
                     database: "shop".into(),
                     user: "root".into(),
                     ssl_mode: SslMode::Prefer,
+                    ssh: Some(SshTunnel {
+                        host: "jump".into(),
+                        port: 22,
+                        user: "me".into(),
+                        key_path: None,
+                        host_key: None,
+                    }),
                 },
                 save_password: true,
             },
@@ -346,6 +441,7 @@ mod tests {
                     database: "warehouse".into(),
                     user: "sa".into(),
                     ssl_mode: SslMode::Require,
+                    ssh: None,
                 },
                 save_password: false,
             },
@@ -370,15 +466,20 @@ mod tests {
         assert!(text.contains("kind = \"postgres\""), "{text}");
         assert!(text.contains("kind = \"mysql\""), "{text}");
         assert_eq!(samples()[2].kind(), DriverKind::MySql);
-        assert_eq!(samples()[2].detail(), "root@mysql.example.com:3306/shop");
-        assert!(matches!(samples()[2].to_config(None), ConnectionConfig::MySql(_)));
+        assert_eq!(samples()[2].detail(), "root@mysql.example.com:3306/shop via jump");
+        assert!(matches!(
+            samples()[2].to_config(None, None),
+            ConnectionConfig::MySql(_)
+        ));
         assert!(text.contains("kind = \"sqlserver\""), "{text}");
         assert_eq!(samples()[3].kind(), DriverKind::SqlServer);
         assert!(matches!(
-            samples()[3].to_config(None),
+            samples()[3].to_config(None, None),
             ConnectionConfig::SqlServer(_)
         ));
         assert!(text.contains("ssl_mode = \"require\""), "{text}");
+        assert!(text.contains("key_path = "), "{text}");
+        assert!(text.contains("host_key = \"SHA256:abc\""), "{text}");
         assert!(
             !text.lines().any(|line| line.trim_start().starts_with("password")),
             "{text}"
@@ -427,12 +528,34 @@ mod tests {
     #[test]
     fn profile_builds_the_matching_config() {
         let profiles = samples();
-        let ConnectionConfig::Postgres(config) = profiles[1].to_config(Some("s3cret".into())) else {
+        let ConnectionConfig::Postgres(config) =
+            profiles[1].to_config(Some("s3cret".into()), Some("key pass".into()))
+        else {
             panic!("expected a PostgreSQL config");
         };
         assert_eq!(config.port, 6543);
         assert_eq!(config.password.as_deref(), Some("s3cret"));
-        assert_eq!(profiles[1].detail(), "app@db.example.com:6543/sales");
+        let ssh = config.ssh.expect("tunnel");
+        assert_eq!(
+            (ssh.host.as_str(), ssh.port, ssh.user.as_str()),
+            ("bastion.example.com", 2222, "deploy")
+        );
+        assert_eq!(ssh.host_key.as_deref(), Some("SHA256:abc"));
+        assert_eq!(
+            ssh.auth,
+            SshAuth::PrivateKey {
+                path: "C:/keys/id_ed25519".into(),
+                passphrase: Some("key pass".into())
+            }
+        );
+        let ConnectionConfig::MySql(config) = profiles[2].to_config(None, Some("pw".into())) else {
+            panic!("expected a MySQL config");
+        };
+        assert_eq!(config.ssh.expect("tunnel").auth, SshAuth::Password("pw".into()));
+        assert_eq!(
+            profiles[1].detail(),
+            "app@db.example.com:6543/sales via bastion.example.com"
+        );
         assert_eq!(profiles[0].detail(), "app.db");
     }
 
@@ -442,11 +565,21 @@ mod tests {
     #[ignore]
     fn keyring_round_trip() {
         let id = format!("test-{}", new_id());
-        assert_eq!(load_password(&id).expect("load"), None);
-        store_password(&id, "p@ss").expect("store");
-        assert_eq!(load_password(&id).expect("load").as_deref(), Some("p@ss"));
-        delete_password(&id).expect("delete");
-        assert_eq!(load_password(&id).expect("load"), None);
-        delete_password(&id).expect("deleting twice is fine");
+        assert_eq!(load_password(&id, Secret::Database).expect("load"), None);
+        store_password(&id, Secret::Database, "p@ss").expect("store");
+        store_password(&id, Secret::Ssh, "ssh pass").expect("store");
+        assert_eq!(
+            load_password(&id, Secret::Database).expect("load").as_deref(),
+            Some("p@ss")
+        );
+        assert_eq!(
+            load_password(&id, Secret::Ssh).expect("load").as_deref(),
+            Some("ssh pass")
+        );
+        for secret in [Secret::Database, Secret::Ssh] {
+            delete_password(&id, secret).expect("delete");
+            assert_eq!(load_password(&id, secret).expect("load"), None);
+            delete_password(&id, secret).expect("deleting twice is fine");
+        }
     }
 }

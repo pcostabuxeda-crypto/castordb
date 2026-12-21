@@ -39,9 +39,16 @@ pub fn view(busy: bool) -> Element<'static, Message> {
         shortcut(
             Icon::Folder,
             ui::BLUE,
-            "Open SQLite file",
+            "Open SQLite or DuckDB file",
             "or drop a file here",
             (!busy).then_some(Message::OpenFile)
+        ),
+        shortcut(
+            Icon::Database,
+            ui::ACCENT,
+            "Start DuckDB in memory",
+            "Temporary session for Parquet, CSV and JSON",
+            (!busy).then_some(Message::DuckDbMemory)
         ),
         shortcut(
             Icon::Database,

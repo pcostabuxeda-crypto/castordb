@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  Browse SQLite, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux.
+  Browse SQLite, DuckDB, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux.
 </p>
 
 <p align="center">
@@ -77,10 +77,19 @@ with your OS and the step that failed. Please use sample data only.
 
 ## Features
 
-- **Connect.** Drop a SQLite file onto the window or use the file picker. For PostgreSQL,
+- **Connect.** Drop a SQLite or DuckDB file onto the window or use the file picker. For PostgreSQL,
   MySQL, MariaDB or SQL Server, paste a URL or enter the host, port, database, user, password and SSL mode.
   SQL Server connections use a SQL Server login; Windows authentication and named
   instances (`host\instance`) are not supported, so give the instance's port.
+- **[Query files with DuckDB](docs/assets/workspace-duckdb.png)** (unreleased). Choose **Start DuckDB in memory** on Home.
+  Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
+  You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
+  `SELECT * FROM 'sales.parquet' LIMIT 100;`. Outside the file explorer, dropping a CSV opens the import wizard.
+  Use absolute paths for files outside the working directory. Only run trusted SQL and open
+  trusted files. [DuckDB can access local files](https://duckdb.org/docs/current/operations_manual/securing_duckdb/overview).
+  The engine includes Parquet and JSON support and disables automatic extension downloads.
+  In-memory tables disappear on disconnect. Run statements that share temporary tables
+  or a transaction in one script, as each submission gets its own connection.
 - **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
@@ -89,6 +98,8 @@ with your OS and the step that failed. Please use sample data only.
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
+- **[Connect through SSH](#ssh-tunnels)** (unreleased). Reach PostgreSQL, MySQL, MariaDB or SQL Server behind
+  a bastion host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
@@ -106,9 +117,28 @@ with your OS and the step that failed. Please use sample data only.
 
 Version 0.4.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
 
+### Explore data files with DuckDB
+
+1. Choose **Start DuckDB in memory** or open a writable DuckDB database. Select
+   **Explore data files** in the sidebar or the command palette.
+2. Use **Add files** to choose one or more local Parquet, CSV, JSON or JSON Lines files,
+   or drop them into the explorer. The preview shows up to 50 rows and 24 columns.
+3. Open **Columns & statistics** to select columns. **Analyze full file** runs DuckDB's
+   `SUMMARIZE` on all rows, including those outside the preview. It reports null percentages,
+   estimated distinct counts, minimums, maximums and means where available. Use **Cancel**
+   to stop a long scan.
+4. Choose **Open in SQL editor** to review the generated query in a new tab. It starts with
+   a 1,000-row limit. Edit the SQL or click **Run** when ready.
+
+The file list stays in the current workspace until disconnect. Removing a file from the list
+leaves it on disk. Preview and analysis queries stay out of query history. Queries you run in
+the editor follow your normal history settings and may include local paths.
+
+![DuckDB file explorer with column statistics and generated SQL](docs/assets/workspace-files.png)
+
 ### Workspace
 
-The [Home tab](docs/assets/workspace-home.png) opens SQLite, PostgreSQL, MySQL, SQL Server, the sample database
+The [Home tab](docs/assets/workspace-home.png) opens SQLite, DuckDB, PostgreSQL, MySQL, SQL Server, the sample database
 or a new SQL tab. Filter tables and views in the explorer, toggle the
 sidebar with **Ctrl/Cmd+B** and show or hide results with **Ctrl/Cmd+J**.
 
@@ -130,7 +160,7 @@ original JSON and **Copy** always copies the original value. Large or deeply nes
 documents open as plain text. Drag a header divider to resize a column, or double-click
 the divider to restore automatic widths.
 
-**Edit a table preview.** Open a SQLite, PostgreSQL, MySQL or SQL Server table with a primary key in the
+**Edit a table preview.** Open a SQLite, DuckDB, PostgreSQL, MySQL or SQL Server table with a primary key in the
 explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.png).
 Use **Add row** or **Delete row** to stage inserts or deletions. **Revert** resets a field
 and **Undo** reverses a pending row change. On inserts, **Default** leaves the column out
@@ -210,7 +240,7 @@ PostgreSQL, MySQL and SQL Server also show estimated row counts and costs in pla
 Press **Esc** or **Close plan** to return to the previous results.
 
 CastorDB requests an estimated plan without running the statement. It uses
-`EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN (FORMAT JSON)` on PostgreSQL,
+`EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN (FORMAT JSON)` on DuckDB and PostgreSQL,
 `EXPLAIN FORMAT=JSON` on MySQL and `SET SHOWPLAN_ALL ON` on SQL Server.
 Select a single `SELECT`, `WITH`, `VALUES`, `INSERT`, `UPDATE` or `DELETE` statement
 without adding your own `EXPLAIN` options.
@@ -245,6 +275,26 @@ unsaved SQL. CastorDB asks about those tabs before closing a workspace or the wi
 
 ![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
 
+### SSH tunnels
+
+For a database that only accepts connections from inside its network, open **SSH Tunnel** below
+the PostgreSQL, MySQL or SQL Server fields and check **Connect through an SSH server**. Enter the
+SSH host, port (22 by default) and user, then choose **Password** or **Private key**. Keys can be
+OpenSSH, PEM or PKCS#8 files, such as `~/.ssh/id_ed25519`; enter a passphrase only for encrypted
+keys. SSH agents and jump chains are not supported. **Host** and **Port** above stay the database
+address as the SSH server sees it, for example `localhost` or `db.internal`.
+
+CastorDB checks the server's host key against `~/.ssh/known_hosts`. When the host is not listed,
+the first connection stops and shows the key's `SHA256:` fingerprint. Compare it with the one
+the server administrator gives you (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), then
+click **Trust and connect**. Save the connection to remember the key. CastorDB refuses a server
+whose key no longer matches `known_hosts` or the saved fingerprint.
+
+With **Remember passwords in the OS keychain**, the SSH password or key passphrase is stored
+next to the database password, never in `connections.toml`. Each workspace opens its own
+tunnel on a random port of `127.0.0.1` and closes it on disconnect or when the workspace closes.
+Other programs running as you could use that port while it is open, as with `ssh -L`.
+
 ### Connection safety
 
 Open **Connection settings** in the sidebar. Choose **Development**, **Staging**
@@ -254,7 +304,8 @@ settings. Click **Connect** to apply them. The sidebar and status bar show the
 live environment and access mode even while you edit the form.
 
 In read-only mode, run one `SELECT`, `WITH` or `VALUES` statement at a time.
-PostgreSQL and MySQL also accept `SHOW` and `TABLE`. Browsing and exports stay available.
+DuckDB, PostgreSQL and MySQL also accept `SHOW` and `TABLE`. Browsing and exports stay available.
+DuckDB requires an existing file in read-only mode and disables external file access.
 CastorDB disables grid edits and CSV imports, opens SQLite files read-only with
 [`query_only`](https://www.sqlite.org/pragma.html#pragma_query_only) enabled and
 runs PostgreSQL and MySQL queries in [read-only transactions](https://www.postgresql.org/docs/17/sql-set-transaction.html).
@@ -285,8 +336,8 @@ The comparison only reads metadata visible to each connection. Permissions
 can affect the results. It checks tables, columns, declared types, nullability,
 primary key membership and visible foreign key column pairs. It skips data,
 views, indexes, defaults, constraint names and key order. A whole table added
-or removed counts once. When comparing engines, SQLite `main` and the MySQL database map to
-PostgreSQL `public` and types keep their native names.
+or removed counts once. When comparing engines, SQLite and DuckDB `main`, the MySQL database and SQL Server
+`dbo` map to PostgreSQL `public` and types keep their native names.
 
 ![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
 
@@ -360,7 +411,10 @@ visible rows, non-negative values and a positive sum. Group categories in SQL fi
 
 ## Build
 
-Install stable Rust 1.94 or newer and a C compiler for the bundled SQLite library.
+Install stable Rust 1.94 or newer and C/C++ build tools for bundled SQLite and DuckDB.
+The first build compiles DuckDB, including Parquet and JSON. On machines with limited
+memory, use `cargo build -j 2`. To try unreleased features, build the feature branch
+instead of the release tag below.
 
 | Platform | Build tools |
 | --- | --- |
@@ -374,7 +428,7 @@ cd castordb
 cargo run --release --locked -p castordb-ui
 ```
 
-The executable is in `target/release/`. You can also launch it with a SQLite file or a
+The executable is in `target/release/`. You can also launch it with a SQLite file, a DuckDB file (`.duckdb` or `.ddb`), `:memory:` or a
 PostgreSQL, MySQL or SQL Server URL, for example `castordb shop.db` or
 `castordb sqlserver://sa@localhost/shop`.
 
@@ -411,9 +465,11 @@ crates/
       error.rs             DbError
       driver/mod.rs        DatabaseDriver trait + connect()
       driver/sqlite.rs     SQLite driver
+      driver/duckdb.rs     DuckDB driver and local file support
       driver/postgres.rs   PostgreSQL driver
       driver/mysql.rs      MySQL and MariaDB driver
       driver/sqlserver.rs  SQL Server driver (TDS via tiberius)
+      driver/ssh.rs        SSH tunnels (russh) and the driver that closes them
       query.rs             QueryCursor (paged, cancellable) + generic row pump
       export.rs            streaming CSV, JSON and JSON Lines export
       import.rs            CSV sniffing, preview and transactional import
@@ -425,6 +481,7 @@ crates/
     tests/postgres.rs      end-to-end tests (PostgreSQL, opt-in)
     tests/mysql.rs         end-to-end tests (MySQL and MariaDB, opt-in)
     tests/sqlserver.rs     end-to-end tests (SQL Server, opt-in)
+    tests/ssh.rs           SSH tunnels against an in-process SSH server
     tests/sample.rs        sample database content and integrity
   ui/                      castordb-ui: Iced front-end, binary `castordb`
     src/
@@ -471,6 +528,9 @@ docker run -d --name castordb-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Castor
     -p 127.0.0.1:51433:1433 mcr.microsoft.com/mssql/server:2022-latest
 CASTORDB_MSSQL_URL=sqlserver://sa:Castor_db1@127.0.0.1:51433/master cargo test --workspace --locked
 ```
+
+SSH tunnel tests start their own SSH server and need no setup. With `CASTORDB_PG_URL` set,
+they also run PostgreSQL through a tunnel.
 
 The optional keychain test uses your real OS credential store. Run it explicitly with
 `cargo test -p castordb-ui -- --ignored`.
