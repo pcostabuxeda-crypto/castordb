@@ -789,6 +789,48 @@ async fn diagram_motion_stays_local_until_release() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn minimap_moves_the_view_and_folds() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    let before = driver.frame(&app);
+    // The minimap sits in the canvas's bottom-right corner.
+    let start = iced::Point::new(1100.0, 700.0);
+    driver.moved(&mut app, start);
+    assert!(driver.press(&mut app, mouse::Button::Left).is_empty());
+    driver.moved(&mut app, start + iced::Vector::new(40.0, 20.0));
+    let preview = driver.frame(&app);
+    assert!(preview != before, "The view did not follow the minimap");
+    let release = driver.release(&mut app, mouse::Button::Left);
+    assert!(matches!(
+        release.as_slice(),
+        [Message::Diagram(diagram::Action::PanTo(_))]
+    ));
+    assert!(preview == driver.frame(&app), "The diagram jumped on release");
+
+    let _ = app.update(Message::Diagram(diagram::Action::Minimap(false)));
+    let folded = driver.frame(&app);
+    assert!(folded != preview);
+    // Folded, the same point pans the diagram itself.
+    driver.moved(&mut app, start);
+    let press = driver.press(&mut app, mouse::Button::Left);
+    assert!(matches!(
+        press.as_slice(),
+        [Message::Diagram(diagram::Action::Select(_))]
+    ));
+    driver.release(&mut app, mouse::Button::Left);
+    if std::env::var_os("CASTORDB_SAVE_MINIMAP").is_some() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/readme");
+        std::fs::create_dir_all(&dir)?;
+        for (name, rgba) in [("open", &preview), ("folded", &folded)] {
+            let size = IntSize::from_wh(1280, 820).ok_or("Invalid size")?;
+            Pixmap::from_vec(rgba.clone(), size)
+                .ok_or("Invalid buffer")?
+                .save_png(dir.join(format!("minimap-{name}.png")))?;
+        }
+    }
+    Ok(())
+}
+
 /// Repeatable benchmark. Include layout, rasterization and readback but
 /// exclude PNG encoding, OS presentation and the first few warm-up frames.
 #[tokio::test]
