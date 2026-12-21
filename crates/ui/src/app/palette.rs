@@ -243,6 +243,14 @@ impl Palette {
                         Message::Filter(crate::filters::Action::Open),
                     );
                 }
+                for (action, label, keys) in crate::editor::LineAction::COMMANDS {
+                    let hint = if cfg!(target_os = "macos") {
+                        keys.replace("Alt", "Option")
+                    } else {
+                        keys.to_owned()
+                    };
+                    command(label, Icon::Code, &hint, Message::Lines(action));
+                }
                 command(
                     "Format SQL",
                     Icon::Format,

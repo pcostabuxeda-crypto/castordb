@@ -560,6 +560,9 @@ fn editor_key_binding(key_press: KeyPress, menu: Option<&Menu>) -> Option<Bindin
     if let Some(message) = crate::app::palette_shortcut(&key_press.key, key_press.modifiers) {
         return Some(Binding::Custom(message));
     }
+    if let Some(action) = crate::editor::LineAction::shortcut(&key_press) {
+        return Some(Binding::Custom(Message::Lines(action)));
+    }
     if let Some(action) = completion::shortcut(&key_press, menu) {
         return Some(Binding::Custom(Message::Complete(action)));
     }

@@ -414,7 +414,12 @@ Press **Ctrl+Space** to request suggestions, use **↑** and **↓** to navigate
 **Tab** or **Enter** to insert, and **Esc** to dismiss. Suggestions use schema
 metadata without executing the SQL in the editor.
 
-For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
+To edit a block of SQL, select any part of the lines or leave the cursor on a single
+line. Search for [line commands](docs/assets/workspace-line-actions.png) in the palette
+to comment, move or duplicate them. Each command is one undo step. A selection that
+ends at the start of the next line leaves that line alone.
+
+On macOS, use **Cmd** in place of **Ctrl** and **Option** in place of **Alt**.
 
 | Action | Keys |
 | --- | --- |
@@ -427,6 +432,9 @@ For the shortcuts in the table below, use **Cmd** in place of **Ctrl** on macOS.
 | Run the selection or the statement at the cursor | **Ctrl+Enter** |
 | Run the entire script | **F5** or **Ctrl+Shift+Enter** |
 | Format the selection or the whole script | **Shift+Alt+F** (**Shift+Option+F** on macOS) |
+| Toggle SQL line comments | **Ctrl+/** |
+| Move lines up or down | **Alt+↑** / **Alt+↓** |
+| Duplicate lines above or below | **Shift+Alt+↑** / **Shift+Alt+↓** |
 | Undo / redo in the editor | **Ctrl+Z** / **Ctrl+Y** or **Ctrl+Shift+Z** |
 | Find and replace in the editor | **Ctrl+H** (**Cmd+Option+F** on macOS) |
 | Cancel a running query | **Esc** |
