@@ -37,6 +37,7 @@ impl Workspace {
             && app.import.is_none()
             && app.palette.is_none()
             && app.diagram.is_none()
+            && !app.files.open
     }
 }
 

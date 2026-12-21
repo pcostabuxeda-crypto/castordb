@@ -84,7 +84,7 @@ with your OS and the step that failed. Please use sample data only.
 - **[Query files with DuckDB](docs/assets/workspace-duckdb.png)** (unreleased). Choose **Start DuckDB in memory** on Home.
   Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
   You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
-  `SELECT * FROM 'sales.parquet' LIMIT 100;`. Dropping a CSV still opens the import wizard.
+  `SELECT * FROM 'sales.parquet' LIMIT 100;`. Outside the file explorer, dropping a CSV opens the import wizard.
   Use absolute paths for files outside the working directory. Only run trusted SQL and open
   trusted files. [DuckDB can access local files](https://duckdb.org/docs/current/operations_manual/securing_duckdb/overview).
   The engine includes Parquet and JSON support and disables automatic extension downloads.
@@ -116,6 +116,25 @@ with your OS and the step that failed. Please use sample data only.
   Save the file as UTF-8 (in Excel, **CSV UTF-8**). Quoted values can contain separators, quotes and line breaks.
 
 Version 0.4.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
+
+### Explore data files with DuckDB
+
+1. Choose **Start DuckDB in memory** or open a writable DuckDB database. Select
+   **Explore data files** in the sidebar or the command palette.
+2. Use **Add files** to choose one or more local Parquet, CSV, JSON or JSON Lines files,
+   or drop them into the explorer. The preview shows up to 50 rows and 24 columns.
+3. Open **Columns & statistics** to select columns. **Analyze full file** runs DuckDB's
+   `SUMMARIZE` on all rows, including those outside the preview. It reports null percentages,
+   estimated distinct counts, minimums, maximums and means where available. Use **Cancel**
+   to stop a long scan.
+4. Choose **Open in SQL editor** to review the generated query in a new tab. It starts with
+   a 1,000-row limit. Edit the SQL or click **Run** when ready.
+
+The file list stays in the current workspace until disconnect. Removing a file from the list
+leaves it on disk. Preview and analysis queries stay out of query history. Queries you run in
+the editor follow your normal history settings and may include local paths.
+
+![DuckDB file explorer with column statistics and generated SQL](docs/assets/workspace-files.png)
 
 ### Workspace
 

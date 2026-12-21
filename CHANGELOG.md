@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Explore local Parquet, CSV and JSON files in a writable DuckDB workspace.
+  Preview rows, analyze column statistics and open a query for selected columns
+  in a new tab without importing the data.
 - Open existing DuckDB files and start private in-memory sessions. Query local
   Parquet, JSON and CSV files, inspect schemas and plans, edit keyed tables
   and export paged results. Drop Parquet or JSON to prepare a preview query.
