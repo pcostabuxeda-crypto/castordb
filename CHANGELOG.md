@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Filter the query history by connection, by period (last 24 hours, 7 days or
+  30 days) and by minimum duration, together with the search, favorites and
+  failed filters. The panel shows how many queries match, and **Reset filters**
+  shows them all again without touching the saved history.
 - Export results to Excel (`.xlsx`) and Apache Parquet from the **Export** menu,
   on every driver. Both stream in batches with flat memory and keep numbers,
   booleans and NULL values. Excel files get a bold, frozen and filtered header,
