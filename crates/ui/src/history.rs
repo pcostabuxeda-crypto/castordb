@@ -10,7 +10,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use castordb_core::engine::QueryId;
 use castordb_core::sql::{tokenize, LexState, TokenKind};
-use iced::widget::{button, checkbox, column, container, row, space, text, text_input, tooltip, Column};
+use iced::widget::{
+    button, checkbox, column, container, pick_list, row, space, text, text_input, tooltip, Column,
+};
 use iced::{Border, Color, Element, Fill, Font, Theme};
 use serde::{Deserialize, Serialize};
 
@@ -73,10 +75,79 @@ pub enum Filter {
     Failed,
 }
 
+/// How far back to look. Filters only: never saved in `history.toml`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Period {
+    #[default]
+    Any,
+    // shortcut: a rolling 24 hours, not since local midnight (no time zone database).
+    Day,
+    Week,
+    Month,
+}
+
+impl Period {
+    const ALL: [(Period, &'static str); 4] = [
+        (Period::Any, "Any time"),
+        (Period::Day, "24 h"),
+        (Period::Week, "7 days"),
+        (Period::Month, "30 days"),
+    ];
+
+    /// Oldest start time kept, or `None` for no limit.
+    fn since(self, now: u64) -> Option<u64> {
+        let days = match self {
+            Period::Any => return None,
+            Period::Day => 1,
+            Period::Week => 7,
+            Period::Month => 30,
+        };
+        Some(now.saturating_sub(days * 86_400))
+    }
+}
+
+/// A connection to show, or `None` for all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionChoice(pub Option<String>);
+
+impl std::fmt::Display for ConnectionChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.as_deref().unwrap_or("All connections"))
+    }
+}
+
+/// Shortest run shown, in milliseconds; 0 shows every run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MinDuration(pub u64);
+
+impl MinDuration {
+    const PRESETS: [MinDuration; 5] = [
+        MinDuration(0),
+        MinDuration(100),
+        MinDuration(1_000),
+        MinDuration(10_000),
+        MinDuration(60_000),
+    ];
+}
+
+impl std::fmt::Display for MinDuration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            0 => f.write_str("Any duration"),
+            ms if ms % 60_000 == 0 => write!(f, "≥ {} min", ms / 60_000),
+            ms => write!(f, "≥ {}", duration(ms)),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Action {
     Search(String),
     Filter(Filter),
+    Connection(Option<String>),
+    Period(Period),
+    MinDuration(MinDuration),
+    ResetFilters,
     ToggleFavorite(u64),
     Persist(bool),
     Clear,
@@ -113,6 +184,9 @@ pub struct History {
     pub persist: bool,
     pub search: String,
     pub filter: Filter,
+    pub connection: Option<String>,
+    pub period: Period,
+    pub min_duration: MinDuration,
     pub pending_clear: bool,
     running: HashMap<QueryId, Running>,
     store: Option<HistoryStore>,
@@ -232,6 +306,16 @@ impl History {
         match action {
             Action::Search(search) => self.search = search,
             Action::Filter(filter) => self.filter = filter,
+            Action::Connection(connection) => self.connection = connection,
+            Action::Period(period) => self.period = period,
+            Action::MinDuration(min) => self.min_duration = min,
+            Action::ResetFilters => {
+                self.search.clear();
+                self.filter = Filter::All;
+                self.connection = None;
+                self.period = Period::Any;
+                self.min_duration = MinDuration::default();
+            }
             Action::ToggleFavorite(id) => {
                 if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
                     entry.favorite = !entry.favorite;
@@ -254,19 +338,35 @@ impl History {
         false
     }
 
-    /// Entries matching the search text and the filter, newest first.
-    pub fn visible(&self) -> impl Iterator<Item = &Entry> {
+    /// Entries matching the search text and every filter, newest first.
+    pub fn visible(&self, now: u64) -> impl Iterator<Item = &Entry> {
         let needle = self.search.trim().to_lowercase();
+        let since = self.period.since(now);
         self.entries.iter().filter(move |entry| {
             let kept = match self.filter {
                 Filter::All => true,
                 Filter::Favorites => entry.favorite,
                 Filter::Failed => entry.status == Status::Failed,
             };
-            kept && (needle.is_empty()
-                || entry.sql.to_lowercase().contains(&needle)
-                || entry.connection.to_lowercase().contains(&needle))
+            kept && self
+                .connection
+                .as_ref()
+                .is_none_or(|name| *name == entry.connection)
+                && since.is_none_or(|since| entry.at >= since)
+                && entry.duration_ms >= self.min_duration.0
+                && (needle.is_empty()
+                    || entry.sql.to_lowercase().contains(&needle)
+                    || entry.connection.to_lowercase().contains(&needle))
         })
+    }
+
+    /// Whether any search text or filter hides entries.
+    pub fn filtered(&self) -> bool {
+        !self.search.trim().is_empty()
+            || self.filter != Filter::All
+            || self.connection.is_some()
+            || self.period != Period::Any
+            || self.min_duration != MinDuration::default()
     }
 
     /// What to write: with persistence off, only the setting itself.
@@ -285,14 +385,17 @@ impl History {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        let now = now();
+        let total = self.entries.len();
+        let shown = self.visible(now).count();
+        let count = match (self.filtered(), total) {
+            (true, _) => format!("{shown} of {total}"),
+            (false, 1) => "1 query".to_owned(),
+            (false, _) => format!("{total} queries"),
+        };
         let header = row![
             ui::heading("QUERY HISTORY").width(Fill),
-            text(match self.entries.len() {
-                1 => "1 query".to_owned(),
-                count => format!("{count} queries"),
-            })
-            .size(12)
-            .color(ui::MUTED),
+            text(count).size(12).color(ui::MUTED),
         ]
         .align_y(iced::Center);
         let search = text_input("Search queries or connections", &self.search)
@@ -318,16 +421,57 @@ impl History {
                     .on_press(Message::History(Action::Filter(filter))),
             )
         });
+        let periods = Period::ALL
+            .into_iter()
+            .fold(row![].spacing(4), |periods, (period, label)| {
+                periods.push(
+                    button(text(label).size(12))
+                        .padding([4, 10])
+                        .style(if self.period == period {
+                            ui::selected
+                        } else {
+                            ui::quiet
+                        })
+                        .on_press(Message::History(Action::Period(period))),
+                )
+            });
+        let mut connections: Vec<ConnectionChoice> = self
+            .entries
+            .iter()
+            .map(|entry| ConnectionChoice(Some(entry.connection.clone())))
+            .collect();
+        connections.sort_by(|a, b| a.0.cmp(&b.0));
+        connections.dedup();
+        connections.insert(0, ConnectionChoice(None));
+        let pickers = row![
+            pick_list(
+                connections,
+                Some(ConnectionChoice(self.connection.clone())),
+                |choice| { Message::History(Action::Connection(choice.0)) }
+            )
+            .text_size(12)
+            .padding(6)
+            .width(Fill),
+            pick_list(&MinDuration::PRESETS[..], Some(self.min_duration), |min| {
+                Message::History(Action::MinDuration(min))
+            })
+            .text_size(12)
+            .padding(6),
+        ]
+        .spacing(4);
+        let reset = button(text("Reset filters").size(12))
+            .padding([4, 10])
+            .style(ui::secondary)
+            .on_press_maybe(self.filtered().then_some(Message::History(Action::ResetFilters)));
 
-        let now = now();
-        let list = self.visible().fold(Column::new().spacing(6), |list, entry| {
+        let list = self.visible(now).fold(Column::new().spacing(6), |list, entry| {
             list.push(entry_card(entry, now))
         });
-        let list: Element<'_, Message> = if self.visible().next().is_none() {
+        let list: Element<'_, Message> = if shown == 0 {
             let hint = if self.entries.is_empty() {
                 "Queries you run from the editor appear here."
             } else {
-                "No query matches."
+                "No query matches these filters."
             };
             text(hint).size(12).color(ui::MUTED).into()
         } else {
@@ -363,9 +507,20 @@ impl History {
                 .into()
         };
 
-        column![header, search, filters, list, ui::divider(), persist, clear]
-            .spacing(12)
-            .into()
+        column![
+            header,
+            search,
+            filters,
+            periods,
+            pickers,
+            reset,
+            list,
+            ui::divider(),
+            persist,
+            clear
+        ]
+        .spacing(12)
+        .into()
     }
 }
 
@@ -801,7 +956,7 @@ mod tests {
         }
         let sqls = |history: &History| {
             history
-                .visible()
+                .visible(now())
                 .map(|entry| entry.sql.clone())
                 .collect::<Vec<_>>()
         };
@@ -823,6 +978,143 @@ mod tests {
         assert!(history.update(Action::ConfirmClear));
         history.update(Action::Filter(Filter::All));
         assert_eq!(sqls(&history), ["SELECT * FROM orders"]);
+    }
+
+    const NOW: u64 = 1_800_000_000;
+    const DAY: u64 = 86_400;
+
+    /// Entries with fixed times: (sql, connection, seconds ago, duration in ms, failed, favorite).
+    fn dated(rows: &[(&str, &str, u64, u64, bool, bool)]) -> History {
+        let mut history = History::new(None);
+        history.entries = rows
+            .iter()
+            .zip(1..)
+            .map(
+                |(&(sql, connection, ago, duration_ms, failed, favorite), id)| Entry {
+                    id,
+                    sql: sql.to_owned(),
+                    at: NOW - ago,
+                    connection: connection.to_owned(),
+                    duration_ms,
+                    rows: None,
+                    more_rows: false,
+                    status: if failed { Status::Failed } else { Status::Success },
+                    error: None,
+                    favorite,
+                },
+            )
+            .collect();
+        history
+    }
+
+    fn shown(history: &History) -> Vec<&str> {
+        history.visible(NOW).map(|entry| entry.sql.as_str()).collect()
+    }
+
+    #[test]
+    fn period_limits_are_inclusive() {
+        let mut history = dated(&[
+            ("now", "a", 0, 5, false, false),
+            ("day edge", "a", DAY, 5, false, false),
+            ("past day", "a", DAY + 1, 5, false, false),
+            ("week edge", "a", 7 * DAY, 5, false, false),
+            ("past week", "a", 7 * DAY + 1, 5, false, false),
+            ("month edge", "a", 30 * DAY, 5, false, false),
+            ("past month", "a", 30 * DAY + 1, 5, false, false),
+        ]);
+        history.update(Action::Period(Period::Day));
+        assert_eq!(shown(&history), ["now", "day edge"]);
+        history.update(Action::Period(Period::Week));
+        assert_eq!(shown(&history), ["now", "day edge", "past day", "week edge"]);
+        history.update(Action::Period(Period::Month));
+        assert_eq!(shown(&history).len(), 6);
+        history.update(Action::Period(Period::Any));
+        assert_eq!(shown(&history).len(), 7);
+        // A clock set before the Unix epoch plus 30 days must not underflow.
+        assert_eq!(Period::Month.since(10), Some(0));
+    }
+
+    #[test]
+    fn filters_combine_and_reset_keeps_the_history() {
+        let mut history = dated(&[
+            ("select fast", "shop.db", 60, 40, false, false),
+            ("select slow", "shop.db", 2 * DAY, 2_500, false, true),
+            ("select broken", "pg@prod", 3 * DAY, 1_000, true, false),
+            ("select old slow", "pg@prod", 40 * DAY, 90_000, false, true),
+        ]);
+        assert!(!history.filtered());
+
+        history.update(Action::Connection(Some("pg@prod".into())));
+        assert_eq!(shown(&history), ["select broken", "select old slow"]);
+        history.update(Action::Period(Period::Month));
+        assert_eq!(shown(&history), ["select broken"]);
+        // The minimum duration is inclusive.
+        history.update(Action::MinDuration(MinDuration(1_000)));
+        assert_eq!(shown(&history), ["select broken"]);
+        history.update(Action::Filter(Filter::Failed));
+        history.update(Action::Search("BROKEN".into()));
+        assert_eq!(shown(&history), ["select broken"]);
+
+        // Every filter set, nothing left: the "no match" case.
+        history.update(Action::Filter(Filter::Favorites));
+        assert!(shown(&history).is_empty());
+        assert!(history.filtered());
+
+        // Favorites across connections, at least a second, any time.
+        history.update(Action::Search(String::new()));
+        history.update(Action::Connection(None));
+        history.update(Action::Period(Period::Any));
+        assert_eq!(shown(&history), ["select slow", "select old slow"]);
+        history.update(Action::MinDuration(MinDuration(60_000)));
+        assert_eq!(shown(&history), ["select old slow"]);
+
+        // A connection that no longer has entries shows nothing.
+        history.update(Action::Connection(Some("gone".into())));
+        assert!(shown(&history).is_empty());
+
+        assert!(!history.update(Action::ResetFilters), "resetting saves nothing");
+        assert!(!history.filtered());
+        assert_eq!(history.search, "");
+        assert_eq!(shown(&history).len(), 4);
+        assert_eq!(history.entries.len(), 4);
+    }
+
+    #[test]
+    fn filters_never_reach_the_history_file() {
+        // A file written before the filters existed still loads.
+        let old = r#"
+persist = true
+
+[[entry]]
+id = 1
+sql = "SELECT 1"
+at = 1800000000
+connection = "shop.db"
+duration_ms = 12
+status = "success"
+favorite = true
+"#;
+        let file: HistoryFile = toml::from_str(old).expect("old history.toml");
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut history = History::new(Some(HistoryStore::at(dir.path().join(FILE_NAME))));
+        history.loaded(file.clone());
+        history.update(Action::Connection(Some("other".into())));
+        history.update(Action::Period(Period::Day));
+        history.update(Action::MinDuration(MinDuration(60_000)));
+        assert_eq!(history.visible(now()).count(), 0);
+        // Hidden entries are still written, in the same format.
+        let (_, saved, _) = history.snapshot().expect("snapshot");
+        assert_eq!(saved, file);
+        let text = toml::to_string_pretty(&saved).expect("serialize");
+        assert!(!text.contains("period") && !text.contains("min_duration"));
+    }
+
+    #[test]
+    fn duration_choices_read_naturally() {
+        assert_eq!(MinDuration(0).to_string(), "Any duration");
+        assert_eq!(MinDuration(100).to_string(), "≥ 100 ms");
+        assert_eq!(MinDuration(60_000).to_string(), "≥ 1 min");
+        assert_eq!(ConnectionChoice(None).to_string(), "All connections");
     }
 
     #[test]

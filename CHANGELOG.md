@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Filter the query history by connection, by period (last 24 hours, 7 days or
+  30 days) and by minimum duration, together with the search, favorites and
+  failed filters. The panel shows how many queries match, and **Reset filters**
+  shows them all again without touching the saved history.
 - Navigate large schema diagrams with a foldable minimap in the bottom-right
   corner. It shows every table and the visible area, follows zoom, table moves
   and **Auto layout**, and moves the view on a click or drag. Exported SVG files
