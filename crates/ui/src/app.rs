@@ -1533,10 +1533,10 @@ impl App {
         let target = match self
             .tabs
             .iter()
-            .position(|tab| tab.preview_of.as_ref() == Some(&table))
+            .position(|tab| !tab.dirty && tab.preview_of.as_ref() == Some(&table))
         {
             Some(existing) => existing,
-            None if self.tab().is_blank() => self.active_tab,
+            None if self.tab().is_blank() && !self.tab().dirty => self.active_tab,
             None => {
                 self.tabs.push(QueryTab::new(self.next_tab_number));
                 self.next_tab_number += 1;
@@ -3362,6 +3362,34 @@ mod tests {
         assert_eq!(app.tab().editor.text(), "DELETE FROM items RETURNING id");
         let _ = app.update(Message::Filter(Action::Clear));
         assert_eq!(app.tab().grid.visible_count(), 2);
+    }
+
+    #[test]
+    fn open_table_never_overwrites_a_dirty_preview_tab() {
+        use castordb_core::{TableInfo, TableKind, TableRef};
+        let (mut app, _) = App::with_startup(None);
+        let table = TableRef {
+            schema: None,
+            name: "items".into(),
+        };
+        let _ = app.update(Message::Engine(Event::Connected {
+            kind: castordb_core::DriverKind::Sqlite,
+            label: "sample".into(),
+            tables: vec![TableInfo {
+                table: table.clone(),
+                kind: TableKind::Table,
+            }],
+        }));
+        let tab = app.tab_mut();
+        tab.preview_of = Some(table);
+        tab.editor = text_editor::Content::with_text("SELECT custom FROM items");
+        tab.dirty = true;
+
+        let _ = app.open_table(0);
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tabs[0].editor.text(), "SELECT custom FROM items");
+        assert!(app.tabs[0].dirty);
+        assert_eq!(app.active_tab, 1);
     }
 
     #[test]
