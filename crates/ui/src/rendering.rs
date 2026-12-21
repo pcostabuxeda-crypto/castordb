@@ -4,11 +4,14 @@
 //! choice from `ICED_BACKEND` once at startup, so a change applies after a restart.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
 const VARIABLE: &str = "ICED_BACKEND";
 const FILE_NAME: &str = "rendering.toml";
+
+static SET_BY_USER: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Renderer {
@@ -43,6 +46,7 @@ impl Renderer {
 /// Runs in `main` before the window opens. An `ICED_BACKEND` the user set wins.
 pub fn apply() {
     if std::env::var_os(VARIABLE).is_some() {
+        SET_BY_USER.store(true, Ordering::Relaxed);
         return;
     }
     // shortcut: an unreadable file falls back to software rendering silently,
@@ -51,6 +55,11 @@ pub fn apply() {
         .and_then(|store| store.load().ok())
         .unwrap_or_default();
     std::env::set_var(VARIABLE, renderer.backends());
+}
+
+/// True when the user's own `ICED_BACKEND` picks the renderer, not the saved choice.
+pub fn overridden() -> bool {
+    SET_BY_USER.load(Ordering::Relaxed)
 }
 
 #[derive(Serialize, Deserialize)]

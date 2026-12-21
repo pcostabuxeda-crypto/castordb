@@ -656,6 +656,9 @@ impl App {
             Message::SetRenderer(renderer) => {
                 self.renderer = renderer;
                 self.notice = Some(match renderer {
+                    _ if rendering::overridden() => {
+                        "Saved, but the ICED_BACKEND environment variable still picks the renderer.".into()
+                    }
                     Renderer::Software => {
                         "Restart CastorDB to draw without the GPU, using less memory.".into()
                     }
