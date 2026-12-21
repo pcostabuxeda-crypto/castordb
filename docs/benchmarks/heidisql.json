@@ -1,0 +1,49 @@
+{
+  "name": "HeidiSQL",
+  "version": "12.23",
+  "executable": "heidisql.exe",
+  "size_mib": 85.00613307952881,
+  "database_rows": 1000000,
+  "first_run": {
+    "startup_s": 0.7772963000006712,
+    "private_mib": 27.47265625,
+    "working_set_mib": 59.203125
+  },
+  "median": {
+    "startup_s": 0.793931899999734,
+    "private_mib": 27.29296875,
+    "working_set_mib": 59.265625
+  },
+  "runs": [
+    {
+      "startup_s": 0.7772963000006712,
+      "private_mib": 27.47265625,
+      "working_set_mib": 59.203125
+    },
+    {
+      "startup_s": 0.7832889999990584,
+      "private_mib": 27.2890625,
+      "working_set_mib": 59.22265625
+    },
+    {
+      "startup_s": 0.793931899999734,
+      "private_mib": 27.1640625,
+      "working_set_mib": 59.16796875
+    },
+    {
+      "startup_s": 0.7982805999999982,
+      "private_mib": 27.390625,
+      "working_set_mib": 59.265625
+    },
+    {
+      "startup_s": 0.7842252999998891,
+      "private_mib": 27.29296875,
+      "working_set_mib": 59.296875
+    },
+    {
+      "startup_s": 0.7977056999989145,
+      "private_mib": 27.453125,
+      "working_set_mib": 59.328125
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "name": "DB Browser for SQLite",
+  "version": "3.13.1",
+  "executable": "DB Browser for SQLite.exe",
+  "size_mib": 46.98781204223633,
+  "database_rows": 1000000,
+  "first_run": {
+    "startup_s": 0.7081527999998798,
+    "private_mib": 30.03125,
+    "working_set_mib": 68.140625
+  },
+  "median": {
+    "startup_s": 0.5716859000003751,
+    "private_mib": 28.9765625,
+    "working_set_mib": 66.08203125
+  },
+  "runs": [
+    {
+      "startup_s": 0.7081527999998798,
+      "private_mib": 30.03125,
+      "working_set_mib": 68.140625
+    },
+    {
+      "startup_s": 0.5670582000002469,
+      "private_mib": 28.98828125,
+      "working_set_mib": 66.15234375
+    },
+    {
+      "startup_s": 0.5716859000003751,
+      "private_mib": 28.890625,
+      "working_set_mib": 65.94140625
+    },
+    {
+      "startup_s": 0.5677175000000716,
+      "private_mib": 28.953125,
+      "working_set_mib": 65.94140625
+    },
+    {
+      "startup_s": 0.5802249999997002,
+      "private_mib": 29.15234375,
+      "working_set_mib": 66.296875
+    },
+    {
+      "startup_s": 0.5741171999998187,
+      "private_mib": 28.9765625,
+      "working_set_mib": 66.08203125
+    }
+  ]
+}

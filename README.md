@@ -75,6 +75,18 @@ Remove `LIMIT 5` and run the query again. Pick CSV, JSON or JSON Lines and choos
 Unexpected result? [Report what you saw](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=bug_report.yml)
 with your OS and the step that failed. Please use sample data only.
 
+## Performance
+
+Each card is one app opening the same 1,000,000-row SQLite file on one Windows 11 machine
+(Ryzen 7 5800X, 32 GB RAM). Each measure keeps its colour across cards, and lower is better.
+
+![Startup time, private memory, working set and size on disk of CastorDB, DBeaver, Beekeeper Studio, DB Browser for SQLite and HeidiSQL](docs/assets/benchmarks.svg)
+
+Startup is the time until the app shows its window. Beekeeper Studio, an Electron app,
+shows its window before its content has loaded. Memory is read 10 seconds later and adds
+up every process of the app. See [docs/benchmarks.md](docs/benchmarks.md) to reproduce
+these numbers and read the raw data.
+
 ## Features
 
 - **Connect.** Drop a SQLite or DuckDB file onto the window or use the file picker. For PostgreSQL,

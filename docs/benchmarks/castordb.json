@@ -1,0 +1,49 @@
+{
+  "name": "CastorDB",
+  "version": "0.4.0 + develop",
+  "executable": "castordb.exe",
+  "size_mib": 69.8271484375,
+  "database_rows": 1000000,
+  "first_run": {
+    "startup_s": 1.930674100000033,
+    "private_mib": 211.2578125,
+    "working_set_mib": 168.62890625
+  },
+  "median": {
+    "startup_s": 0.764180000000124,
+    "private_mib": 211.1015625,
+    "working_set_mib": 168.44140625
+  },
+  "runs": [
+    {
+      "startup_s": 1.930674100000033,
+      "private_mib": 211.2578125,
+      "working_set_mib": 168.62890625
+    },
+    {
+      "startup_s": 0.8290690000012546,
+      "private_mib": 211.18359375,
+      "working_set_mib": 168.48828125
+    },
+    {
+      "startup_s": 0.7747333999996044,
+      "private_mib": 211.1015625,
+      "working_set_mib": 168.44140625
+    },
+    {
+      "startup_s": 0.7618441999984498,
+      "private_mib": 209.89453125,
+      "working_set_mib": 168.4296875
+    },
+    {
+      "startup_s": 0.7607368000008137,
+      "private_mib": 211.94921875,
+      "working_set_mib": 168.6484375
+    },
+    {
+      "startup_s": 0.764180000000124,
+      "private_mib": 210.08203125,
+      "working_set_mib": 167.9921875
+    }
+  ]
+}
