@@ -505,6 +505,23 @@ order by t.spent desc limit 10;",
 
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
+async fn render_line_actions() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::SelectTab(0));
+    app.tab_mut().editor = text_editor::Content::with_text(
+        "SELECT id, name, price\nFROM products\nWHERE stock > 0\nORDER BY price DESC;",
+    );
+    let _ = app.update(Message::Lines(editor::LineAction::Comment));
+    let _ = app.update(Message::Palette(palette::Action::Open(palette::Scope::Commands)));
+    let _ = app.update(Message::Palette(palette::Action::Search("line".into())));
+    capture(&app, &mut renderer, "line-actions")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
 async fn render_find() -> Result<()> {
     use crate::find::Action as Find;
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
