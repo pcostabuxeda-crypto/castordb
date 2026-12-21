@@ -410,3 +410,9 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
         .expect("count");
     assert_eq!(left[0].rows[0], [Value::Int(0)]);
 }
+
+#[tokio::test]
+async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
+    let driver = fixture(&require_mysql!(), "castor_export").await;
+    common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, 'Café ☕ 東京' AS name, 2.5e0 AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, 'second', -1.25e0, NULL, '@sum' ORDER BY id").await;
+}

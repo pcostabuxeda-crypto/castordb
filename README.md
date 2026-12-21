@@ -70,7 +70,7 @@ LIMIT 5;
 | Smart keyboard | Electronics | 3 |
 | Classic notebook | Kitchen | 4 |
 
-Remove `LIMIT 5` and run the query again. Pick CSV, JSON or JSON Lines and choose **Export** to save the full inventory.
+Remove `LIMIT 5` and run the query again. Pick CSV, JSON, JSON Lines, Excel or Parquet and choose **Export** to save the full inventory.
 
 Unexpected result? [Report what you saw](https://github.com/pcostabuxeda-crypto/castordb/issues/new?template=bug_report.yml)
 with your OS and the step that failed. Please use sample data only.
@@ -127,7 +127,17 @@ memory on the same machine.
 - **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
   cells. A tinted background and italics distinguish `NULL` from text.
 - **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
-  spreadsheets as tab-separated values. **Export** streams the remaining pages to disk as CSV, JSON or JSON Lines.
+  spreadsheets as tab-separated values. **Export** streams the remaining pages to disk as CSV, JSON,
+  JSON Lines, Excel (`.xlsx`) or Parquet, in batches so memory stays flat. Choose **Cancel** or press Esc
+  to stop an export: the file you picked is left as it was.
+  - **Excel** keeps numbers, booleans and empty `NULL` cells, with a bold, frozen and filtered header row.
+    Past Excel's 1,048,576 rows the export continues on new sheets (`Results 2`, …). Text that starts
+    with `=`, `+`, `-` or `@` stays text and never runs as a formula. Excel cannot hold integers beyond
+    ±2^53 or cells longer than 32,767 characters: those integers stay text, and longer text is cut
+    (the status bar says how many cells).
+  - **Parquet** gives each column one type (integer, float, boolean, text or binary) from the first rows
+    that have values, compressed with Snappy. Dates and decimals stay text, as in the grid. A column
+    that changes type later stops the export with a message: export it as CSV or JSON instead.
 - **Import CSV.** Choose **Import CSV** in the tab bar or drop a `.csv` file on the window.
   CastorDB detects the separator, the header row and each column's type, which you can change,
   and previews the first 100 rows. Create a new table or match the CSV columns to an existing one.
@@ -495,7 +505,7 @@ See the [changelog](CHANGELOG.md) for release history. Everyone taking part foll
 [SECURITY.md](SECURITY.md), never in a public issue. [ACCESSIBILITY.md](ACCESSIBILITY.md) lists
 what works with assistive technology, known limitations and how to report a barrier.
 
-- [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON export and CSV import.
+- [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON/Excel/Parquet export and CSV import.
 - [castordb-ui](crates/ui) provides the Iced desktop app and talks to the engine over channels.
 
 <details>
@@ -518,7 +528,7 @@ crates/
       driver/sqlserver.rs  SQL Server driver (TDS via tiberius)
       driver/ssh.rs        SSH tunnels (russh) and the driver that closes them
       query.rs             QueryCursor (paged, cancellable) + generic row pump
-      export.rs            streaming CSV, JSON and JSON Lines export
+      export.rs            streaming CSV, JSON, JSON Lines, Excel and Parquet export
       import.rs            CSV sniffing, preview and transactional import
       sample.rs            generated sample SQLite database
       sql.rs               dependency-free SQL lexer and statement splitter

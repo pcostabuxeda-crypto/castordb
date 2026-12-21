@@ -188,6 +188,7 @@ async fn file_writes_persist_and_csv_export_drains_the_cursor() -> Result<(), Db
         first.columns,
         Arc::new(first.rows),
         Some(Arc::new(tokio::sync::Mutex::new(cursor))),
+        Default::default(),
         |_| {},
     )
     .await?;
@@ -235,6 +236,65 @@ async fn csv_batches_are_atomic() -> Result<(), DbError> {
     assert_eq!(
         query(db.as_ref(), &table.preview_sql()).await?[0][0],
         Value::Int(42)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
+    let driver = connect(&config(":memory:")).await.expect("connect");
+    common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, 'Café ☕ 東京' AS name, 2.5::DOUBLE AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, 'second', -1.25::DOUBLE, NULL, '@sum' ORDER BY id").await;
+}
+
+/// DuckDB's own Parquet reader, a separate implementation, reads back what CastorDB wrote.
+#[tokio::test]
+async fn parquet_export_reads_back_in_duckdb() -> Result<(), DbError> {
+    use castordb_core::export::{export, ExportFormat};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("people.parquet");
+    let db = connect(&config(":memory:")).await?;
+    let mut cursor = db.execute(
+        "SELECT 1 AS id, 'Café ☕' AS name, NULL::INTEGER AS age, 'x'::BLOB AS raw, true AS ok \
+         UNION ALL SELECT 2, NULL, 7, NULL, false ORDER BY id"
+            .into(),
+        QueryOptions::new(1),
+    );
+    let first = cursor.next_page().await?.ok_or(DbError::NotConnected)?;
+    export(
+        path.clone(),
+        ExportFormat::Parquet,
+        first.columns,
+        Arc::new(first.rows),
+        Some(Arc::new(tokio::sync::Mutex::new(cursor))),
+        Default::default(),
+        |_| {},
+    )
+    .await?;
+    let sql = format!(
+        "SELECT id, name, age, raw, ok, typeof(id), typeof(age), typeof(raw), typeof(ok) FROM read_parquet('{}') ORDER BY id",
+        path.display().to_string().replace('\'', "''")
+    );
+    let rows = query(db.as_ref(), &sql).await?;
+    let text = |s: &str| Value::Text(s.into());
+    assert_eq!(
+        rows[0],
+        vec![
+            Value::Int(1),
+            text("Café ☕"),
+            Value::Null,
+            Value::Bytes(b"x".to_vec()),
+            Value::Bool(true),
+            text("BIGINT"),
+            text("BIGINT"),
+            text("BLOB"),
+            text("BOOLEAN"),
+        ]
+    );
+    assert_eq!(
+        rows[1][1..5],
+        [Value::Null, Value::Int(7), Value::Null, Value::Bool(false)]
     );
     Ok(())
 }

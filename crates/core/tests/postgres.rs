@@ -617,3 +617,9 @@ async fn csv_import_copies_rows_and_rolls_back_on_error() {
         .await
         .expect("cleanup");
 }
+
+#[tokio::test]
+async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
+    let driver = driver(&require_pg!()).await;
+    common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, 'Café ☕ 東京' AS name, 2.5::float8 AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, 'second', -1.25, NULL, '@sum' ORDER BY id").await;
+}
