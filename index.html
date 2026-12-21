@@ -125,7 +125,7 @@
 <section id="engines" class="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
   <h2 class="text-center text-3xl font-bold tracking-tight text-brand">Four engines, one small app</h2>
   <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">Query, explain, edit, import, compare and diagram the same way on every engine. New in v0.4.0: MySQL, MariaDB and SQL Server.</p>
-  <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+  <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
     <div class="rounded-2xl border border-line bg-white p-5">
       <h3 class="font-semibold">SQLite</h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">Open a <code>.db</code> file or drop it onto the window. Bundled, nothing to install.</p>
@@ -142,7 +142,22 @@
       <h3 class="font-semibold">SQL Server <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">New</span></h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">SQL Server 2008 or later and Azure SQL Database, with a SQL Server login.</p>
     </div>
+    <div class="rounded-2xl border border-line bg-white p-5">
+      <h3 class="font-semibold">DuckDB <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+      <p class="mt-2 text-sm leading-relaxed text-ink/80">Open a <code>.duckdb</code> file or an in-memory session, and query local Parquet, CSV and JSON files in place.</p>
+    </div>
   </div>
+</section>
+
+<!-- 2d. Performance -->
+<section id="performance" class="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
+  <h2 class="text-center text-3xl font-bold tracking-tight text-brand">Light on your machine</h2>
+  <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">Startup time, memory and size on disk next to DBeaver and other database clients, on the same Windows 11 machine.</p>
+  <img src="assets/benchmarks.svg" width="880" height="956" loading="lazy"
+       alt="CastorDB starts in 0.11 s with 12 MiB of private memory and 70 MiB on disk; DBeaver takes 4.44 s, 501 MiB and 197 MiB; Beekeeper Studio, DB Browser for SQLite and HeidiSQL are shown too"
+       class="mx-auto mt-8 w-full max-w-3xl">
+  <p class="mx-auto mt-4 max-w-2xl text-center text-sm text-ink/70">CastorDB figures are for the next release, which draws in software by default. v0.4.0 draws with the GPU and uses about 210 MiB.
+    <a href="https://github.com/pcostabuxeda-crypto/castordb/blob/develop/docs/benchmarks.md" class="font-medium text-brand underline-offset-2 hover:underline">How it was measured</a></p>
 </section>
 
 <!-- 3. Download & Try it -->
@@ -342,6 +357,21 @@
         <h3 class="mt-4 font-semibold">Column profiles</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Profile a result column from the inspector: rows analyzed, distinct values, NULL share, minimum, maximum and mean, and a chart of the most frequent values.</p>
       </div>
+      <div class="rounded-2xl border border-line bg-white p-6">
+        <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>
+        <h3 class="mt-4 font-semibold">SSH tunnels <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Reach PostgreSQL, MySQL, MariaDB and SQL Server through an SSH server with a password or a private key. Host keys are checked against <code>known_hosts</code> or confirmed on first connect.</p>
+      </div>
+      <div class="rounded-2xl border border-line bg-white p-6">
+        <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H7a2 2 0 00-2 2v4l-2 2 2 2v4a2 2 0 002 2h1M16 4h1a2 2 0 012 2v4l2 2-2 2v4a2 2 0 01-2 2h-1"/></svg>
+        <h3 class="mt-4 font-semibold">SQL snippets <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Save reusable SQL in folders, search it with <kbd>Ctrl+Shift+K</kbd>, fill in its variables and preview the result before inserting it into the editor.</p>
+      </div>
+      <div class="rounded-2xl border border-line bg-white p-6">
+        <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg>
+        <h3 class="mt-4 font-semibold">Query local files <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Drop a Parquet, CSV or JSON file to preview its rows, analyze column statistics and query selected columns in a DuckDB workspace, without importing the data.</p>
+      </div>
     </div>
 
     <h2 id="shortcuts" class="mt-16 text-3xl font-bold tracking-tight text-brand">Keyboard shortcuts</h2>
@@ -354,6 +384,7 @@
         <tbody class="divide-y divide-line [&_kbd]:rounded [&_kbd]:border [&_kbd]:border-line [&_kbd]:bg-page [&_kbd]:px-1.5 [&_kbd]:py-0.5 [&_kbd]:font-mono [&_kbd]:text-xs">
           <tr><td class="px-5 py-3">Search commands, tabs and database objects</td><td class="px-5 py-3"><kbd>Ctrl+Shift+P</kbd></td></tr>
           <tr><td class="px-5 py-3">Find a table or view</td><td class="px-5 py-3"><kbd>Ctrl+P</kbd></td></tr>
+          <tr><td class="px-5 py-3">Search and insert SQL snippets <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></td><td class="px-5 py-3"><kbd>Ctrl+Shift+K</kbd></td></tr>
           <tr><td class="px-5 py-3">Run the selection or the statement at the cursor</td><td class="px-5 py-3"><kbd>Ctrl+Enter</kbd></td></tr>
           <tr><td class="px-5 py-3">Run the entire script</td><td class="px-5 py-3"><kbd>F5</kbd> or <kbd>Ctrl+Shift+Enter</kbd></td></tr>
           <tr><td class="px-5 py-3">Cancel a running query</td><td class="px-5 py-3"><kbd>Esc</kbd></td></tr>

@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="956" viewBox="0 0 880 956" role="img" aria-label="Startup time, memory and disk size of CastorDB and other database clients">
+<style>
+text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 13px; fill: #191919; }
+.card { fill: #ffffff; stroke: #d0d7de; }
+.name { font-size: 16px; font-weight: 600; }
+.muted { fill: #666666; }
+.label { fill: #444444; }
+.value { font-weight: 600; }
+.m0 { fill: #257de0; }
+.m1 { fill: #f47230; }
+.m2 { fill: #00b894; }
+.m3 { fill: #f2a600; }
+</style>
+<text class="muted" x="16" y="24">Lower is better. Opening a 1,000,000-row SQLite file on Windows 11; median of 5 runs.</text>
+<g transform="translate(16,40)">
+<rect class="card" width="848" height="168" rx="10"/>
+<text class="name" x="20" y="28">CastorDB</text>
+<text class="muted" x="828" y="28" text-anchor="end">0.4.0 + develop</text>
+<text class="label" x="20" y="59">Startup</text>
+<rect class="m0" x="150" y="47" width="12.8" height="16" rx="4"><title>CastorDB: Startup 0.11 s</title></rect>
+<text class="value" x="170.8" y="59">0.11 s</text>
+<text class="label" x="20" y="87">Private memory</text>
+<rect class="m1" x="150" y="75" width="5.9" height="16" rx="4"><title>CastorDB: Private memory 12 MiB</title></rect>
+<text class="value" x="163.9" y="87">12 MiB</text>
+<text class="label" x="20" y="115">Working set</text>
+<rect class="m2" x="150" y="103" width="13.2" height="16" rx="4"><title>CastorDB: Working set 31 MiB</title></rect>
+<text class="value" x="171.2" y="115">31 MiB</text>
+<text class="label" x="20" y="143">Size on disk</text>
+<rect class="m3" x="150" y="131" width="30.4" height="16" rx="4"><title>CastorDB: Size on disk 70 MiB</title></rect>
+<text class="value" x="188.4" y="143">70 MiB</text>
+</g>
+<g transform="translate(16,220)">
+<rect class="card" width="848" height="168" rx="10"/>
+<text class="name" x="20" y="28">DBeaver</text>
+<text class="muted" x="828" y="28" text-anchor="end">26.3.0 CE</text>
+<text class="label" x="20" y="59">Startup</text>
+<rect class="m0" x="150" y="47" width="520.0" height="16" rx="4"><title>DBeaver: Startup 4.44 s</title></rect>
+<text class="value" x="678.0" y="59">4.44 s</text>
+<text class="label" x="20" y="87">Private memory</text>
+<rect class="m1" x="150" y="75" width="244.2" height="16" rx="4"><title>DBeaver: Private memory 501 MiB</title></rect>
+<text class="value" x="402.2" y="87">501 MiB</text>
+<text class="label" x="20" y="115">Working set</text>
+<rect class="m2" x="150" y="103" width="275.7" height="16" rx="4"><title>DBeaver: Working set 641 MiB</title></rect>
+<text class="value" x="433.7" y="115">641 MiB</text>
+<text class="label" x="20" y="143">Size on disk</text>
+<rect class="m3" x="150" y="131" width="86.0" height="16" rx="4"><title>DBeaver: Size on disk 197 MiB</title></rect>
+<text class="value" x="244.0" y="143">197 MiB</text>
+</g>
+<g transform="translate(16,400)">
+<rect class="card" width="848" height="168" rx="10"/>
+<text class="name" x="20" y="28">Beekeeper Studio</text>
+<text class="muted" x="828" y="28" text-anchor="end">6.3.5</text>
+<text class="label" x="20" y="59">Startup</text>
+<rect class="m0" x="150" y="47" width="70.8" height="16" rx="4"><title>Beekeeper Studio: Startup 0.61 s</title></rect>
+<text class="value" x="228.8" y="59">0.61 s</text>
+<text class="label" x="20" y="87">Private memory</text>
+<rect class="m1" x="150" y="75" width="520.0" height="16" rx="4"><title>Beekeeper Studio: Private memory 1068 MiB</title></rect>
+<text class="value" x="678.0" y="87">1068 MiB</text>
+<text class="label" x="20" y="115">Working set</text>
+<rect class="m2" x="150" y="103" width="520.0" height="16" rx="4"><title>Beekeeper Studio: Working set 1209 MiB</title></rect>
+<text class="value" x="678.0" y="115">1209 MiB</text>
+<text class="label" x="20" y="143">Size on disk</text>
+<rect class="m3" x="150" y="131" width="520.0" height="16" rx="4"><title>Beekeeper Studio: Size on disk 1193 MiB</title></rect>
+<text class="value" x="678.0" y="143">1193 MiB</text>
+</g>
+<g transform="translate(16,580)">
+<rect class="card" width="848" height="168" rx="10"/>
+<text class="name" x="20" y="28">DB Browser for SQLite</text>
+<text class="muted" x="828" y="28" text-anchor="end">3.13.1</text>
+<text class="label" x="20" y="59">Startup</text>
+<rect class="m0" x="150" y="47" width="66.9" height="16" rx="4"><title>DB Browser for SQLite: Startup 0.57 s</title></rect>
+<text class="value" x="224.9" y="59">0.57 s</text>
+<text class="label" x="20" y="87">Private memory</text>
+<rect class="m1" x="150" y="75" width="14.1" height="16" rx="4"><title>DB Browser for SQLite: Private memory 29 MiB</title></rect>
+<text class="value" x="172.1" y="87">29 MiB</text>
+<text class="label" x="20" y="115">Working set</text>
+<rect class="m2" x="150" y="103" width="28.4" height="16" rx="4"><title>DB Browser for SQLite: Working set 66 MiB</title></rect>
+<text class="value" x="186.4" y="115">66 MiB</text>
+<text class="label" x="20" y="143">Size on disk</text>
+<rect class="m3" x="150" y="131" width="20.5" height="16" rx="4"><title>DB Browser for SQLite: Size on disk 47 MiB</title></rect>
+<text class="value" x="178.5" y="143">47 MiB</text>
+</g>
+<g transform="translate(16,760)">
+<rect class="card" width="848" height="168" rx="10"/>
+<text class="name" x="20" y="28">HeidiSQL</text>
+<text class="muted" x="828" y="28" text-anchor="end">12.23</text>
+<text class="label" x="20" y="59">Startup</text>
+<rect class="m0" x="150" y="47" width="92.9" height="16" rx="4"><title>HeidiSQL: Startup 0.79 s</title></rect>
+<text class="value" x="250.9" y="59">0.79 s</text>
+<text class="label" x="20" y="87">Private memory</text>
+<rect class="m1" x="150" y="75" width="13.3" height="16" rx="4"><title>HeidiSQL: Private memory 27 MiB</title></rect>
+<text class="value" x="171.3" y="87">27 MiB</text>
+<text class="label" x="20" y="115">Working set</text>
+<rect class="m2" x="150" y="103" width="25.5" height="16" rx="4"><title>HeidiSQL: Working set 59 MiB</title></rect>
+<text class="value" x="183.5" y="115">59 MiB</text>
+<text class="label" x="20" y="143">Size on disk</text>
+<rect class="m3" x="150" y="131" width="37.0" height="16" rx="4"><title>HeidiSQL: Size on disk 85 MiB</title></rect>
+<text class="value" x="195.0" y="143">85 MiB</text>
+</g>
+</svg>
