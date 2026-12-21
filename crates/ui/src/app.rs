@@ -40,7 +40,7 @@ use crate::grid::Selection;
 use crate::history::{self, History, HistoryFile, HistoryStore, Outcome};
 use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWizard};
 use crate::plan::{self, Plan};
-use crate::profiles::{self, Profile, ProfileStore};
+use crate::profiles::{self, Profile, ProfileStore, Secret};
 use crate::query_tab::QueryTab;
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 
@@ -76,7 +76,12 @@ pub enum Message {
     Connect,
     OpenSample,
     FileDropped(PathBuf),
-    StoredPasswordLoaded(Result<Option<String>, String>),
+    /// The stored database password and SSH secret.
+    StoredPasswordLoaded(Result<(Option<String>, Option<String>), String>),
+    BrowseSshKey,
+    SshKeyPicked(Option<PathBuf>),
+    /// Trust the SSH host key the server offered, then connect again.
+    TrustHostKey,
     Disconnect,
     ToggleConnectionForm,
 
@@ -774,12 +779,26 @@ impl App {
                 Task::none()
             }
             Message::LocalFilePicked(None) => Task::none(),
+            Message::BrowseSshKey => Task::perform(pick_ssh_key(), Message::SshKeyPicked),
+            Message::SshKeyPicked(path) => {
+                if let Some(path) = path {
+                    self.form.ssh.key_path = path.display().to_string();
+                }
+                Task::none()
+            }
+            Message::TrustHostKey => {
+                self.form.trust_host_key();
+                self.notice = Some(String::from(
+                    "Host key trusted: save the connection to remember it",
+                ));
+                self.connect()
+            }
             Message::Connect => self.connect(),
-            Message::StoredPasswordLoaded(Ok(password)) => {
-                if password.is_none() {
+            Message::StoredPasswordLoaded(Ok((password, ssh_secret))) => {
+                if password.is_none() && self.form.password.is_empty() {
                     self.notice = Some(String::from("No saved password found: type it and connect again"));
                 }
-                self.connect_with(password);
+                self.connect_with(password, ssh_secret);
                 Task::none()
             }
             Message::StoredPasswordLoaded(Err(error)) => {
@@ -1314,6 +1333,10 @@ impl App {
                 self.connection = ConnectionState::Disconnected;
                 self.notice = Some(format!("Connection failed: {error}"));
             }
+            Event::HostKeyUnknown { fingerprint, .. } => {
+                self.form.offer_host_key(fingerprint);
+                self.form_open = true;
+            }
             Event::SamplePrepared {
                 path,
                 created,
@@ -1701,17 +1724,22 @@ impl App {
             if let Some(id) = self.form.profile_id.clone() {
                 self.connection = ConnectionState::Connecting;
                 return Task::perform(
-                    profiles::run_blocking(move || profiles::load_password(&id)),
+                    profiles::run_blocking(move || {
+                        Ok((
+                            profiles::load_password(&id, Secret::Database)?,
+                            profiles::load_password(&id, Secret::Ssh)?,
+                        ))
+                    }),
                     Message::StoredPasswordLoaded,
                 );
             }
         }
-        self.connect_with(None);
+        self.connect_with(None, None);
         Task::none()
     }
 
-    fn connect_with(&mut self, stored_password: Option<String>) {
-        match self.form.to_config(stored_password) {
+    fn connect_with(&mut self, stored_password: Option<String>, stored_ssh_secret: Option<String>) {
+        match self.form.to_config(stored_password, stored_ssh_secret) {
             Ok(config) => {
                 let request = if self.form.safety.read_only {
                     Request::ConnectReadOnly(config)
@@ -1751,6 +1779,8 @@ impl App {
         let had_password = self.profiles.iter().any(|p| p.id == id && p.save_password);
         let save_password = profile.save_password;
         let password = self.form.password.clone();
+        let has_ssh = profile.ssh().is_some();
+        let ssh_secret = self.form.ssh.secret.clone();
 
         let mut updated = self.profiles.clone();
         match updated.iter_mut().find(|existing| existing.id == id) {
@@ -1763,13 +1793,21 @@ impl App {
             profiles::run_blocking(move || {
                 store.save(&updated)?;
                 // The file is saved: a credential store failure is only a warning.
-                let secret = if save_password && !password.is_empty() {
-                    profiles::store_password(&id, &password)
-                } else if !save_password && had_password {
-                    profiles::delete_password(&id)
-                } else {
-                    Ok(())
-                };
+                let mut secret = Ok(());
+                // A removed tunnel takes its stored SSH secret with it.
+                for (kind, value, used) in [
+                    (Secret::Database, &password, true),
+                    (Secret::Ssh, &ssh_secret, has_ssh),
+                ] {
+                    let result = if save_password && used && !value.is_empty() {
+                        profiles::store_password(&id, kind, value)
+                    } else if had_password && !(save_password && used) {
+                        profiles::delete_password(&id, kind)
+                    } else {
+                        Ok(())
+                    };
+                    secret = secret.and(result);
+                }
                 let warning = secret
                     .err()
                     .map(|error| format!("Saved, but the password was not stored: {error}"));
@@ -1794,7 +1832,8 @@ impl App {
             profiles::run_blocking(move || {
                 store.save(&updated)?;
                 let warning = if had_password {
-                    profiles::delete_password(&id)
+                    profiles::delete_password(&id, Secret::Database)
+                        .and(profiles::delete_password(&id, Secret::Ssh))
                         .err()
                         .map(|error| format!("Deleted, but the stored password was not removed: {error}"))
                 } else {
@@ -2803,6 +2842,17 @@ async fn pick_local_file() -> Option<PathBuf> {
         .map(|file| file.path().to_path_buf())
 }
 
+async fn pick_ssh_key() -> Option<PathBuf> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Choose an SSH private key");
+    if let Some(dir) = std::env::home_dir()
+        .map(|home| home.join(".ssh"))
+        .filter(|dir| dir.is_dir())
+    {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_file().await.map(|file| file.path().to_path_buf())
+}
+
 async fn pick_export_path(format: ExportFormat) -> Option<PathBuf> {
     let extension = format.extension();
     rfd::AsyncFileDialog::new()
@@ -3479,7 +3529,7 @@ mod startup_tests {
         let mut form = ConnectionForm::from_mysql(MySqlConfig::default());
         form.update(FormMessage::Kind(DriverKind::SqlServer));
         assert_eq!((form.port.as_str(), form.user.as_str()), ("1433", "sa"));
-        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None) else {
+        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None, None) else {
             panic!("expected a SQL Server config");
         };
         assert_eq!(config.database, "master");
@@ -3488,11 +3538,26 @@ mod startup_tests {
         ));
         assert_eq!(form.kind, DriverKind::SqlServer);
         assert!(form.url.is_empty(), "the URL holds a password");
-        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None) else {
+        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None, None) else {
             panic!("expected a SQL Server config");
         };
         assert_eq!((config.port, config.database.as_str()), (51433, "sales"));
         assert_eq!(config.password.as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn an_unknown_ssh_host_key_is_shown_then_trusted() {
+        let (mut app, _) = App::with_startup(None);
+        app.form_open = false;
+        let _ = app.update(Message::Engine(Event::HostKeyUnknown {
+            host: "bastion:22".into(),
+            fingerprint: "SHA256:abc".into(),
+        }));
+        assert!(app.form_open && app.form.ssh.open);
+        assert_eq!(app.form.ssh.offered_key.as_deref(), Some("SHA256:abc"));
+        let _ = app.update(Message::TrustHostKey);
+        assert_eq!(app.form.ssh.host_key.as_deref(), Some("SHA256:abc"));
+        assert_eq!(app.form.ssh.offered_key, None);
     }
 
     #[test]
@@ -3501,7 +3566,10 @@ mod startup_tests {
         let mut form = ConnectionForm::from_postgres(PostgresConfig::default());
         form.update(FormMessage::Kind(DriverKind::MySql));
         assert_eq!((form.port.as_str(), form.user.as_str()), ("3306", "root"));
-        assert_eq!(form.to_config(None), Err("Database is required for MySQL".into()));
+        assert_eq!(
+            form.to_config(None, None),
+            Err("Database is required for MySQL".into())
+        );
         form.update(FormMessage::Port("3307".into()));
         form.update(FormMessage::Kind(DriverKind::Postgres));
         assert_eq!((form.port.as_str(), form.user.as_str()), ("3307", "postgres"));
@@ -3512,7 +3580,7 @@ mod startup_tests {
         ));
         assert_eq!(form.kind, DriverKind::MySql);
         assert!(form.url.is_empty(), "the URL holds a password");
-        let Ok(ConnectionConfig::MySql(config)) = form.to_config(None) else {
+        let Ok(ConnectionConfig::MySql(config)) = form.to_config(None, None) else {
             panic!("expected a MySQL config");
         };
         assert_eq!((config.port, config.database.as_str()), (3310, "shop"));
@@ -3548,7 +3616,7 @@ mod startup_tests {
             assert_eq!(form.local_path, path);
             assert!(!form.needs_stored_password());
             assert_eq!(
-                form.to_config(None).unwrap(),
+                form.to_config(None, None).unwrap(),
                 castordb_core::ConnectionConfig::DuckDb { path: path.into() }
             );
         }

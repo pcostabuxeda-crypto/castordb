@@ -313,6 +313,33 @@ ORDER BY units DESC;",
 
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
+async fn render_ssh() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::NewPostgres);
+    for message in [
+        FormMessage::Name("Orders (production)".into()),
+        FormMessage::Host("db.internal".into()),
+        FormMessage::Database("orders".into()),
+        FormMessage::User("reporting".into()),
+        FormMessage::ToggleSsh,
+        FormMessage::SshEnabled(true),
+        FormMessage::SshHost("bastion.example.com".into()),
+        FormMessage::SshUser("deploy".into()),
+        FormMessage::SshUseKey(true),
+        FormMessage::SshKeyPath("~/.ssh/id_ed25519".into()),
+    ] {
+        let _ = app.update(Message::Form(message));
+    }
+    app.form
+        .offer_host_key("SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8".into());
+    capture(&app, &mut renderer, "ssh")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
 async fn render_connections() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await

@@ -98,6 +98,8 @@ with your OS and the step that failed. Please use sample data only.
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
+- **[Connect through SSH](#ssh-tunnels)** (unreleased). Reach PostgreSQL, MySQL, MariaDB or SQL Server behind
+  a bastion host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
@@ -273,6 +275,26 @@ unsaved SQL. CastorDB asks about those tabs before closing a workspace or the wi
 
 ![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
 
+### SSH tunnels
+
+For a database that only accepts connections from inside its network, open **SSH Tunnel** below
+the PostgreSQL, MySQL or SQL Server fields and check **Connect through an SSH server**. Enter the
+SSH host, port (22 by default) and user, then choose **Password** or **Private key**. Keys can be
+OpenSSH, PEM or PKCS#8 files, such as `~/.ssh/id_ed25519`; enter a passphrase only for encrypted
+keys. SSH agents and jump chains are not supported. **Host** and **Port** above stay the database
+address as the SSH server sees it, for example `localhost` or `db.internal`.
+
+CastorDB checks the server's host key against `~/.ssh/known_hosts`. When the host is not listed,
+the first connection stops and shows the key's `SHA256:` fingerprint. Compare it with the one
+the server administrator gives you (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), then
+click **Trust and connect**. Save the connection to remember the key. CastorDB refuses a server
+whose key no longer matches `known_hosts` or the saved fingerprint.
+
+With **Remember passwords in the OS keychain**, the SSH password or key passphrase is stored
+next to the database password, never in `connections.toml`. Each workspace opens its own
+tunnel on a random port of `127.0.0.1` and closes it on disconnect or when the workspace closes.
+Other programs running as you could use that port while it is open, as with `ssh -L`.
+
 ### Connection safety
 
 Open **Connection settings** in the sidebar. Choose **Development**, **Staging**
@@ -447,6 +469,7 @@ crates/
       driver/postgres.rs   PostgreSQL driver
       driver/mysql.rs      MySQL and MariaDB driver
       driver/sqlserver.rs  SQL Server driver (TDS via tiberius)
+      driver/ssh.rs        SSH tunnels (russh) and the driver that closes them
       query.rs             QueryCursor (paged, cancellable) + generic row pump
       export.rs            streaming CSV, JSON and JSON Lines export
       import.rs            CSV sniffing, preview and transactional import
@@ -458,6 +481,7 @@ crates/
     tests/postgres.rs      end-to-end tests (PostgreSQL, opt-in)
     tests/mysql.rs         end-to-end tests (MySQL and MariaDB, opt-in)
     tests/sqlserver.rs     end-to-end tests (SQL Server, opt-in)
+    tests/ssh.rs           SSH tunnels against an in-process SSH server
     tests/sample.rs        sample database content and integrity
   ui/                      castordb-ui: Iced front-end, binary `castordb`
     src/
@@ -504,6 +528,9 @@ docker run -d --name castordb-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Castor
     -p 127.0.0.1:51433:1433 mcr.microsoft.com/mssql/server:2022-latest
 CASTORDB_MSSQL_URL=sqlserver://sa:Castor_db1@127.0.0.1:51433/master cargo test --workspace --locked
 ```
+
+SSH tunnel tests start their own SSH server and need no setup. With `CASTORDB_PG_URL` set,
+they also run PostgreSQL through a tunnel.
 
 The optional keychain test uses your real OS credential store. Run it explicitly with
 `cargo test -p castordb-ui -- --ignored`.

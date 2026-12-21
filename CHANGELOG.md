@@ -17,6 +17,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and export paged results. Drop Parquet or JSON to prepare a preview query.
 - The core API adds `DuckDb` variants to `DriverKind`, `ConnectionConfig` and
   `DbError`. Update exhaustive matches when upgrading.
+- Connect to PostgreSQL, MySQL, MariaDB and SQL Server through an SSH tunnel,
+  set in the new **SSH Tunnel** section of the connection form. Log in with a
+  password or a private key. Host keys are checked against `~/.ssh/known_hosts`
+  or confirmed by fingerprint on first connect, and SSH secrets are kept in the
+  OS keychain. Each workspace's tunnel closes with its connection.
+- The core API adds an `ssh` field to `PostgresConfig`, `MySqlConfig` and
+  `SqlServerConfig`, `Ssh` and `UnknownHostKey` variants to `DbError` and an
+  `Event::HostKeyUnknown` engine event.
+
+### Changed
+
+- The connection form's keychain option now reads **Remember passwords in the OS
+  keychain**, as it also covers the SSH password or key passphrase.
 
 ### Fixed
 
