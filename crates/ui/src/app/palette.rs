@@ -280,6 +280,20 @@ impl Palette {
             Message::ShowHistory(false),
         );
         command("Toggle sidebar", Icon::Panel, "Ctrl+B", Message::ToggleSidebar);
+        match app.renderer {
+            crate::rendering::Renderer::Software => command(
+                "Use GPU rendering",
+                Icon::Settings,
+                "Smoother on large screens · restart",
+                Message::SetRenderer(crate::rendering::Renderer::Gpu),
+            ),
+            crate::rendering::Renderer::Gpu => command(
+                "Use software rendering",
+                Icon::Settings,
+                "Less memory · restart",
+                Message::SetRenderer(crate::rendering::Renderer::Software),
+            ),
+        }
         if connected {
             command(
                 "Refresh tables and views",

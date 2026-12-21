@@ -43,6 +43,7 @@ use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWiz
 use crate::plan::{self, Plan};
 use crate::profiles::{self, Profile, ProfileStore, Secret};
 use crate::query_tab::QueryTab;
+use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
@@ -136,6 +137,9 @@ pub enum Message {
     Undo,
     Redo,
     Format(formatting::Action),
+    /// Save the renderer for the next start.
+    SetRenderer(Renderer),
+    RendererSaved(Result<(), String>),
     Find(crate::find::Action),
     Complete(Completion),
     Run(RunScope),
@@ -215,6 +219,8 @@ pub struct App {
     format_options: castordb_core::format::FormatOptions,
     format_store: Option<formatting::Store>,
     format_options_open: bool,
+    /// The renderer chosen for the next start; this process keeps its own.
+    renderer: Renderer,
     /// The CSV import wizard, shown over the workspace while open.
     import: Option<ImportWizard>,
     /// What to open once the engine is ready (from the command line).
@@ -340,6 +346,7 @@ impl App {
             format_options: Default::default(),
             format_store: None,
             format_options_open: false,
+            renderer: Renderer::current(),
             import: None,
             startup,
         }
@@ -406,6 +413,7 @@ impl App {
                 | Message::FileSaved { .. }
                 | Message::SavePathPicked(..)
                 | Message::ExportPathPicked(..)
+                | Message::RendererSaved(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 _ => return Task::none(),
             }
@@ -480,6 +488,7 @@ impl App {
                 | Message::SqlFilePicked(_)
                 | Message::LocalFilePicked(_)
                 | Message::SavePathPicked(..)
+                | Message::RendererSaved(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 _ => return Task::none(),
             }
@@ -500,6 +509,7 @@ impl App {
                 | Message::HistorySaved(_)
                 | Message::ProfilesSaved(_)
                 | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 _ => return Task::none(),
             }
@@ -522,6 +532,7 @@ impl App {
                 | Message::HistorySaved(_)
                 | Message::ProfilesSaved(_)
                 | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 _ => return Task::none(),
             }
@@ -545,6 +556,7 @@ impl App {
                 | Message::ProfilesSaved(_)
                 | Message::HistoryLoaded(_)
                 | Message::HistorySaved(_)
+                | Message::RendererSaved(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 Message::GridScrolled(_)
                 | Message::Grid(crate::grid::GridAction::PinnedScrolled(_))
@@ -639,6 +651,29 @@ impl App {
             }
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
+                Task::none()
+            }
+            Message::SetRenderer(renderer) => {
+                self.renderer = renderer;
+                self.notice = Some(match renderer {
+                    _ if rendering::overridden() => {
+                        "Saved, but the ICED_BACKEND environment variable still picks the renderer.".into()
+                    }
+                    Renderer::Software => {
+                        "Restart CastorDB to draw without the GPU, using less memory.".into()
+                    }
+                    Renderer::Gpu => {
+                        "Restart CastorDB to draw with the GPU, smoother on large screens.".into()
+                    }
+                });
+                let Some(store) = rendering::Store::default_location() else {
+                    return Task::none();
+                };
+                Task::perform(run_io(move || store.save(renderer)), Message::RendererSaved)
+            }
+            Message::RendererSaved(Ok(())) => Task::none(),
+            Message::RendererSaved(Err(error)) => {
+                self.notice = Some(format!("Renderer choice not saved: {error}"));
                 Task::none()
             }
             Message::ChartSaved(result) => {

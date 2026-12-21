@@ -31,6 +31,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- CastorDB now draws its window in software by default. It starts in about a
+  tenth of a second and uses about 12 MiB of memory instead of about 200 MiB of
+  GPU driver memory. Scrolling large results costs more CPU than on the GPU, so
+  choose **Use GPU rendering** in the command palette (Ctrl/Cmd+Shift+P) and
+  restart for smoother scrolling on large or 4K screens. Setting the
+  `ICED_BACKEND` environment variable (`wgpu` or `tiny-skia`) still overrides
+  the choice.
 - The connection form's keychain option now reads **Remember passwords in the OS
   keychain**, as it also covers the SSH password or key passphrase.
 
