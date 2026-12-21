@@ -145,3 +145,54 @@ fn postgres_scopes_and_quoted_names_remain_distinct() {
     assert_eq!(changes.len(), 3);
     assert!(changes.iter().all(|c| c.kind() == Kind::Added));
 }
+
+#[test]
+fn duckdb_maps_only_main_to_the_default_schema() {
+    let mut sqlite = Builder::new(DriverKind::Sqlite);
+    sqlite.column(table("orders"), field("id"));
+    let mut duck = Builder::new(DriverKind::DuckDb);
+    for schema in ["main", "sales"] {
+        duck.column(
+            TableRef {
+                schema: Some(schema.into()),
+                name: "orders".into(),
+            },
+            field("id"),
+        );
+    }
+    let changes = compare(
+        (&sqlite.finish(), DriverKind::Sqlite),
+        (&duck.finish(), DriverKind::DuckDb),
+    );
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].table, "sales.orders");
+}
+
+#[test]
+fn sql_server_dbo_matches_the_default_schema_of_other_engines() {
+    let mut mssql = Builder::new(DriverKind::SqlServer);
+    for (schema, name) in [("dbo", "orders"), ("sales", "orders")] {
+        mssql.column(
+            TableRef {
+                schema: Some(schema.into()),
+                name: name.into(),
+            },
+            field("id"),
+        );
+    }
+    let mut mysql = Builder::new(DriverKind::MySql);
+    mysql.column(
+        TableRef {
+            schema: Some("shop".into()),
+            name: "orders".into(),
+        },
+        field("id"),
+    );
+    let changes = compare(
+        (&mysql.finish(), DriverKind::MySql),
+        (&mssql.finish(), DriverKind::SqlServer),
+    );
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].kind(), Kind::Added);
+    assert_eq!(changes[0].table, "sales.orders");
+}

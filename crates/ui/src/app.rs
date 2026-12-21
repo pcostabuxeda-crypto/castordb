@@ -5,6 +5,7 @@
 //! [`Event`]s through a subscription. File dialogs and the clipboard run as
 //! Iced tasks, so the UI thread is never blocked.
 
+pub(crate) mod data_files;
 mod palette;
 #[cfg(test)]
 mod screenshots;
@@ -39,7 +40,7 @@ use crate::grid::Selection;
 use crate::history::{self, History, HistoryFile, HistoryStore, Outcome};
 use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWizard};
 use crate::plan::{self, Plan};
-use crate::profiles::{self, Profile, ProfileStore};
+use crate::profiles::{self, Profile, ProfileStore, Secret};
 use crate::query_tab::QueryTab;
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 
@@ -49,6 +50,7 @@ const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    DataFiles(data_files::Action),
     Palette(palette::Action),
     Diagram(diagram::Action),
     Edit(editing::Action),
@@ -57,9 +59,10 @@ pub enum Message {
     Engine(Event),
 
     Form(FormMessage),
-    BrowseSqlite,
+    BrowseLocal,
     OpenFile,
     FilePicked(Option<PathBuf>),
+    DuckDbMemory,
     NewPostgres,
     NewMySql,
     NewSqlServer,
@@ -69,11 +72,16 @@ pub enum Message {
     FilterTables(String),
     Chart(crate::chart::Action),
     ChartSaved(Result<Option<String>, String>),
-    SqliteFilePicked(Option<PathBuf>),
+    LocalFilePicked(Option<PathBuf>),
     Connect,
     OpenSample,
     FileDropped(PathBuf),
-    StoredPasswordLoaded(Result<Option<String>, String>),
+    /// The stored database password and SSH secret.
+    StoredPasswordLoaded(Result<(Option<String>, Option<String>), String>),
+    BrowseSshKey,
+    SshKeyPicked(Option<PathBuf>),
+    /// Trust the SSH host key the server offered, then connect again.
+    TrustHostKey,
     Disconnect,
     ToggleConnectionForm,
 
@@ -175,6 +183,7 @@ pub struct App {
     pending_run: Option<PendingRun>,
     palette: Option<palette::Palette>,
     diagram: Option<Diagram>,
+    files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
     engine: Option<EngineHandle>,
@@ -214,7 +223,7 @@ pub struct App {
 /// `castordb sqlserver://user@host/db`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Startup {
-    Sqlite(PathBuf),
+    Local(PathBuf),
     Postgres(PostgresConfig),
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
@@ -236,7 +245,7 @@ impl Startup {
                 .map(Self::SqlServer)
                 .map_err(|error| error.to_string())
         } else {
-            Ok(Self::Sqlite(PathBuf::from(argument)))
+            Ok(Self::Local(PathBuf::from(argument)))
         }
     }
 }
@@ -298,6 +307,7 @@ impl App {
         Self {
             palette: None,
             diagram: None,
+            files: Default::default(),
             editing: None,
             pending_edit: None,
             safety: Default::default(),
@@ -377,13 +387,14 @@ impl App {
                     | Message::ProfileConnect(_)
                     | Message::ProfileEdit(_)
                     | Message::NewProfile
+                    | Message::DuckDbMemory
                     | Message::NewPostgres
                     | Message::NewMySql
                     | Message::NewSqlServer
                     | Message::OpenSample
                     | Message::FileDropped(_)
                     | Message::FilePicked(_)
-                    | Message::SqliteFilePicked(_)
+                    | Message::LocalFilePicked(_)
                     | Message::Disconnect
             )
         {
@@ -401,7 +412,7 @@ impl App {
                 | Message::SqlFileLoaded(..)
                 | Message::FilePicked(_)
                 | Message::SqlFilePicked(_)
-                | Message::SqliteFilePicked(_)
+                | Message::LocalFilePicked(_)
                 | Message::Import(_) => self.pending_run = None,
                 Message::Engine(_)
                 | Message::ChartSaved(_)
@@ -435,8 +446,28 @@ impl App {
                 | Message::ExportPathPicked(..)
                 | Message::FilePicked(_)
                 | Message::SqlFilePicked(_)
-                | Message::SqliteFilePicked(_)
+                | Message::LocalFilePicked(_)
                 | Message::SavePathPicked(..)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                _ => return Task::none(),
+            }
+        }
+        if self.files.open {
+            match message {
+                Message::Cancel => return self.close_files(),
+                Message::CloseWindow(id) => {
+                    let _ = self.close_files();
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                Message::FileDropped(path) => return self.file_action(data_files::Action::Add(vec![path])),
+                Message::DataFiles(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 _ => return Task::none(),
             }
@@ -507,6 +538,7 @@ impl App {
             self.tab_mut().completion = None;
         }
         match message {
+            Message::DataFiles(action) => self.file_action(action),
             Message::Palette(action) => self.palette_action(action),
             Message::Cancel if !self.home && self.tab().grid.menu_open() => {
                 self.tab_mut().grid.close_menu();
@@ -545,7 +577,7 @@ impl App {
             Message::EngineReady(handle) => {
                 self.engine = Some(handle);
                 match self.startup.take() {
-                    Some(Startup::Sqlite(path)) => self.open_sqlite_file(path),
+                    Some(Startup::Local(path)) => self.open_local_file(path),
                     Some(Startup::Postgres(config)) => {
                         self.form = ConnectionForm::from_postgres(config);
                         self.connect()
@@ -565,7 +597,9 @@ impl App {
             Message::FileDropped(path) if import_wizard::is_csv_file(&path) => {
                 self.import_action(ImportAction::FilePicked(Some(path)))
             }
-            Message::FileDropped(path) => self.open_sqlite_file(path),
+            Message::FileDropped(path) if data_reader(&path).is_some() => self.open_data_file(path),
+            Message::FileDropped(path) => self.open_local_file(path),
+            Message::DuckDbMemory => self.open_local_file(":memory:".into()),
             Message::Home => {
                 self.home = true;
                 Task::none()
@@ -654,12 +688,15 @@ impl App {
                 self.pending_delete = None;
                 Task::none()
             }
-            Message::OpenFile => Task::perform(pick_sqlite_file(), Message::FilePicked),
-            Message::FilePicked(Some(path)) => self.open_sqlite_file(path),
+            Message::OpenFile => Task::perform(pick_local_file(), Message::FilePicked),
+            Message::FilePicked(Some(path)) => self.open_local_file(path),
             Message::FilePicked(None) => Task::none(),
             Message::OpenSample => self.open_sample(),
             Message::OpenTable(index) => self.open_table(index),
             Message::Engine(event) => {
+                if self.file_event(&event) {
+                    return Task::none();
+                }
                 let recorded = self.record_history(&event);
                 let refresh = match &event {
                     Event::Columns { table, .. } | Event::ColumnsFailed { table, .. } => self
@@ -733,18 +770,35 @@ impl App {
                 }
                 Task::none()
             }
-            Message::BrowseSqlite => Task::perform(pick_sqlite_file(), Message::SqliteFilePicked),
-            Message::SqliteFilePicked(Some(path)) => {
-                self.form.sqlite_path = path.display().to_string();
+            Message::BrowseLocal => Task::perform(pick_local_file(), Message::LocalFilePicked),
+            Message::LocalFilePicked(Some(path)) => {
+                if let Some(kind) = local_driver(&path) {
+                    self.form.kind = kind;
+                }
+                self.form.local_path = path.display().to_string();
                 Task::none()
             }
-            Message::SqliteFilePicked(None) => Task::none(),
+            Message::LocalFilePicked(None) => Task::none(),
+            Message::BrowseSshKey => Task::perform(pick_ssh_key(), Message::SshKeyPicked),
+            Message::SshKeyPicked(path) => {
+                if let Some(path) = path {
+                    self.form.ssh.key_path = path.display().to_string();
+                }
+                Task::none()
+            }
+            Message::TrustHostKey => {
+                self.form.trust_host_key();
+                self.notice = Some(String::from(
+                    "Host key trusted: save the connection to remember it",
+                ));
+                self.connect()
+            }
             Message::Connect => self.connect(),
-            Message::StoredPasswordLoaded(Ok(password)) => {
-                if password.is_none() {
+            Message::StoredPasswordLoaded(Ok((password, ssh_secret))) => {
+                if password.is_none() && self.form.password.is_empty() {
                     self.notice = Some(String::from("No saved password found: type it and connect again"));
                 }
-                self.connect_with(password);
+                self.connect_with(password, ssh_secret);
                 Task::none()
             }
             Message::StoredPasswordLoaded(Err(error)) => {
@@ -1223,6 +1277,7 @@ impl App {
             event,
             Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected
         ) {
+            self.files = Default::default();
             self.diagram = None;
             for tab in &mut self.tabs {
                 tab.plan = None;
@@ -1277,6 +1332,10 @@ impl App {
             Event::ConnectFailed(error) => {
                 self.connection = ConnectionState::Disconnected;
                 self.notice = Some(format!("Connection failed: {error}"));
+            }
+            Event::HostKeyUnknown { fingerprint, .. } => {
+                self.form.offer_host_key(fingerprint);
+                self.form_open = true;
             }
             Event::SamplePrepared {
                 path,
@@ -1408,9 +1467,40 @@ impl App {
         Task::none()
     }
 
-    /// Connects to a SQLite file given on the command line or dropped on the window.
-    fn open_sqlite_file(&mut self, path: PathBuf) -> Task<Message> {
-        self.form = ConnectionForm::from_sqlite_path(path);
+    /// Never execute dropped data paths, and keep the SQL tab independent of the source file.
+    fn open_data_file(&mut self, path: PathBuf) -> Task<Message> {
+        let Some(reader) = data_reader(&path) else {
+            return Task::none();
+        };
+        let Some(path) = path.to_str() else {
+            self.notice = Some("The file path must be valid UTF-8.".into());
+            return Task::none();
+        };
+        let connect = match self.connection {
+            ConnectionState::Disconnected => self.open_local_file(":memory:".into()),
+            ConnectionState::Connected {
+                kind: castordb_core::DriverKind::DuckDb,
+                ..
+            } if !self.safety.read_only => Task::none(),
+            _ => {
+                self.notice = Some("Open a writable DuckDB workspace to query local files.".into());
+                return Task::none();
+            }
+        };
+        let mut tab = QueryTab::new(self.next_tab_number);
+        self.next_tab_number += 1;
+        tab.editor = text_editor::Content::with_text(&format!(
+            "SELECT * FROM {reader}('{}') LIMIT 1000;",
+            path.replace('\'', "''")
+        ));
+        self.tabs.push(tab);
+        Task::batch([connect, self.select_tab(self.tabs.len() - 1)])
+    }
+
+    /// Connect to a local file or a private DuckDB session.
+    fn open_local_file(&mut self, path: PathBuf) -> Task<Message> {
+        let kind = local_driver(&path).unwrap_or(castordb_core::DriverKind::Sqlite);
+        self.form = ConnectionForm::from_local_path(path, kind);
         self.connect()
     }
 
@@ -1634,17 +1724,22 @@ impl App {
             if let Some(id) = self.form.profile_id.clone() {
                 self.connection = ConnectionState::Connecting;
                 return Task::perform(
-                    profiles::run_blocking(move || profiles::load_password(&id)),
+                    profiles::run_blocking(move || {
+                        Ok((
+                            profiles::load_password(&id, Secret::Database)?,
+                            profiles::load_password(&id, Secret::Ssh)?,
+                        ))
+                    }),
                     Message::StoredPasswordLoaded,
                 );
             }
         }
-        self.connect_with(None);
+        self.connect_with(None, None);
         Task::none()
     }
 
-    fn connect_with(&mut self, stored_password: Option<String>) {
-        match self.form.to_config(stored_password) {
+    fn connect_with(&mut self, stored_password: Option<String>, stored_ssh_secret: Option<String>) {
+        match self.form.to_config(stored_password, stored_ssh_secret) {
             Ok(config) => {
                 let request = if self.form.safety.read_only {
                     Request::ConnectReadOnly(config)
@@ -1684,6 +1779,8 @@ impl App {
         let had_password = self.profiles.iter().any(|p| p.id == id && p.save_password);
         let save_password = profile.save_password;
         let password = self.form.password.clone();
+        let has_ssh = profile.ssh().is_some();
+        let ssh_secret = self.form.ssh.secret.clone();
 
         let mut updated = self.profiles.clone();
         match updated.iter_mut().find(|existing| existing.id == id) {
@@ -1696,13 +1793,21 @@ impl App {
             profiles::run_blocking(move || {
                 store.save(&updated)?;
                 // The file is saved: a credential store failure is only a warning.
-                let secret = if save_password && !password.is_empty() {
-                    profiles::store_password(&id, &password)
-                } else if !save_password && had_password {
-                    profiles::delete_password(&id)
-                } else {
-                    Ok(())
-                };
+                let mut secret = Ok(());
+                // A removed tunnel takes its stored SSH secret with it.
+                for (kind, value, used) in [
+                    (Secret::Database, &password, true),
+                    (Secret::Ssh, &ssh_secret, has_ssh),
+                ] {
+                    let result = if save_password && used && !value.is_empty() {
+                        profiles::store_password(&id, kind, value)
+                    } else if had_password && !(save_password && used) {
+                        profiles::delete_password(&id, kind)
+                    } else {
+                        Ok(())
+                    };
+                    secret = secret.and(result);
+                }
                 let warning = secret
                     .err()
                     .map(|error| format!("Saved, but the password was not stored: {error}"));
@@ -1727,7 +1832,8 @@ impl App {
             profiles::run_blocking(move || {
                 store.save(&updated)?;
                 let warning = if had_password {
-                    profiles::delete_password(&id)
+                    profiles::delete_password(&id, Secret::Database)
+                        .and(profiles::delete_password(&id, Secret::Ssh))
                         .err()
                         .map(|error| format!("Deleted, but the stored password was not removed: {error}"))
                 } else {
@@ -2283,6 +2389,9 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if self.files.open {
+            return self.files.view();
+        }
         if let Some(diagram) = &self.diagram {
             return diagram.view();
         }
@@ -2632,7 +2741,7 @@ fn sample_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", "CastorDB").map(|dirs| dirs.data_dir().join(SAMPLE_FILE_NAME))
 }
 
-/// A file dropped on the window: `.sql` opens in a tab, anything else as a SQLite database.
+/// A file dropped on the window: `.sql` opens in a tab, data files are handled by extension.
 fn dropped_file(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     match event {
         iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
@@ -2698,14 +2807,50 @@ async fn pick_sql_save_path(file_name: String) -> Option<PathBuf> {
         .map(|file| file.path().to_path_buf())
 }
 
-async fn pick_sqlite_file() -> Option<PathBuf> {
+fn local_driver(path: &std::path::Path) -> Option<castordb_core::DriverKind> {
+    use castordb_core::DriverKind;
+    if path == std::path::Path::new(":memory:") {
+        return Some(DriverKind::DuckDb);
+    }
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "duckdb" | "ddb" => Some(DriverKind::DuckDb),
+        "db" | "sqlite" | "sqlite3" | "db3" => Some(DriverKind::Sqlite),
+        _ => None,
+    }
+}
+
+fn data_reader(path: &std::path::Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "parquet" | "pq" => Some("read_parquet"),
+        "json" | "jsonl" | "ndjson" => Some("read_json_auto"),
+        _ => None,
+    }
+}
+
+async fn pick_local_file() -> Option<PathBuf> {
     rfd::AsyncFileDialog::new()
-        .set_title("Open SQLite database")
+        .set_title("Open local database")
+        .add_filter(
+            "SQLite or DuckDB",
+            &["db", "sqlite", "sqlite3", "db3", "duckdb", "ddb"],
+        )
+        .add_filter("DuckDB database", &["duckdb", "ddb"])
         .add_filter("SQLite database", &["db", "sqlite", "sqlite3", "db3"])
         .add_filter("All files", &["*"])
         .pick_file()
         .await
         .map(|file| file.path().to_path_buf())
+}
+
+async fn pick_ssh_key() -> Option<PathBuf> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Choose an SSH private key");
+    if let Some(dir) = std::env::home_dir()
+        .map(|home| home.join(".ssh"))
+        .filter(|dir| dir.is_dir())
+    {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_file().await.map(|file| file.path().to_path_buf())
 }
 
 async fn pick_export_path(format: ExportFormat) -> Option<PathBuf> {
@@ -2927,7 +3072,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("explain.db");
         std::fs::File::create(&path)?;
-        let (mut app, _) = App::with_startup(Some(Startup::Sqlite(path)));
+        let (mut app, _) = App::with_startup(Some(Startup::Local(path)));
         let (handle, mut events) = engine::spawn(1);
         let _ = app.update(Message::EngineReady(handle));
         let mut receive = async |app: &mut App| -> Result<(), Box<dyn std::error::Error>> {
@@ -3382,7 +3527,7 @@ mod startup_tests {
     fn command_line_argument_is_a_file_or_a_postgres_url() {
         assert_eq!(
             Startup::parse(OsStr::new("data/shop.db")),
-            Ok(Startup::Sqlite(PathBuf::from("data/shop.db")))
+            Ok(Startup::Local(PathBuf::from("data/shop.db")))
         );
         let Ok(Startup::Postgres(config)) =
             Startup::parse(OsStr::new("postgresql://me:pw@db.local:6543/app?sslmode=require"))
@@ -3412,7 +3557,7 @@ mod startup_tests {
         let mut form = ConnectionForm::from_mysql(MySqlConfig::default());
         form.update(FormMessage::Kind(DriverKind::SqlServer));
         assert_eq!((form.port.as_str(), form.user.as_str()), ("1433", "sa"));
-        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None) else {
+        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None, None) else {
             panic!("expected a SQL Server config");
         };
         assert_eq!(config.database, "master");
@@ -3421,11 +3566,26 @@ mod startup_tests {
         ));
         assert_eq!(form.kind, DriverKind::SqlServer);
         assert!(form.url.is_empty(), "the URL holds a password");
-        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None) else {
+        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None, None) else {
             panic!("expected a SQL Server config");
         };
         assert_eq!((config.port, config.database.as_str()), (51433, "sales"));
         assert_eq!(config.password.as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn an_unknown_ssh_host_key_is_shown_then_trusted() {
+        let (mut app, _) = App::with_startup(None);
+        app.form_open = false;
+        let _ = app.update(Message::Engine(Event::HostKeyUnknown {
+            host: "bastion:22".into(),
+            fingerprint: "SHA256:abc".into(),
+        }));
+        assert!(app.form_open && app.form.ssh.open);
+        assert_eq!(app.form.ssh.offered_key.as_deref(), Some("SHA256:abc"));
+        let _ = app.update(Message::TrustHostKey);
+        assert_eq!(app.form.ssh.host_key.as_deref(), Some("SHA256:abc"));
+        assert_eq!(app.form.ssh.offered_key, None);
     }
 
     #[test]
@@ -3434,7 +3594,10 @@ mod startup_tests {
         let mut form = ConnectionForm::from_postgres(PostgresConfig::default());
         form.update(FormMessage::Kind(DriverKind::MySql));
         assert_eq!((form.port.as_str(), form.user.as_str()), ("3306", "root"));
-        assert_eq!(form.to_config(None), Err("Database is required for MySQL".into()));
+        assert_eq!(
+            form.to_config(None, None),
+            Err("Database is required for MySQL".into())
+        );
         form.update(FormMessage::Port("3307".into()));
         form.update(FormMessage::Kind(DriverKind::Postgres));
         assert_eq!((form.port.as_str(), form.user.as_str()), ("3307", "postgres"));
@@ -3445,7 +3608,7 @@ mod startup_tests {
         ));
         assert_eq!(form.kind, DriverKind::MySql);
         assert!(form.url.is_empty(), "the URL holds a password");
-        let Ok(ConnectionConfig::MySql(config)) = form.to_config(None) else {
+        let Ok(ConnectionConfig::MySql(config)) = form.to_config(None, None) else {
             panic!("expected a MySQL config");
         };
         assert_eq!((config.port, config.database.as_str()), (3310, "shop"));
@@ -3461,9 +3624,70 @@ mod startup_tests {
         let _ = app.update(Message::FileDropped(PathBuf::from("C:/data/shop.sqlite")));
         assert_eq!(app.form.kind, castordb_core::DriverKind::Sqlite);
         assert_eq!(
-            app.form.sqlite_path,
+            app.form.local_path,
             PathBuf::from("C:/data/shop.sqlite").display().to_string()
         );
+    }
+
+    #[test]
+    fn duckdb_file_drop_profile_and_data_preview() {
+        use castordb_core::DriverKind;
+        for path in ["test.DUCKDB", "test.ddb", ":memory:"] {
+            let (mut app, _) = App::with_startup(None);
+            let _ = app.update(Message::FileDropped(path.into()));
+            assert_eq!(app.form.kind, DriverKind::DuckDb);
+            app.form.save_password = true;
+            let profile = app.form.to_profile("local".into()).unwrap();
+            assert!(!profile.save_password);
+            let saved = toml::to_string(&profile).unwrap();
+            let form = ConnectionForm::from_profile(&toml::from_str(&saved).unwrap());
+            assert_eq!(form.local_path, path);
+            assert!(!form.needs_stored_password());
+            assert_eq!(
+                form.to_config(None, None).unwrap(),
+                castordb_core::ConnectionConfig::DuckDb { path: path.into() }
+            );
+        }
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::FileDropped("O'Brien.parquet".into()));
+        assert_eq!(
+            app.tab().editor.text(),
+            "SELECT * FROM read_parquet('O''Brien.parquet') LIMIT 1000;"
+        );
+        assert!(app.tab().file.is_none() && app.tab().query.is_none());
+        assert_eq!(app.form.local_path, ":memory:");
+    }
+
+    #[tokio::test]
+    async fn home_opens_duckdb_and_runs_a_query() -> Result<(), Box<dyn std::error::Error>> {
+        let (mut app, _) = App::with_startup(None);
+        let (handle, mut events) = engine::spawn(10);
+        let _ = app.update(Message::EngineReady(handle));
+        let _ = app.update(Message::DuckDbMemory);
+        let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await?
+            .ok_or("Engine stopped")?;
+        let _ = app.update(Message::Engine(event));
+        assert!(
+            matches!(
+                app.connection,
+                ConnectionState::Connected {
+                    kind: castordb_core::DriverKind::DuckDb,
+                    ..
+                }
+            ),
+            "{:?}",
+            app.notice
+        );
+        assert!(!app.home);
+        app.tab_mut().editor = text_editor::Content::with_text("SELECT * FROM range(3)");
+        let _ = app.update(Message::Run(RunScope::All));
+        let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await?
+            .ok_or("Engine stopped")?;
+        let _ = app.update(Message::Engine(event));
+        assert_eq!(app.tab().grid.visible_count(), 3);
+        Ok(())
     }
 
     fn tab_titles(app: &App) -> Vec<&str> {

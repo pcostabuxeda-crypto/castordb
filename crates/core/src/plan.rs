@@ -43,11 +43,67 @@ pub(crate) fn command(kind: DriverKind, sql: &str) -> Result<String, DbError> {
         DriverKind::SqlServer => return Ok(statement.to_owned()),
         DriverKind::Sqlite => "EXPLAIN QUERY PLAN",
         // PostgreSQL's extended protocol parses exactly one statement.
-        DriverKind::Postgres => "EXPLAIN (FORMAT JSON)",
+        DriverKind::DuckDb | DriverKind::Postgres => "EXPLAIN (FORMAT JSON)",
         // The prepared protocol accepts one statement, and the session is read-only.
         DriverKind::MySql => "EXPLAIN FORMAT=JSON",
     };
     Ok(format!("{prefix} {statement}"))
+}
+
+pub(crate) fn duckdb(json: &str) -> Result<Vec<Step>, DbError> {
+    fn visit(node: &Value, depth: usize, steps: &mut Vec<Step>) -> Result<(), DbError> {
+        let operation = node["name"]
+            .as_str()
+            .ok_or_else(|| DbError::InvalidConfig("Missing DuckDB plan operator.".into()))?
+            .trim()
+            .to_owned();
+        let info = &node["extra_info"];
+        let estimate = &info["Estimated Cardinality"];
+        let rows = estimate.as_u64().or_else(|| estimate.as_str()?.parse().ok());
+        let access = match info["Type"].as_str() {
+            Some("Index Scan") => Access::Index,
+            Some("Sequential Scan") => Access::Scan,
+            _ if operation == "SEQ_SCAN" => Access::Scan,
+            _ => Access::Other,
+        };
+        let detail = info
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, _)| *key != "Estimated Cardinality")
+            .map(|(key, v)| {
+                format!(
+                    "{key}: {}",
+                    v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        steps.push(Step {
+            operation,
+            detail,
+            depth,
+            access,
+            rows,
+            cost: None,
+        });
+        if let Some(children) = node["children"].as_array() {
+            for child in children {
+                visit(child, depth + 1, steps)?;
+            }
+        }
+        Ok(())
+    }
+    let roots: Vec<Value> = serde_json::from_str(json)
+        .map_err(|e| DbError::InvalidConfig(format!("Invalid DuckDB plan: {e}")))?;
+    let mut steps = Vec::new();
+    for root in roots {
+        visit(&root, 0, &mut steps)?;
+    }
+    if steps.is_empty() {
+        return Err(DbError::InvalidConfig("DuckDB returned an empty plan.".into()));
+    }
+    Ok(steps)
 }
 
 pub(crate) fn sqlite(rows: Vec<(i64, i64, String)>) -> Vec<Step> {

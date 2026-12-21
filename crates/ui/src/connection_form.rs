@@ -8,8 +8,8 @@ use iced::widget::{button, checkbox, column, pick_list, row, text, text_input, T
 use iced::{Element, Fill};
 
 use crate::app::Message;
-use crate::design as ui;
-use crate::profiles::{Profile, Target};
+use crate::design::{self as ui, Icon};
+use crate::profiles::{Profile, SshTunnel, Target};
 use crate::safety::{Environment, Safety};
 
 #[derive(Debug, Clone)]
@@ -19,7 +19,7 @@ pub enum FormMessage {
     Color(String),
     ReadOnly(bool),
     Kind(DriverKind),
-    SqlitePath(String),
+    LocalPath(String),
     Host(String),
     Port(String),
     Database(String),
@@ -31,6 +31,35 @@ pub enum FormMessage {
     ApplyUrl,
     /// The whole field content after a paste: applied right away.
     PastedUrl(String),
+    /// Expands or collapses the SSH Tunnel section.
+    ToggleSsh,
+    SshEnabled(bool),
+    SshHost(String),
+    SshPort(String),
+    SshUser(String),
+    SshUseKey(bool),
+    SshKeyPath(String),
+    SshSecret(String),
+}
+
+/// The SSH Tunnel section of the form.
+#[derive(Debug, Clone, Default)]
+pub struct SshForm {
+    pub open: bool,
+    pub enabled: bool,
+    pub host: String,
+    /// Empty means 22.
+    pub port: String,
+    pub user: String,
+    pub use_key: bool,
+    pub key_path: String,
+    /// The typed password or key passphrase. Empty with `save_password`
+    /// means "use the stored one".
+    pub secret: String,
+    /// The host key fingerprint the user trusted.
+    pub host_key: Option<String>,
+    /// A fingerprint the server showed on the last attempt, awaiting the user's OK.
+    pub offered_key: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -40,7 +69,7 @@ pub struct ConnectionForm {
     pub name: String,
     pub safety: Safety,
     pub kind: DriverKind,
-    pub sqlite_path: String,
+    pub local_path: String,
     pub host: String,
     pub port: String,
     pub database: String,
@@ -50,6 +79,7 @@ pub struct ConnectionForm {
     pub ssl_mode: SslMode,
     pub save_password: bool,
     pub url: String,
+    pub ssh: SshForm,
 }
 
 impl Default for ConnectionForm {
@@ -60,7 +90,7 @@ impl Default for ConnectionForm {
             name: String::new(),
             safety: Safety::default(),
             kind: DriverKind::Sqlite,
-            sqlite_path: String::new(),
+            local_path: String::new(),
             host: pg.host,
             port: pg.port.to_string(),
             database: pg.database,
@@ -69,6 +99,7 @@ impl Default for ConnectionForm {
             ssl_mode: pg.ssl_mode,
             save_password: false,
             url: String::new(),
+            ssh: SshForm::default(),
         }
     }
 }
@@ -76,9 +107,13 @@ impl Default for ConnectionForm {
 impl ConnectionForm {
     /// A form for a SQLite file (dropped on the window or given on the command line).
     pub fn from_sqlite_path(path: PathBuf) -> Self {
+        Self::from_local_path(path, DriverKind::Sqlite)
+    }
+
+    pub fn from_local_path(path: PathBuf, kind: DriverKind) -> Self {
         Self {
-            kind: DriverKind::Sqlite,
-            sqlite_path: path.display().to_string(),
+            kind,
+            local_path: path.display().to_string(),
             ..Self::default()
         }
     }
@@ -135,13 +170,14 @@ impl ConnectionForm {
             ..Self::default()
         };
         match &profile.target {
-            Target::Sqlite { path } => form.sqlite_path = path.display().to_string(),
+            Target::Sqlite { path } | Target::DuckDb { path } => form.local_path = path.display().to_string(),
             Target::Postgres {
                 host,
                 port,
                 database,
                 user,
                 ssl_mode,
+                ssh,
             }
             | Target::Mysql {
                 host,
@@ -149,6 +185,7 @@ impl ConnectionForm {
                 database,
                 user,
                 ssl_mode,
+                ssh,
             }
             | Target::Sqlserver {
                 host,
@@ -156,12 +193,30 @@ impl ConnectionForm {
                 database,
                 user,
                 ssl_mode,
+                ssh,
             } => {
                 form.host = host.clone();
                 form.port = port.to_string();
                 form.database = database.clone();
                 form.user = user.clone();
                 form.ssl_mode = *ssl_mode;
+                if let Some(ssh) = ssh {
+                    form.ssh = SshForm {
+                        open: true,
+                        enabled: true,
+                        host: ssh.host.clone(),
+                        port: ssh.port.to_string(),
+                        user: ssh.user.clone(),
+                        use_key: ssh.key_path.is_some(),
+                        key_path: ssh
+                            .key_path
+                            .as_ref()
+                            .map(|path| path.display().to_string())
+                            .unwrap_or_default(),
+                        host_key: ssh.host_key.clone(),
+                        ..SshForm::default()
+                    };
+                }
             }
         }
         form
@@ -186,7 +241,7 @@ impl ConnectionForm {
                     DriverKind::MySql => Some((MySqlConfig::DEFAULT_PORT, "root", "")),
                     DriverKind::SqlServer => Some((SqlServerConfig::DEFAULT_PORT, "sa", "")),
                     DriverKind::Postgres => Some((PostgresConfig::default().port, "postgres", "postgres")),
-                    DriverKind::Sqlite => None,
+                    DriverKind::Sqlite | DriverKind::DuckDb => None,
                 };
                 if let (Some(old), Some(new)) = (defaults(self.kind), defaults(kind)) {
                     if self.port == old.0.to_string() {
@@ -199,9 +254,12 @@ impl ConnectionForm {
                         self.database = new.2.into();
                     }
                 }
+                if self.kind != kind && matches!(kind, DriverKind::Sqlite | DriverKind::DuckDb) {
+                    self.local_path.clear();
+                }
                 self.kind = kind;
             }
-            FormMessage::SqlitePath(path) => self.sqlite_path = path,
+            FormMessage::LocalPath(path) => self.local_path = path,
             FormMessage::Host(host) => self.host = host,
             FormMessage::Port(port) => {
                 // Digits only, so the field can never hold an unusable value.
@@ -220,8 +278,43 @@ impl ConnectionForm {
                 self.url = url;
                 return Some(self.apply_url());
             }
+            FormMessage::ToggleSsh => self.ssh.open = !self.ssh.open,
+            FormMessage::SshEnabled(enabled) => self.ssh.enabled = enabled,
+            FormMessage::SshHost(host) => {
+                self.ssh.host = host;
+                self.forget_host_key();
+            }
+            FormMessage::SshPort(port) => {
+                if port.chars().all(|c| c.is_ascii_digit()) && port.len() <= 5 {
+                    self.ssh.port = port;
+                    self.forget_host_key();
+                }
+            }
+            FormMessage::SshUser(user) => self.ssh.user = user,
+            FormMessage::SshUseKey(use_key) => self.ssh.use_key = use_key,
+            FormMessage::SshKeyPath(path) => self.ssh.key_path = path,
+            FormMessage::SshSecret(secret) => self.ssh.secret = secret,
         }
         None
+    }
+
+    /// A trusted key belongs to one server: another host or port must be confirmed again.
+    fn forget_host_key(&mut self) {
+        self.ssh.host_key = None;
+        self.ssh.offered_key = None;
+    }
+
+    /// The server's key was unknown: show it so the user can trust it.
+    pub fn offer_host_key(&mut self, fingerprint: String) {
+        self.ssh.open = true;
+        self.ssh.offered_key = Some(fingerprint);
+    }
+
+    /// The user compared the offered fingerprint and trusts it.
+    pub fn trust_host_key(&mut self) {
+        if let Some(fingerprint) = self.ssh.offered_key.take() {
+            self.ssh.host_key = Some(fingerprint);
+        }
     }
 
     /// Fills the server fields from a pasted `postgres://`, `mysql://`,
@@ -292,10 +385,60 @@ impl ConnectionForm {
         }
     }
 
+    fn ssh_tunnel(&self) -> Result<Option<SshTunnel>, String> {
+        let ssh = &self.ssh;
+        if !ssh.enabled {
+            return Ok(None);
+        }
+        let host = ssh.host.trim();
+        if host.is_empty() {
+            return Err("SSH host is required".into());
+        }
+        let port = match ssh.port.parse::<u16>() {
+            _ if ssh.port.is_empty() => castordb_core::SshConfig::DEFAULT_PORT,
+            Ok(port) if port > 0 => port,
+            _ => return Err("SSH port must be a number between 1 and 65535".into()),
+        };
+        let user = ssh.user.trim();
+        if user.is_empty() {
+            return Err("SSH user is required".into());
+        }
+        let key_path = if ssh.use_key {
+            let path = ssh.key_path.trim();
+            if path.is_empty() {
+                return Err("Choose a private key file for SSH".into());
+            }
+            // `~/.ssh/id_ed25519` as typed in a terminal.
+            Some(match (path.strip_prefix("~/"), std::env::home_dir()) {
+                (Some(rest), Some(home)) => home.join(rest),
+                _ => PathBuf::from(path),
+            })
+        } else {
+            None
+        };
+        Ok(Some(SshTunnel {
+            host: host.to_owned(),
+            port,
+            user: user.to_owned(),
+            key_path,
+            host_key: ssh.host_key.clone(),
+        }))
+    }
+
     fn target(&self) -> Result<Target, String> {
         match self.kind {
+            DriverKind::DuckDb => {
+                let path = self.local_path.trim();
+                if path.is_empty() {
+                    return Err("Choose a DuckDB file or use :memory:".into());
+                }
+                if self.safety.read_only && path == ":memory:" {
+                    return Err("Read-only DuckDB needs an existing database file.".into());
+                }
+                Ok(Target::DuckDb { path: path.into() })
+            }
             DriverKind::Sqlite => {
-                let path = self.sqlite_path.trim();
+                let path = self.local_path.trim();
                 if path.is_empty() {
                     return Err(String::from("Choose a SQLite file first"));
                 }
@@ -314,6 +457,7 @@ impl ConnectionForm {
                     database: non_empty_or(&self.database, "postgres"),
                     user: non_empty_or(&self.user, "postgres"),
                     ssl_mode: self.ssl_mode,
+                    ssh: self.ssh_tunnel()?,
                 })
             }
             DriverKind::MySql => {
@@ -331,6 +475,7 @@ impl ConnectionForm {
                     database: database.to_owned(),
                     user: non_empty_or(&self.user, "root"),
                     ssl_mode: self.ssl_mode,
+                    ssh: self.ssh_tunnel()?,
                 })
             }
             DriverKind::SqlServer => {
@@ -344,6 +489,7 @@ impl ConnectionForm {
                     database: non_empty_or(&self.database, "master"),
                     user: non_empty_or(&self.user, "sa"),
                     ssl_mode: self.ssl_mode,
+                    ssh: self.ssh_tunnel()?,
                 })
             }
         }
@@ -360,7 +506,8 @@ impl ConnectionForm {
             id,
             name: self.name.trim().to_owned(),
             target,
-            save_password: self.save_password && self.kind != DriverKind::Sqlite,
+            save_password: self.save_password
+                && !matches!(self.kind, DriverKind::Sqlite | DriverKind::DuckDb),
         };
         if profile.name.is_empty() {
             profile.name = profile.detail();
@@ -368,20 +515,32 @@ impl ConnectionForm {
         Ok(profile)
     }
 
-    /// `true` when connecting must first read the password from the OS store.
-    pub fn needs_stored_password(&self) -> bool {
-        self.kind != DriverKind::Sqlite
+    /// `true` when the passwords of a saved server connection may be in the OS store.
+    fn has_stored_passwords(&self) -> bool {
+        !matches!(self.kind, DriverKind::Sqlite | DriverKind::DuckDb)
             && self.save_password
-            && self.password.is_empty()
             && self.profile_id.is_some()
     }
 
-    /// Builds the configuration to connect with. `stored_password` is used
-    /// when the password field is empty.
-    pub fn to_config(&self, stored_password: Option<String>) -> Result<ConnectionConfig, String> {
-        let typed = (!self.password.is_empty()).then(|| self.password.clone());
+    /// `true` when connecting must first read a password from the OS store.
+    pub fn needs_stored_password(&self) -> bool {
+        self.has_stored_passwords()
+            && (self.password.is_empty() || (self.ssh.enabled && self.ssh.secret.is_empty()))
+    }
+
+    /// Builds the configuration to connect with. The stored secrets are used
+    /// when their fields are empty.
+    pub fn to_config(
+        &self,
+        stored_password: Option<String>,
+        stored_ssh_secret: Option<String>,
+    ) -> Result<ConnectionConfig, String> {
+        let typed = |value: &String| (!value.is_empty()).then(|| value.clone());
         let profile = self.to_profile(String::new())?;
-        Ok(profile.to_config(typed.or(stored_password)))
+        Ok(profile.to_config(
+            typed(&self.password).or(stored_password),
+            typed(&self.ssh.secret).or(stored_ssh_secret),
+        ))
     }
 
     pub fn view(&self, busy: bool) -> Element<'_, Message> {
@@ -402,22 +561,55 @@ impl ConnectionForm {
             .padding([8, 0])
             .width(Fill)
         };
-        let kind_picker = row![
-            option(DriverKind::Sqlite, "SQLite"),
-            option(DriverKind::Postgres, "PostgreSQL"),
-            option(DriverKind::MySql, "MySQL"),
-            option(DriverKind::SqlServer, "SQL Server")
+        let kind_picker = column![
+            row![
+                option(DriverKind::Sqlite, "SQLite"),
+                option(DriverKind::DuckDb, "DuckDB")
+            ]
+            .spacing(4),
+            row![
+                option(DriverKind::Postgres, "PostgreSQL"),
+                option(DriverKind::MySql, "MySQL"),
+                option(DriverKind::SqlServer, "SQL Server")
+            ]
+            .spacing(4)
         ]
         .spacing(4);
         let target: Element<'_, Message> = match self.kind {
+            DriverKind::DuckDb => column![
+                field(
+                    "Database file",
+                    row![
+                        input("path/to/data.duckdb", &self.local_path, FormMessage::LocalPath),
+                        button(text("Browse").size(13))
+                            .style(ui::secondary)
+                            .padding(8)
+                            .on_press_maybe((!busy).then_some(Message::BrowseLocal))
+                    ]
+                    .spacing(4)
+                ),
+                button(text("Use in-memory database").size(12))
+                    .style(ui::secondary)
+                    .padding(7)
+                    .width(Fill)
+                    .on_press_maybe(
+                        (!busy && !self.safety.read_only)
+                            .then(|| Message::Form(FormMessage::LocalPath(":memory:".into())))
+                    ),
+                text("In-memory data is lost on disconnect.")
+                    .size(11)
+                    .color(ui::MUTED),
+            ]
+            .spacing(6)
+            .into(),
             DriverKind::Sqlite => field(
                 "Database file",
                 row![
-                    input("path/to/database.db", &self.sqlite_path, FormMessage::SqlitePath),
+                    input("path/to/database.db", &self.local_path, FormMessage::LocalPath),
                     button(text("Browse").size(13))
                         .style(ui::secondary)
                         .padding(8)
-                        .on_press_maybe((!busy).then_some(Message::BrowseSqlite)),
+                        .on_press_maybe((!busy).then_some(Message::BrowseLocal)),
                 ]
                 .spacing(4),
             ),
@@ -428,11 +620,11 @@ impl ConnectionForm {
                     _ => ("5432", "postgres", "postgres", "postgres://host/db"),
                 };
                 let remember = checkbox(self.save_password)
-                    .label("Remember password in the OS keychain")
+                    .label("Remember passwords in the OS keychain")
                     .size(14)
                     .text_size(12)
                     .on_toggle(|save| Message::Form(FormMessage::SavePassword(save)));
-                let password_hint = if self.needs_stored_password() {
+                let password_hint = if self.has_stored_passwords() {
                     "saved in keychain"
                 } else {
                     "password"
@@ -479,6 +671,7 @@ impl ConnectionForm {
                         ]
                         .spacing(4),
                     ),
+                    self.ssh_view(busy),
                 ]
                 .spacing(6)
                 .into()
@@ -566,6 +759,117 @@ impl ConnectionForm {
         .spacing(12)
         .width(Fill)
         .into()
+    }
+}
+
+impl ConnectionForm {
+    /// The expandable SSH Tunnel section.
+    fn ssh_view(&self, busy: bool) -> Element<'_, Message> {
+        let ssh = &self.ssh;
+        let header = button(
+            row![
+                if ssh.open { Icon::Down } else { Icon::Right }.draw(12.0, ui::MUTED),
+                text("SSH Tunnel").size(12).width(Fill),
+                text(if ssh.enabled { "On" } else { "Off" })
+                    .size(11)
+                    .color(if ssh.enabled { ui::ACCENT } else { ui::MUTED }),
+            ]
+            .spacing(6),
+        )
+        .style(ui::quiet)
+        .padding([6, 4])
+        .width(Fill)
+        .on_press(Message::Form(FormMessage::ToggleSsh));
+        if !ssh.open {
+            return header.into();
+        }
+        let enable = checkbox(ssh.enabled)
+            .label("Connect through an SSH server")
+            .size(14)
+            .text_size(12)
+            .on_toggle(|on| Message::Form(FormMessage::SshEnabled(on)));
+        if !ssh.enabled {
+            return column![header, enable].spacing(6).into();
+        }
+        let method = |use_key, label: &'static str| {
+            button(text(label).size(12).center().width(Fill))
+                .style(if ssh.use_key == use_key {
+                    ui::selected
+                } else {
+                    ui::secondary
+                })
+                .on_press(Message::Form(FormMessage::SshUseKey(use_key)))
+                .padding([6, 0])
+                .width(Fill)
+        };
+        let secret_hint = match (self.has_stored_passwords(), ssh.use_key) {
+            (true, _) => "saved in keychain",
+            (false, true) => "only for encrypted keys",
+            (false, false) => "SSH password",
+        };
+        let mut section = column![
+            header,
+            enable,
+            row![
+                field(
+                    "SSH host",
+                    input("bastion.example.com", &ssh.host, FormMessage::SshHost)
+                ),
+                field("Port", input("22", &ssh.port, FormMessage::SshPort).width(64)),
+            ]
+            .spacing(6),
+            field("SSH user", input("user", &ssh.user, FormMessage::SshUser)),
+            row![method(false, "Password"), method(true, "Private key")].spacing(4),
+        ]
+        .spacing(6);
+        if ssh.use_key {
+            section = section.push(field(
+                "Private key file",
+                row![
+                    input("~/.ssh/id_ed25519", &ssh.key_path, FormMessage::SshKeyPath),
+                    button(text("Browse").size(13))
+                        .style(ui::secondary)
+                        .padding(8)
+                        .on_press_maybe((!busy).then_some(Message::BrowseSshKey)),
+                ]
+                .spacing(4),
+            ));
+        }
+        section = section.push(field(
+            if ssh.use_key {
+                "Key passphrase"
+            } else {
+                "SSH password"
+            },
+            input(secret_hint, &ssh.secret, FormMessage::SshSecret).secure(true),
+        ));
+        section
+            .push(match (&ssh.offered_key, &ssh.host_key) {
+                (Some(offered), _) => column![
+                    text("Unknown host key. Trust it only if it matches the server's fingerprint:")
+                        .size(11)
+                        .color(ui::ORANGE),
+                    text(offered).size(11),
+                    button(text("Trust and connect").size(12))
+                        .style(ui::secondary)
+                        .padding([6, 10])
+                        .on_press_maybe((!busy).then_some(Message::TrustHostKey)),
+                ]
+                .spacing(5)
+                .into(),
+                (None, Some(trusted)) => Element::from(
+                    text(format!("Trusted host key {trusted}"))
+                        .size(11)
+                        .color(ui::MUTED),
+                ),
+                (None, None) => {
+                    text("Host keys are checked against ~/.ssh/known_hosts or confirmed on first connect.")
+                        .size(11)
+                        .color(ui::MUTED)
+                        .into()
+                }
+            })
+            .into()
     }
 }
 
@@ -672,7 +976,8 @@ mod tests {
         form = ConnectionForm::from_profile(&profile);
         assert!(form.password.is_empty());
         assert!(form.needs_stored_password());
-        let ConnectionConfig::Postgres(config) = form.to_config(Some("from-keychain".into())).expect("valid")
+        let ConnectionConfig::Postgres(config) =
+            form.to_config(Some("from-keychain".into()), None).expect("valid")
         else {
             panic!("expected PostgreSQL");
         };
@@ -686,21 +991,90 @@ mod tests {
             password: "typed".into(),
             ..ConnectionForm::default()
         };
-        let ConnectionConfig::Postgres(config) = form.to_config(Some("stored".into())).expect("valid") else {
+        let ConnectionConfig::Postgres(config) = form.to_config(Some("stored".into()), None).expect("valid")
+        else {
             panic!("expected PostgreSQL");
         };
         assert_eq!(config.password.as_deref(), Some("typed"));
     }
 
     #[test]
+    fn ssh_tunnel_round_trips_through_a_profile() {
+        let mut form = ConnectionForm {
+            kind: DriverKind::MySql,
+            database: "shop".into(),
+            save_password: true,
+            ..ConnectionForm::default()
+        };
+        for message in [
+            FormMessage::ToggleSsh,
+            FormMessage::SshEnabled(true),
+            FormMessage::SshHost("bastion".into()),
+            FormMessage::SshUser("deploy".into()),
+            FormMessage::SshUseKey(true),
+            FormMessage::SshKeyPath("/keys/id_ed25519".into()),
+            FormMessage::SshSecret("passphrase".into()),
+        ] {
+            form.update(message);
+        }
+        form.offer_host_key("SHA256:abc".into());
+        form.trust_host_key();
+        let profile = form.to_profile("c1".into()).expect("valid");
+        assert_eq!(profile.detail(), "postgres@localhost:5432/shop via bastion");
+        let ssh = profile.ssh().expect("tunnel");
+        assert_eq!((ssh.port, ssh.host_key.as_deref()), (22, Some("SHA256:abc")));
+
+        // Reopened, the secret must come from the keychain.
+        let mut form = ConnectionForm::from_profile(&profile);
+        assert!(form.ssh.open && form.ssh.enabled && form.ssh.use_key);
+        form.password = "db".into();
+        assert!(form.needs_stored_password(), "the SSH passphrase is stored");
+        let ConnectionConfig::MySql(config) = form.to_config(None, Some("stored".into())).expect("valid")
+        else {
+            panic!("expected MySQL");
+        };
+        let ssh = config.ssh.expect("tunnel");
+        assert_eq!(
+            ssh.auth,
+            castordb_core::SshAuth::PrivateKey {
+                path: "/keys/id_ed25519".into(),
+                passphrase: Some("stored".into())
+            }
+        );
+
+        // Another server needs its key confirmed again.
+        form.update(FormMessage::SshHost("other".into()));
+        assert_eq!(form.ssh.host_key, None);
+        form.update(FormMessage::SshEnabled(false));
+        assert!(form.to_profile("c1".into()).expect("valid").ssh().is_none());
+    }
+
+    #[test]
     fn validation_errors() {
         let sqlite = ConnectionForm::default();
-        assert_eq!(sqlite.to_config(None).unwrap_err(), "Choose a SQLite file first");
+        assert_eq!(
+            sqlite.to_config(None, None).unwrap_err(),
+            "Choose a SQLite file first"
+        );
         let pg = ConnectionForm {
             kind: DriverKind::Postgres,
             host: "  ".into(),
             ..ConnectionForm::default()
         };
-        assert_eq!(pg.to_config(None).unwrap_err(), "Host is required");
+        assert_eq!(pg.to_config(None, None).unwrap_err(), "Host is required");
+        let mut ssh = ConnectionForm {
+            kind: DriverKind::Postgres,
+            ..ConnectionForm::default()
+        };
+        ssh.update(FormMessage::SshEnabled(true));
+        assert_eq!(ssh.to_config(None, None).unwrap_err(), "SSH host is required");
+        ssh.update(FormMessage::SshHost("bastion".into()));
+        assert_eq!(ssh.to_config(None, None).unwrap_err(), "SSH user is required");
+        ssh.update(FormMessage::SshUser("me".into()));
+        ssh.update(FormMessage::SshUseKey(true));
+        assert_eq!(
+            ssh.to_config(None, None).unwrap_err(),
+            "Choose a private key file for SSH"
+        );
     }
 }

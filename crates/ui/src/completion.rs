@@ -20,6 +20,25 @@ const COMMON: &[&str] = &[
     "ABS", "AVG", "COALESCE", "COUNT", "LENGTH", "LOWER", "MAX", "MIN", "NULLIF", "ROUND", "SUBSTR", "SUM",
     "TRIM", "UPPER",
 ];
+const DUCKDB: &[&str] = &[
+    "READ_PARQUET",
+    "READ_CSV",
+    "READ_CSV_AUTO",
+    "READ_JSON",
+    "READ_JSON_AUTO",
+    "PARQUET_SCAN",
+    "UNNEST",
+    "LIST",
+    "LIST_TRANSFORM",
+    "STRUCT_PACK",
+    "MAP",
+    "GENERATE_SERIES",
+    "RANGE",
+    "DATE_TRUNC",
+    "STRING_AGG",
+    "QUANTILE_CONT",
+    "APPROX_COUNT_DISTINCT",
+];
 const SQLITE: &[&str] = &[
     "DATE",
     "DATETIME",
@@ -227,15 +246,54 @@ impl Menu {
                 ColumnsState::Failed(_) => {}
             }
         }
+        if ctx.relation && ctx.qualifier.is_none() && driver == Some(DriverKind::DuckDb) {
+            for &word in [
+                "READ_PARQUET",
+                "READ_JSON_AUTO",
+                "READ_CSV_AUTO",
+                "RANGE",
+                "UNNEST",
+                "GENERATE_SERIES",
+            ]
+            .iter()
+            .filter(|name| matches(name))
+            {
+                items.push(Item {
+                    label: word.into(),
+                    detail: "table function".into(),
+                    insert: word.into(),
+                    kind: Kind::Function,
+                });
+            }
+        }
         if !ctx.relation && ctx.qualifier.is_none() {
             let dialect = match driver {
                 Some(DriverKind::Postgres) => POSTGRES,
                 Some(DriverKind::MySql) => MYSQL,
                 Some(DriverKind::SqlServer) => SQL_SERVER,
                 Some(DriverKind::Sqlite) => SQLITE,
+                Some(DriverKind::DuckDb) => DUCKDB,
                 None => &[],
             };
             for (list, kind, detail) in [
+                (
+                    if driver == Some(DriverKind::DuckDb) {
+                        &["HUGEINT", "UHUGEINT", "UUID", "INTERVAL", "STRUCT", "MAP", "LIST"][..]
+                    } else {
+                        &[]
+                    },
+                    Kind::Type,
+                    "type",
+                ),
+                (
+                    if driver == Some(DriverKind::DuckDb) {
+                        &["QUALIFY", "PIVOT", "UNPIVOT", "EXCLUDE", "REPLACE", "SUMMARIZE"][..]
+                    } else {
+                        &[]
+                    },
+                    Kind::Keyword,
+                    "keyword",
+                ),
                 (COMMON, Kind::Function, "function"),
                 (dialect, Kind::Function, "function"),
                 (KEYWORDS, Kind::Keyword, "keyword"),

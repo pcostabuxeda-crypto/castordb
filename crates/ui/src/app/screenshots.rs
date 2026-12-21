@@ -106,6 +106,53 @@ async fn render_safety() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "generates README images in target/readme"]
+async fn render_data_files() -> Result<()> {
+    use super::data_files::{message, Action};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    let _ = app.update(Message::DuckDbMemory);
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(message(Action::Open));
+    let _ = app.update(message(Action::Add(vec!["tests/data/orders.csv".into()])));
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "files-preview")?;
+    let _ = app.update(message(Action::Analyze));
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(message(Action::All(false)));
+    for index in [1, 2, 4, 5] {
+        let _ = app.update(message(Action::Toggle(index, true)));
+    }
+    capture(&app, &mut renderer, "files")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_duckdb() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    app.notice = None;
+    capture(&app, &mut renderer, "home")?;
+    let _ = app.update(Message::Form(FormMessage::Kind(
+        castordb_core::DriverKind::DuckDb,
+    )));
+    capture(&app, &mut renderer, "duckdb-form")?;
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    let _ = app.update(Message::DuckDbMemory);
+    receive(&mut app, &mut events).await?;
+    query(&mut app,"SELECT i AS id, [i, i * 2] AS samples,\n       (i * 1.25)::DECIMAL(10, 2) AS amount\nFROM range(1, 21) AS t(i);");
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "duckdb")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
 async fn render_readme() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await
@@ -262,6 +309,33 @@ ORDER BY units DESC;",
     let _ = app.update(Message::Edit(editing::Action::Review));
     capture(&app, &mut renderer, "review")?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_ssh() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::NewPostgres);
+    for message in [
+        FormMessage::Name("Orders (production)".into()),
+        FormMessage::Host("db.internal".into()),
+        FormMessage::Database("orders".into()),
+        FormMessage::User("reporting".into()),
+        FormMessage::ToggleSsh,
+        FormMessage::SshEnabled(true),
+        FormMessage::SshHost("bastion.example.com".into()),
+        FormMessage::SshUser("deploy".into()),
+        FormMessage::SshUseKey(true),
+        FormMessage::SshKeyPath("~/.ssh/id_ed25519".into()),
+    ] {
+        let _ = app.update(Message::Form(message));
+    }
+    app.form
+        .offer_host_key("SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8".into());
+    capture(&app, &mut renderer, "ssh")
 }
 
 #[tokio::test]
