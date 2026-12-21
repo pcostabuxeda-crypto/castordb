@@ -5,13 +5,17 @@ name: CI
 on:
   pull_request:
     branches: [develop, main]
+  # Run the same required checks if a merge queue is enabled in the future.
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [develop, main]
   workflow_dispatch:
 
-# A newer push to the same branch or PR makes older runs pointless.
+# Supersede stale revisions of one PR without cancelling another PR or a
+# branch build that is warming the cache during a manual run.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -32,7 +36,10 @@ jobs:
     name: Format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -42,13 +49,18 @@ jobs:
     name: Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - *checkout
       - name: Install Linux libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      # Only develop publishes caches. PR caches are private to one merge
+      # ref and can evict dependencies needed by every other PR.
+      - &rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
@@ -65,12 +77,12 @@ jobs:
             os: macos-latest
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - *checkout
       - name: Install Linux libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - *rust-cache
       # Server tests skip themselves here; the next jobs run them against real servers.
       - run: cargo test --workspace --locked
 
@@ -93,9 +105,15 @@ jobs:
     env:
       CASTORDB_PG_URL: postgres://postgres:castordb@localhost:5432/castordb_test
     steps:
-      - uses: actions/checkout@v4
+      - *checkout
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      # All three server jobs build the same core dependencies. Reuse the
+      # existing postgres key and let only that job write to it on develop.
+      - &server-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: postgres
+          save-if: ${{ github.ref == 'refs/heads/develop' && github.job == 'postgres' }}
       - run: cargo test -p castordb-core --test postgres --locked
 
   mysql:
@@ -117,9 +135,9 @@ jobs:
     env:
       CASTORDB_MYSQL_URL: mysql://root:castordb@127.0.0.1:3306/castordb_test
     steps:
-      - uses: actions/checkout@v4
+      - *checkout
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - *server-cache
       - run: cargo test -p castordb-core --test mysql --locked
 
   sqlserver:
@@ -141,19 +159,19 @@ jobs:
     env:
       CASTORDB_MSSQL_URL: sqlserver://sa:Castor_db1@127.0.0.1:1433/master
     steps:
-      - uses: actions/checkout@v4
+      - *checkout
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - *server-cache
       - run: cargo test -p castordb-core --test sqlserver --locked
 
   msrv:
     name: MSRV (Rust 1.94)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - *checkout
       - name: Install Linux libraries
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
       # Must match `rust-version` in the root Cargo.toml.
       - uses: dtolnay/rust-toolchain@1.94
-      - uses: Swatinem/rust-cache@v2
+      - *rust-cache
       - run: cargo check --workspace --all-targets --locked
