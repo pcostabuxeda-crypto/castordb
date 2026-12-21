@@ -163,6 +163,30 @@
        class="mx-auto mt-8 w-full max-w-3xl">
   <p class="mx-auto mt-4 max-w-2xl text-center text-sm text-ink/70">CastorDB figures are for the next release, which draws in software by default. v0.4.0 draws with the GPU and uses about 210 MiB.
     <a href="https://github.com/pcostabuxeda-crypto/castordb/blob/develop/docs/benchmarks.md" class="font-medium text-brand underline-offset-2 hover:underline">How it was measured</a></p>
+  <div class="mx-auto mt-10 max-w-5xl overflow-x-auto rounded-2xl border border-line bg-white">
+    <table class="w-full min-w-[720px] text-left text-sm">
+      <caption class="sr-only">CastorDB compared with DBeaver CE, Beekeeper Studio, TablePlus and DataGrip</caption>
+      <thead class="bg-brand/5">
+        <tr>
+          <td class="px-4 py-3"></td>
+          <th scope="col" class="px-4 py-3 font-semibold text-brand">CastorDB</th>
+          <th scope="col" class="px-4 py-3 font-semibold">DBeaver CE</th>
+          <th scope="col" class="px-4 py-3 font-semibold">Beekeeper Studio</th>
+          <th scope="col" class="px-4 py-3 font-semibold">TablePlus</th>
+          <th scope="col" class="px-4 py-3 font-semibold">DataGrip</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-line">
+          <tr><th scope="row" class="px-4 py-3 font-semibold">License</th><td class="px-4 py-3 font-semibold text-brand">MIT, open source</td><td class="px-4 py-3">Apache 2.0, open source</td><td class="px-4 py-3">Community Edition GPLv3, paid editions</td><td class="px-4 py-3">Proprietary, limited free tier</td><td class="px-4 py-3">Proprietary, free for non-commercial use</td></tr>
+          <tr><th scope="row" class="px-4 py-3 font-semibold">Built with</th><td class="px-4 py-3 font-semibold text-brand">Rust, Iced</td><td class="px-4 py-3">Java, Eclipse</td><td class="px-4 py-3">Electron</td><td class="px-4 py-3">Native</td><td class="px-4 py-3">Java, IntelliJ Platform</td></tr>
+          <tr><th scope="row" class="px-4 py-3 font-semibold">Startup</th><td class="px-4 py-3 font-semibold text-brand">0.11 s</td><td class="px-4 py-3">4.44 s</td><td class="px-4 py-3">0.61 s</td><td class="px-4 py-3 text-ink/60">Not measured</td><td class="px-4 py-3 text-ink/60">Not measured</td></tr>
+          <tr><th scope="row" class="px-4 py-3 font-semibold">Private memory</th><td class="px-4 py-3 font-semibold text-brand">12 MiB</td><td class="px-4 py-3">501 MiB</td><td class="px-4 py-3">1,068 MiB</td><td class="px-4 py-3 text-ink/60">Not measured</td><td class="px-4 py-3 text-ink/60">Not measured</td></tr>
+          <tr><th scope="row" class="px-4 py-3 font-semibold">Size on disk</th><td class="px-4 py-3 font-semibold text-brand">70 MiB</td><td class="px-4 py-3">197 MiB</td><td class="px-4 py-3">1,193 MiB</td><td class="px-4 py-3 text-ink/60">Not measured</td><td class="px-4 py-3 text-ink/60">Not measured</td></tr>
+          <tr><th scope="row" class="px-4 py-3 font-semibold">Linux</th><td class="px-4 py-3 font-semibold text-brand">Yes</td><td class="px-4 py-3">Yes</td><td class="px-4 py-3">Yes</td><td class="px-4 py-3">Yes</td><td class="px-4 py-3">Yes</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="mx-auto mt-4 max-w-2xl text-center text-sm text-ink/70">Same machine and file as the cards above, with DBeaver 26.3.0 CE and Beekeeper Studio 6.3.5. TablePlus and DataGrip were not measured. Licenses checked in December 2026.</p>
 </section>
 
 <!-- 3. Download & Try it -->
