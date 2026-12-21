@@ -424,8 +424,10 @@ or removed counts once. When comparing engines, SQLite and DuckDB `main`, the My
 
 Open **Schema diagram** in Explorer with any connection.
 Find a table by name or click its card to highlight foreign keys. Drag cards to
-rearrange them, drag the background to pan, and scroll to zoom. **Export SVG**
-saves the full layout, including tables outside the viewport. The diagram
+rearrange them, drag the background to pan, and scroll to zoom. The minimap in
+the bottom-right corner shows every table and the visible area: click or drag
+it to move around, or fold it away. **Export SVG** saves the full layout,
+including tables outside the viewport, without the minimap. The diagram
 contains schema names and column metadata, so review it before sharing.
 
 ![Sample database with the orders table and its relationships highlighted](docs/assets/workspace-diagram.png)
