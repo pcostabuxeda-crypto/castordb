@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Navigate large schema diagrams with a foldable minimap in the bottom-right
+  corner. It shows every table and the visible area, follows zoom, table moves
+  and **Auto layout**, and moves the view on a click or drag. Exported SVG files
+  leave it out.
 - Export results to Excel (`.xlsx`) and Apache Parquet from the **Export** menu,
   on every driver. Both stream in batches with flat memory and keep numbers,
   booleans and NULL values. Excel files get a bold, frozen and filtered header,

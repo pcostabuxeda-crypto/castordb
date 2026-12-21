@@ -1,5 +1,6 @@
 //! A drag stays in the widget until release. Moving the pointer schedules a
 //! redraw without rebuilding the workspace, its table list or the SVG export.
+use super::minimap::{self, Map};
 use super::{drawing, height, msg, ui, Action, Message, Scene, HEADER, ROW, WIDTH};
 use iced::advanced::graphics::geometry::Renderer as _;
 use iced::advanced::widget::{tree, Tree};
@@ -18,12 +19,27 @@ struct Drag {
     start: Point,
     scale: f32,
     delta: Vector,
+    /// Set while the pointer moves the view on the minimap: the grab offset
+    /// from the visible area's centre, in diagram units, and the pan it gives.
+    minimap: Option<(Vector, Vector)>,
 }
 
 impl Drag {
     fn moved(&mut self, position: Point) {
         // Always measure from the press, even when the OS coalesces events.
         self.delta = (position - self.start) * (1.0 / self.scale);
+    }
+}
+
+impl Scene {
+    /// The minimap's mapping while no table is being dragged.
+    fn map(&self, bounds: Rectangle) -> Option<Map> {
+        Map::new(minimap::panel(bounds), self.content(|i| self.positions[i]))
+    }
+
+    /// The pan that keeps the grabbed point of the visible area under `position`.
+    fn minimap_pan(&self, bounds: Rectangle, map: Map, position: Point, offset: Vector) -> Vector {
+        self.pan_to(bounds.size(), map.to_world(position) - offset)
     }
 }
 
@@ -62,6 +78,34 @@ impl Widget<Message, Theme, Renderer> for &Scene {
                 let Some(start) = cursor.position_over(bounds) else {
                     return;
                 };
+                if minimap::toggle(bounds, self.minimap).contains(start) {
+                    shell.publish(msg(Action::Minimap(!self.minimap)));
+                    shell.capture_event();
+                    return;
+                }
+                if let Some(map) = self
+                    .map(bounds)
+                    .filter(|map| self.minimap && map.panel.contains(start))
+                {
+                    // Grabbing the visible area keeps its offset; a click elsewhere centres there.
+                    let visible = self.visible(bounds, self.pan);
+                    let at = map.to_world(start);
+                    let offset = if visible.contains(at) {
+                        at - visible.center()
+                    } else {
+                        Vector::ZERO
+                    };
+                    *drag = Some(Drag {
+                        table: None,
+                        start,
+                        scale: 1.0,
+                        delta: Vector::ZERO,
+                        minimap: Some((offset, self.minimap_pan(bounds, map, start, offset))),
+                    });
+                    shell.request_redraw();
+                    shell.capture_event();
+                    return;
+                }
                 let table = self.hit(bounds.size(), Point::ORIGIN + (start - bounds.position()));
                 *drag = Some(Drag {
                     table,
@@ -72,18 +116,30 @@ impl Widget<Message, Theme, Renderer> for &Scene {
                         1.0
                     },
                     delta: Vector::ZERO,
+                    minimap: None,
                 });
                 shell.publish(msg(Action::Select(table)));
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 let Some(drag) = drag else { return };
-                drag.moved(*position);
+                if let Some((offset, pan)) = &mut drag.minimap {
+                    if let Some(map) = self.map(bounds) {
+                        *pan = self.minimap_pan(bounds, map, *position, *offset);
+                    }
+                } else {
+                    drag.moved(*position);
+                }
                 shell.request_redraw();
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
             | Event::Mouse(mouse::Event::CursorLeft)
             | Event::Window(iced::window::Event::Unfocused) => {
                 let Some(mut drag) = drag.take() else { return };
+                if let Some((_, pan)) = drag.minimap {
+                    shell.publish(msg(Action::PanTo(pan)));
+                    shell.capture_event();
+                    return;
+                }
                 if matches!(event, Event::Mouse(mouse::Event::ButtonReleased(_))) {
                     if let Some(position) = cursor.land().position() {
                         drag.moved(position);
@@ -99,9 +155,15 @@ impl Widget<Message, Theme, Renderer> for &Scene {
                     mouse::ScrollDelta::Lines { y, .. } => *y,
                     mouse::ScrollDelta::Pixels { y, .. } => *y / 60.0,
                 };
+                // Over the minimap, zoom around the middle of the canvas instead.
+                let over_minimap = self.minimap && minimap::panel(bounds).contains(p);
                 shell.publish(msg(Action::Wheel(
                     1.14_f32.powf(n.clamp(-4.0, 4.0)),
-                    p - bounds.center(),
+                    if over_minimap {
+                        Vector::ZERO
+                    } else {
+                        p - bounds.center()
+                    },
                 )));
             }
             _ => return,
@@ -117,9 +179,16 @@ impl Widget<Message, Theme, Renderer> for &Scene {
         _: &Rectangle,
         _: &Renderer,
     ) -> mouse::Interaction {
+        let bounds = layout.bounds();
+        let on_minimap = |p: Point| {
+            minimap::toggle(bounds, self.minimap).contains(p)
+                || (self.minimap && minimap::panel(bounds).contains(p))
+        };
         if tree.state.downcast_ref::<Option<Drag>>().is_some() {
             mouse::Interaction::Grabbing
-        } else if cursor.is_over(layout.bounds()) {
+        } else if cursor.position().is_some_and(on_minimap) {
+            mouse::Interaction::Pointer
+        } else if cursor.is_over(bounds) {
             mouse::Interaction::Grab
         } else {
             mouse::Interaction::default()
@@ -142,11 +211,15 @@ impl Widget<Message, Theme, Renderer> for &Scene {
         };
         let drag = *tree.state.downcast_ref::<Option<Drag>>();
         let mut pan = self.pan;
-        if let Some(Drag {
-            table: None, delta, ..
-        }) = drag
-        {
-            pan += delta;
+        match drag {
+            Some(Drag {
+                minimap: Some((_, to)),
+                ..
+            }) => pan = to,
+            Some(Drag {
+                table: None, delta, ..
+            }) => pan += delta,
+            _ => {}
         }
         let position = |i| match drag {
             Some(Drag {
@@ -230,6 +303,67 @@ impl Widget<Message, Theme, Renderer> for &Scene {
             });
             renderer.with_translation(top_left - Point::ORIGIN, |renderer| renderer.draw_geometry(card));
         }
+        renderer.end_layer();
+        self.draw_minimap(renderer, bounds, clip, pan, drag, &position);
+    }
+}
+
+impl Scene {
+    /// Drawn in its own layer so it covers the cards and their text.
+    fn draw_minimap(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        clip: Rectangle,
+        pan: Vector,
+        drag: Option<Drag>,
+        position: &dyn Fn(usize) -> Point,
+    ) {
+        let moving_table = matches!(drag, Some(Drag { table: Some(_), .. }));
+        // Drawn with the canvas origin at (0, 0).
+        let local_bounds = Rectangle::new(Point::ORIGIN, bounds.size());
+        let region = if self.minimap {
+            minimap::panel(local_bounds)
+        } else {
+            minimap::toggle(local_bounds, false)
+        };
+        let absolute = region + (bounds.position() - Point::ORIGIN);
+        let offset = absolute.position() - Point::ORIGIN;
+        // A layer and frames no larger than the minimap keep its cost off the rest of the canvas.
+        let Some(layer) = clip.intersection(&absolute.expand(1.0)) else {
+            return;
+        };
+        let frame = |renderer: &Renderer| {
+            let mut frame = Frame::new(renderer, region.size());
+            frame.translate(Point::ORIGIN - region.position());
+            frame
+        };
+        renderer.start_layer(layer);
+        renderer.with_translation(offset, |renderer| {
+            if !self.minimap {
+                let mut button = frame(renderer);
+                minimap::draw_button(&mut button, local_bounds);
+                renderer.draw_geometry(button.into_geometry());
+                return;
+            }
+            let Some(map) = Map::new(region, self.content(position)) else {
+                return;
+            };
+            // Only a dragged table changes the blocks every frame; otherwise reuse them.
+            let blocks = if moving_table {
+                let mut frame = Frame::new(renderer, region.size());
+                self.draw_overview(&mut frame, map, position);
+                frame.into_geometry()
+            } else {
+                self.overview.draw(renderer, region.size(), |frame| {
+                    self.draw_overview(frame, map, position)
+                })
+            };
+            renderer.draw_geometry(blocks);
+            let mut chrome = frame(renderer);
+            minimap::draw_chrome(&mut chrome, map, self.visible(bounds, pan), local_bounds);
+            renderer.draw_geometry(chrome.into_geometry());
+        });
         renderer.end_layer();
     }
 }
