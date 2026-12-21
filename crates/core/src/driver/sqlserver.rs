@@ -428,7 +428,16 @@ async fn run(
                 return Err(DbError::ReadOnly);
             }
             client.begin_transaction().await?;
-            stream(client, Cow::Borrowed(statement), false, page_size, tx, cancel).await?;
+            stream(
+                client,
+                Cow::Borrowed(statement),
+                false,
+                false,
+                page_size,
+                tx,
+                cancel,
+            )
+            .await?;
             client.rollback_transaction().await?;
             Ok(())
         } else {
@@ -440,7 +449,7 @@ async fn run(
             } else {
                 Cow::Borrowed(sql)
             };
-            stream(client, batch, counted, page_size, tx, cancel).await
+            stream(client, batch, counted, ends_with_dml(sql), page_size, tx, cancel).await
         }
     };
     let result = tokio::select! {
@@ -473,12 +482,35 @@ fn counts_rows(sql: &str) -> bool {
     })
 }
 
+/// Whether the last statement in `sql` is DML whose `@@ROWCOUNT` reports
+/// modified rows rather than a trailing `SELECT`'s own row count.
+fn ends_with_dml(sql: &str) -> bool {
+    let Some(range) = crate::sql::split_statements(sql).into_iter().last() else {
+        return false;
+    };
+    let first = sql[range].split(|c: char| !c.is_ascii_alphabetic()).next();
+    first.is_some_and(|word| {
+        ["INSERT", "UPDATE", "DELETE", "MERGE"]
+            .iter()
+            .any(|dml| word.eq_ignore_ascii_case(dml))
+    })
+}
+
+fn final_rows_affected(shown: bool, dml_tail: bool, rows_affected: Option<u64>) -> Option<u64> {
+    if shown && !dml_tail {
+        Some(0)
+    } else {
+        rows_affected
+    }
+}
+
 /// Sends the first result set as pages. Later result sets are read but not
 /// shown, except the row count appended by [`run`].
 async fn stream(
     client: &mut Connection,
     batch: Cow<'_, str>,
     counted: bool,
+    dml_tail: bool,
     page_size: usize,
     tx: &PageSender,
     cancel: &CancellationToken,
@@ -535,8 +567,9 @@ async fn stream(
         columns: columns.unwrap_or_else(|| Arc::from(Vec::new())),
         rows: buffer,
         done: true,
-        // A count after a result set is the SELECT's own row count.
-        rows_affected: if shown { Some(0) } else { rows_affected },
+        // A count after a trailing SELECT is the SELECT's own row count;
+        // preserve it when the batch ends with a DML statement.
+        rows_affected: final_rows_affected(shown, dml_tail, rows_affected),
     };
     query::send_page(tx, cancel, last).await
 }
@@ -787,5 +820,25 @@ mod tests {
         assert!(counts_rows("SELECT 'CREATE VIEW' FROM t"));
         assert!(!counts_rows("CREATE OR ALTER PROCEDURE p AS SELECT 1"));
         assert!(!counts_rows("create view v as select 1"));
+    }
+
+    #[test]
+    fn multi_statement_batch_preserves_dml_rows_affected() {
+        assert!(!ends_with_dml("SELECT * FROM items"));
+        assert!(!ends_with_dml("UPDATE items SET a = 1; SELECT * FROM items"));
+        assert!(ends_with_dml("UPDATE items SET a = 1"));
+        assert!(ends_with_dml("SELECT 1; -- mutate\nUPDATE items SET a = 2"));
+        assert!(ends_with_dml("SELECT 1; DELETE FROM items WHERE id = 1"));
+        assert!(ends_with_dml("SELECT 1; INSERT INTO items VALUES (1)"));
+        assert!(ends_with_dml(
+            "SELECT 1; MERGE INTO items USING src ON 1=1 WHEN MATCHED THEN DELETE"
+        ));
+
+        // Pure SELECT: ignore SELECT's own @@ROWCOUNT.
+        assert_eq!(final_rows_affected(true, false, Some(5)), Some(0));
+        // Pure DML: keep @@ROWCOUNT.
+        assert_eq!(final_rows_affected(false, true, Some(3)), Some(3));
+        // Multi-statement SELECT + DML: keep DML's @@ROWCOUNT even though a result set was shown.
+        assert_eq!(final_rows_affected(true, true, Some(3)), Some(3));
     }
 }

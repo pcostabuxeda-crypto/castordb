@@ -71,9 +71,10 @@ pub async fn export(
     progress: impl Fn(u64) + Send + 'static,
 ) -> Result<ExportSummary, DbError> {
     let (tx, mut rx) = mpsc::channel::<Vec<Row>>(2);
+    let writer_path = path.clone();
 
     let writer = tokio::task::spawn_blocking(move || -> Result<u64, DbError> {
-        let mut sink = Sink::create(&path, format, &columns)?;
+        let mut sink = Sink::create(&writer_path, format, &columns)?;
         let mut written: u64 = 0;
         for row in loaded.iter() {
             sink.row(row)?;
@@ -92,11 +93,12 @@ pub async fn export(
     });
 
     let mut cursor_drained = cursor.is_none();
+    let mut fetch_error: Option<DbError> = None;
     if let Some(cursor) = cursor {
         let mut cursor = cursor.lock().await;
         loop {
-            match cursor.next_page().await? {
-                Some(page) => {
+            match cursor.next_page().await {
+                Ok(Some(page)) => {
                     let done = page.done;
                     // A send error means the writer failed; its error is reported below.
                     if tx.send(page.rows).await.is_err() {
@@ -107,8 +109,12 @@ pub async fn export(
                         break;
                     }
                 }
-                None => {
+                Ok(None) => {
                     cursor_drained = true;
+                    break;
+                }
+                Err(error) => {
+                    fetch_error = Some(error);
                     break;
                 }
             }
@@ -116,9 +122,25 @@ pub async fn export(
     }
     drop(tx);
 
-    let rows_written = writer
+    // Always join the writer before returning or removing a partial file so
+    // no blocking task is orphaned and the file handle is closed first.
+    let write_result = writer
         .await
-        .map_err(|error| DbError::Internal(format!("export writer task failed: {error}")))??;
+        .map_err(|error| DbError::Internal(format!("export writer task failed: {error}")))
+        .and_then(|res| res);
+
+    if let Some(error) = fetch_error {
+        let _ = std::fs::remove_file(&path);
+        return Err(error);
+    }
+
+    let rows_written = match write_result {
+        Ok(rows) => rows,
+        Err(error) => {
+            let _ = std::fs::remove_file(&path);
+            return Err(error);
+        }
+    };
     Ok(ExportSummary {
         rows_written,
         cursor_drained,
@@ -289,5 +311,42 @@ mod tests {
         assert_eq!(encode(Value::Float(f64::NAN)), r#""NaN""#);
         assert_eq!(encode(Value::Text("a\n\"b\"".into())), r#""a\n\"b\"""#);
         assert_eq!(encode(Value::Bytes(vec![0xca, 0xfe])), r#""0xcafe""#);
+    }
+
+    #[tokio::test]
+    async fn export_removes_partial_file_and_joins_writer_on_cursor_error() {
+        use tokio_util::sync::CancellationToken;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("partial.csv");
+        let columns: Arc<[ColumnMeta]> = Arc::from(vec![column("id")]);
+        let (tx, cursor) = QueryCursor::channel(CancellationToken::new());
+        let page_columns = Arc::clone(&columns);
+        tokio::spawn(async move {
+            let _ = tx
+                .send(Ok(crate::Page {
+                    columns: page_columns,
+                    rows: vec![vec![Value::Int(2)]],
+                    done: false,
+                    rows_affected: None,
+                }))
+                .await;
+            let _ = tx
+                .send(Err(DbError::Internal("simulated page failure".into())))
+                .await;
+        });
+
+        let result = export(
+            path.clone(),
+            ExportFormat::Csv,
+            columns,
+            Arc::new(vec![vec![Value::Int(1)]]),
+            Some(Arc::new(Mutex::new(cursor))),
+            |_| {},
+        )
+        .await;
+
+        assert!(matches!(result, Err(DbError::Internal(msg)) if msg.contains("simulated page failure")));
+        assert!(!path.exists(), "partial export file should be removed on error");
     }
 }

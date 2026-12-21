@@ -151,12 +151,7 @@ impl DatabaseDriver for MySqlDriver {
         // EXPLAIN never runs the statement. Queries also get a read-only
         // transaction, in case the optimizer evaluates a function early;
         // MySQL refuses to explain INSERT, UPDATE or DELETE inside one.
-        let first = sql.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next();
-        let guard = !first.is_some_and(|word| {
-            ["INSERT", "UPDATE", "DELETE"]
-                .iter()
-                .any(|dml| word.eq_ignore_ascii_case(dml))
-        });
+        let guard = needs_read_only_guard(sql);
         if guard {
             // Transaction control is not available through prepared statements.
             sqlx::raw_sql("START TRANSACTION READ ONLY")
@@ -274,27 +269,63 @@ impl DatabaseDriver for MySqlDriver {
             // Names in `setup` are quoted with `DriverKind::quote`.
             sqlx::query(AssertSqlSafe(setup)).execute(&self.pool).await?;
         }
-        let mut tx = self.pool.begin().await?;
-        match insert_all(&mut tx, table, columns, &mut rows, cancel).await {
-            Ok(written) => {
-                tx.commit().await?;
-                Ok(written)
-            }
-            Err(error) => {
-                // The import error matters more than a failed cleanup.
-                let _ = tx.rollback().await;
-                if created {
-                    let drop = format!("DROP TABLE {}", table.sql_name_for(DriverKind::MySql));
-                    let _ = sqlx::query(AssertSqlSafe(drop)).execute(&self.pool).await;
+        run_import_with_cleanup(
+            created,
+            async {
+                let mut tx = self.pool.begin().await?;
+                match insert_all(&mut tx, table, columns, &mut rows, cancel).await {
+                    Ok(written) => {
+                        tx.commit().await?;
+                        Ok(written)
+                    }
+                    Err(error) => {
+                        // The import error matters more than a failed cleanup.
+                        let _ = tx.rollback().await;
+                        Err(error)
+                    }
                 }
-                Err(error)
-            }
-        }
+            },
+            || async {
+                let drop = format!("DROP TABLE {}", table.sql_name_for(DriverKind::MySql));
+                let _ = sqlx::query(AssertSqlSafe(drop)).execute(&self.pool).await;
+            },
+        )
+        .await
     }
 
     async fn close(&self) {
         self.pool.close().await;
     }
+}
+
+/// MySQL refuses to explain DML inside a read-only transaction. Inspect the
+/// first real SQL token so leading `--` or `/* */` comments do not hide DML.
+fn needs_read_only_guard(sql: &str) -> bool {
+    let statement = crate::sql::split_statements(sql)
+        .into_iter()
+        .next()
+        .map_or_else(|| sql.trim_start(), |range| &sql[range]);
+    let first = statement.split(|c: char| !c.is_ascii_alphabetic()).next();
+    !first.is_some_and(|word| {
+        ["INSERT", "UPDATE", "DELETE"]
+            .iter()
+            .any(|dml| word.eq_ignore_ascii_case(dml))
+    })
+}
+
+/// Runs the transactional import body and drops a newly created table whenever
+/// any step fails (`begin`, `insert_all`, or `commit`).
+async fn run_import_with_cleanup<T, E, W, C, CFut>(created: bool, work: W, cleanup: C) -> Result<T, E>
+where
+    W: std::future::Future<Output = Result<T, E>>,
+    C: FnOnce() -> CFut,
+    CFut: std::future::Future<Output = ()>,
+{
+    let result = work.await;
+    if result.is_err() && created {
+        cleanup().await;
+    }
+    result
 }
 
 fn column_info(row: &MySqlRow) -> Result<ColumnInfo, DbError> {
@@ -477,5 +508,51 @@ mod tests {
         assert_eq!(value("VARBINARY", b"\x00\xff"), Value::Bytes(vec![0, 0xff]));
         assert_eq!(value("VARCHAR", b"caf\xc3\xa9"), Value::Text("café".into()));
         assert_eq!(value("VARCHAR", b"\xff"), Value::Bytes(vec![0xff]));
+    }
+
+    #[test]
+    fn explain_guard_skips_leading_sql_comments() {
+        assert!(needs_read_only_guard("SELECT * FROM items"));
+        assert!(needs_read_only_guard("-- report\nSELECT * FROM items"));
+        assert!(!needs_read_only_guard("UPDATE items SET name = 'a'"));
+        assert!(!needs_read_only_guard("-- bulk fix\nUPDATE items SET name = 'a'"));
+        assert!(!needs_read_only_guard(
+            "/* cleanup */ DELETE FROM items WHERE id = 1"
+        ));
+        assert!(!needs_read_only_guard(
+            "/* a */ -- b\nINSERT INTO items VALUES (1)"
+        ));
+    }
+
+    #[tokio::test]
+    async fn import_cleanup_runs_on_begin_and_commit_errors() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Failure (e.g. pool.begin() or tx.commit()) with a newly created table drops it.
+        let dropped = AtomicBool::new(false);
+        let err = run_import_with_cleanup(true, async { Err::<u64, _>("commit failed") }, || async {
+            dropped.store(true, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(err, Err("commit failed"));
+        assert!(dropped.load(Ordering::SeqCst));
+
+        // Failure when importing into an existing table never drops it.
+        let dropped_existing = AtomicBool::new(false);
+        let err = run_import_with_cleanup(false, async { Err::<u64, _>("begin failed") }, || async {
+            dropped_existing.store(true, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(err, Err("begin failed"));
+        assert!(!dropped_existing.load(Ordering::SeqCst));
+
+        // Success never drops the newly created table.
+        let dropped_ok = AtomicBool::new(false);
+        let ok = run_import_with_cleanup(true, async { Ok::<u64, &str>(42) }, || async {
+            dropped_ok.store(true, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(ok, Ok(42));
+        assert!(!dropped_ok.load(Ordering::SeqCst));
     }
 }
