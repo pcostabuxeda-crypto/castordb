@@ -1,0 +1,49 @@
+{
+  "name": "DBeaver",
+  "version": "26.3.0 CE",
+  "executable": "dbeaver.exe",
+  "size_mib": 197.25965976715088,
+  "database_rows": 1000000,
+  "first_run": {
+    "startup_s": 4.396688999999242,
+    "private_mib": 499.23828125,
+    "working_set_mib": 640.65625
+  },
+  "median": {
+    "startup_s": 4.44328940000014,
+    "private_mib": 501.46484375,
+    "working_set_mib": 640.91796875
+  },
+  "runs": [
+    {
+      "startup_s": 4.396688999999242,
+      "private_mib": 499.23828125,
+      "working_set_mib": 640.65625
+    },
+    {
+      "startup_s": 4.310666899998978,
+      "private_mib": 493.5625,
+      "working_set_mib": 634.98046875
+    },
+    {
+      "startup_s": 4.44328940000014,
+      "private_mib": 504.7734375,
+      "working_set_mib": 640.91796875
+    },
+    {
+      "startup_s": 4.473701799999617,
+      "private_mib": 501.46484375,
+      "working_set_mib": 647.0390625
+    },
+    {
+      "startup_s": 4.741758900001514,
+      "private_mib": 506.390625,
+      "working_set_mib": 642.375
+    },
+    {
+      "startup_s": 4.220315100001244,
+      "private_mib": 501.0078125,
+      "working_set_mib": 640.71484375
+    }
+  ]
+}

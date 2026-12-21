@@ -1,0 +1,49 @@
+{
+  "name": "Beekeeper Studio",
+  "version": "6.3.5",
+  "executable": "Beekeeper Studio.exe",
+  "size_mib": 1193.2039041519165,
+  "database_rows": 1000000,
+  "first_run": {
+    "startup_s": 0.6130456999999296,
+    "private_mib": 1067.55078125,
+    "working_set_mib": 1212.2265625
+  },
+  "median": {
+    "startup_s": 0.6052418999988731,
+    "private_mib": 1067.69921875,
+    "working_set_mib": 1208.91796875
+  },
+  "runs": [
+    {
+      "startup_s": 0.6130456999999296,
+      "private_mib": 1067.55078125,
+      "working_set_mib": 1212.2265625
+    },
+    {
+      "startup_s": 0.632346399999733,
+      "private_mib": 1063.08203125,
+      "working_set_mib": 1213.20703125
+    },
+    {
+      "startup_s": 0.6052418999988731,
+      "private_mib": 1069.765625,
+      "working_set_mib": 1208.3984375
+    },
+    {
+      "startup_s": 0.5979819000003772,
+      "private_mib": 1067.4296875,
+      "working_set_mib": 1208.91796875
+    },
+    {
+      "startup_s": 0.6035320999999385,
+      "private_mib": 1068.734375,
+      "working_set_mib": 1209.046875
+    },
+    {
+      "startup_s": 0.6115038000007189,
+      "private_mib": 1067.69921875,
+      "working_set_mib": 1207.9453125
+    }
+  ]
+}
