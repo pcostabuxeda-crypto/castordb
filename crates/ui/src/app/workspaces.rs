@@ -243,6 +243,9 @@ impl Desktop {
         }
         match current.app.closing.take() {
             Some(CloseTarget::Workspace) => {
+                if self.workspaces.len() <= 1 {
+                    return Task::none();
+                }
                 let old = self.active;
                 let next = if old == 0 { 1 } else { old - 1 };
                 let restore = self.activate(next);
