@@ -821,6 +821,7 @@ dependencies = [
  "keyring",
  "resvg",
  "rfd",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

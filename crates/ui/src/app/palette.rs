@@ -280,6 +280,22 @@ impl Palette {
             Message::ShowHistory(false),
         );
         command("Toggle sidebar", Icon::Panel, "Ctrl+B", Message::ToggleSidebar);
+        if let Some(enabled) = app.session_enabled {
+            command(
+                if enabled {
+                    "Disable session restore"
+                } else {
+                    "Enable session restore"
+                },
+                Icon::Clock,
+                if enabled {
+                    "Delete recovery copy"
+                } else {
+                    "Encrypted SQL drafts"
+                },
+                Message::SetSession(!enabled),
+            );
+        }
         match app.renderer {
             crate::rendering::Renderer::Software => command(
                 "Use GPU rendering",

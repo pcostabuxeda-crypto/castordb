@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Opt in to encrypted session recovery. Reopen SQL files, unsaved drafts, cursor
+  positions and sidebars across workspaces without reconnecting or running SQL.
 - Save SQL snippets in folders and search them with Ctrl/Cmd+Shift+K. Fill in
   reusable variables, preview the SQL and insert it without running it. Includes
   examples for all five drivers and JSON import and export.
