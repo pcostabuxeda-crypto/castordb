@@ -87,6 +87,11 @@ shows its window before its content has loaded. Memory is read 10 seconds later 
 up every process of the app. See [docs/benchmarks.md](docs/benchmarks.md) to reproduce
 these numbers and read the raw data.
 
+CastorDB draws its window in software, which keeps memory low but uses more CPU while
+you scroll large results. On a large or 4K screen, choose **Use GPU rendering** in the
+command palette (Ctrl/Cmd+Shift+P) and restart. The GPU renderer uses about 210 MiB of
+memory on the same machine.
+
 ## Features
 
 - **Connect.** Drop a SQLite or DuckDB file onto the window or use the file picker. For PostgreSQL,

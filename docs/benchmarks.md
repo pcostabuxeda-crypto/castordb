@@ -41,11 +41,17 @@ shorter than the time until they are usable. The time to the first row of a larg
 
 ## Results
 
+CastorDB measures its default software renderer (tiny-skia). Run it with
+`ICED_BACKEND=wgpu` to measure the GPU renderer. On a maximized 2560×1440 window,
+150 scroll steps through the results grid took 1.3 s of CPU in software and 0.03 s on
+the GPU. Both renderers use no CPU when idle.
+
 AMD Ryzen 7 5800X, 32 GB RAM, NVIDIA GeForce RTX 5070, Windows 11 Pro, 2026-12-21.
 
 | App | Version | Startup (first / median) | Private memory | Working set | Size on disk |
 | --- | --- | --- | --- | --- | --- |
-| CastorDB | 0.4.0 + develop `7fc4428` | 1.93 s / 0.76 s | 211 MiB | 168 MiB | 70 MiB |
+| CastorDB, software renderer (default) | 0.4.0 + develop | 0.11 s / 0.11 s | 12 MiB | 31 MiB | 70 MiB |
+| CastorDB, GPU renderer | 0.4.0 + develop `7fc4428` | 1.93 s / 0.76 s | 211 MiB | 168 MiB | 70 MiB |
 | DBeaver | 26.3.0 CE | 4.40 s / 4.44 s | 501 MiB | 641 MiB | 197 MiB |
 | Beekeeper Studio | 6.3.5 | 0.61 s / 0.61 s | 1068 MiB | 1209 MiB | 1193 MiB |
 | DB Browser for SQLite | 3.13.1 | 0.71 s / 0.57 s | 29 MiB | 66 MiB | 47 MiB |

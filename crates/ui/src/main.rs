@@ -21,6 +21,7 @@ mod plan;
 mod profiles;
 mod profiling;
 mod query_tab;
+mod rendering;
 mod safety;
 mod sidebar;
 mod welcome;
@@ -28,6 +29,7 @@ mod welcome;
 use app::Desktop;
 
 fn main() -> iced::Result {
+    rendering::apply();
     iced::application(Desktop::new, Desktop::update, Desktop::view)
         .title(Desktop::title)
         .subscription(Desktop::subscription)
