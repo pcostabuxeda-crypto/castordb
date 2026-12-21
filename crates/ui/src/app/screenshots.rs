@@ -929,7 +929,7 @@ async fn drive_grid_with_window_events() -> Result<()> {
 }
 
 #[tokio::test]
-async fn editor_keys_format_undo_and_redo_through_the_widget() -> Result<()> {
+async fn editor_keys_format_undo_redo_and_open_snippets_through_the_widget() -> Result<()> {
     use iced::keyboard::key::{Code, Physical};
     use iced::keyboard::{Location, Modifiers};
     let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
@@ -977,5 +977,41 @@ async fn editor_keys_format_undo_and_redo_through_the_widget() -> Result<()> {
     key(&mut driver, &mut app, "y", Code::KeyY, Modifiers::COMMAND);
     assert_eq!(app.tab().editor.text(), "SELECT\n  1;");
     assert!(app.tab().query.is_none());
+    key(
+        &mut driver,
+        &mut app,
+        "k",
+        Code::KeyK,
+        Modifiers::COMMAND | Modifiers::SHIFT,
+    );
+    assert!(app.snippets.is_some());
+    assert!(app.tab().query.is_none());
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_snippets() -> Result<()> {
+    use super::snippets::Action;
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::SelectTab(0));
+    let samples = serde_json::from_str(
+        r#"[
+        {"name":"Products in stock","folder":"Inventory","sql":"SELECT * FROM products WHERE stock > 0"},
+        {"name":"Order totals","folder":"Sales","sql":"SELECT order_id, SUM(quantity * unit_price) FROM order_items GROUP BY order_id"}
+    ]"#,
+    )?;
+    for action in [
+        Action::Open,
+        Action::Loaded(Ok(samples)),
+        Action::Select(2),
+        Action::Value(0, "category".into()),
+        Action::Value(1, "products".into()),
+    ] {
+        let _ = app.update(Message::Snippets(action));
+    }
+    capture(&app, &mut renderer, "snippets")
 }

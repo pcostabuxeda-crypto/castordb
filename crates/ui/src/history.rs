@@ -556,7 +556,7 @@ fn literal_body(literal: &str) -> &str {
 }
 
 /// Byte ranges of `password=...` values and URL passwords inside a string literal.
-fn embedded_secrets(literal: &str) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn embedded_secrets(literal: &str) -> Vec<std::ops::Range<usize>> {
     let lower = literal.to_ascii_lowercase();
     let mut found = Vec::new();
     for key in ["password=", "pwd=", "passwd="] {

@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Save SQL snippets in folders and search them with Ctrl/Cmd+Shift+K. Fill in
+  reusable variables, preview the SQL and insert it without running it. Includes
+  examples for all five drivers and JSON import and export.
 - Explore local Parquet, CSV and JSON files in a writable DuckDB workspace.
   Preview rows, analyze column statistics and open a query for selected columns
   in a new tab without importing the data.

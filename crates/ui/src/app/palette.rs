@@ -164,6 +164,20 @@ impl Palette {
         let connected = matches!(app.connection, ConnectionState::Connected { .. });
         command("New query tab", Icon::Plus, "Ctrl+T", Message::NewTab);
         command("Open SQL file", Icon::Folder, "Ctrl+O", Message::OpenSqlFile);
+        command(
+            "SQL snippets",
+            Icon::Code,
+            "Ctrl+Shift+K",
+            super::snippets::open(),
+        );
+        if !app.home && app.tab().chart.is_none() {
+            command(
+                "Save as SQL snippet",
+                Icon::Plus,
+                "Selection or query",
+                Message::Snippets(super::snippets::Action::FromEditor),
+            );
+        }
         if !connected {
             command(
                 "Start DuckDB in memory",

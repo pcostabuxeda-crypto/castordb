@@ -185,7 +185,14 @@ impl<'a> SidebarView<'a> {
             ui::divider(),
             scrollable(container(body).padding([12, 14]).width(Fill)).height(Fill),
             ui::divider(),
-            container(sample).padding(8)
+            container(
+                column![
+                    ui::action(Icon::Code, "SQL snippets", crate::app::snippets::open()).width(Fill),
+                    sample
+                ]
+                .spacing(4)
+            )
+            .padding(8)
         ]
         .into()
     }
