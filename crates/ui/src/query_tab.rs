@@ -40,7 +40,7 @@ pub struct QueryTab {
     /// The `.sql` file the editor was opened from or saved to.
     pub file: Option<PathBuf>,
     /// Editor text as last opened or saved, to tell whether it changed since.
-    saved_text: String,
+    pub(crate) saved_text: String,
     /// The file used CRLF line endings; saving keeps them.
     crlf: bool,
     /// The editor has changes that are not in `file` (or, without a file, any text).
@@ -463,7 +463,9 @@ impl QueryTab {
                     Message::ToggleInspector,
                 ));
             if let Some(rows) = self.exporting {
-                results = results.push(text(format!("Exporting… {rows} rows")).size(13).color(ui::MUTED));
+                results = results
+                    .push(text(format!("Exporting… {rows} rows")).size(13).color(ui::MUTED))
+                    .push(ui::action(Icon::Stop, "Cancel", Message::CancelExport).style(ui::secondary));
             } else {
                 results = results
                     .push(

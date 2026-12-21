@@ -48,6 +48,10 @@ pub enum DbError {
     #[error("CSV error: {0}")]
     Csv(#[from] csv::Error),
 
+    /// A result the chosen export format cannot hold, or an Excel or Parquet writer error.
+    #[error("{0}")]
+    Export(String),
+
     /// A CSV value that does not fit its column, or an impossible import plan.
     #[error("{0}")]
     Import(String),

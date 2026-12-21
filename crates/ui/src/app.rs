@@ -71,6 +71,7 @@ pub enum Message {
     NewSqlServer,
     Home,
     ToggleSidebar,
+    SetSession(bool),
     ToggleEditor,
     FilterTables(String),
     Chart(crate::chart::Action),
@@ -167,6 +168,7 @@ pub enum Message {
     CopyRowAs(crate::grid::CopyFormat),
     ExportFormatPicked(ExportFormat),
     Export,
+    CancelExport,
     /// The chosen file and format, for the query that was shown when export started.
     ExportPathPicked(QueryId, ExportFormat, Option<PathBuf>),
 
@@ -204,6 +206,7 @@ pub struct App {
     form_open: bool,
     home: bool,
     sidebar_open: bool,
+    session_enabled: Option<bool>,
     editor_expanded: bool,
     filter: String,
     connection: ConnectionState,
@@ -333,6 +336,7 @@ impl App {
             form_open: true,
             home: startup.is_none(),
             sidebar_open: true,
+            session_enabled: None,
             editor_expanded: false,
             filter: String::new(),
             connection: ConnectionState::Disconnected,
@@ -650,6 +654,8 @@ impl App {
                 self.home = true;
                 Task::none()
             }
+            // Commands invoked through the palette return to Desktop.
+            Message::SetSession(_) => Task::done(message),
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
                 Task::none()
@@ -1080,6 +1086,10 @@ impl App {
                 self.tab_mut().find = None;
                 Task::none()
             }
+            Message::Cancel if self.tab().exporting.is_some() => {
+                self.cancel_export();
+                Task::none()
+            }
             Message::Cancel => {
                 let tab = self.tab();
                 if let Some(id) = tab.query.filter(|_| tab.is_busy()) {
@@ -1164,6 +1174,10 @@ impl App {
                 Task::none()
             }
             Message::ExportPathPicked(_, _, None) => Task::none(),
+            Message::CancelExport => {
+                self.cancel_export();
+                Task::none()
+            }
             Message::Import(action) => self.import_action(action),
         }
     }
@@ -1503,6 +1517,7 @@ impl App {
                 path,
                 rows_written,
                 cursor_drained,
+                cells_truncated,
             } => {
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.exporting = None;
@@ -1510,7 +1525,19 @@ impl App {
                         tab.grid.mark_complete();
                     }
                 }
-                self.notice = Some(format!("Exported {rows_written} rows to {}", path.display()));
+                let mut notice = format!("Exported {rows_written} rows to {}", path.display());
+                if cells_truncated > 0 {
+                    notice.push_str(&format!(
+                        " ({cells_truncated} cells cut to Excel's 32,767-character limit)"
+                    ));
+                }
+                self.notice = Some(notice);
+            }
+            Event::ExportCancelled { id } => {
+                if let Some(tab) = self.tab_of_query(id) {
+                    tab.exporting = None;
+                }
+                self.notice = Some(String::from("Export cancelled; no file was written"));
             }
             Event::ImportProgress { id, progress } => {
                 if let Some(wizard) = self.import_of(id) {
@@ -1756,6 +1783,11 @@ impl App {
                 // A later edit was not part of this asynchronous write.
                 self.closing = None;
                 return self.request_close(index);
+            }
+            if self.session_enabled == Some(true) {
+                if let Some(target @ CloseTarget::Window(_)) = self.closing {
+                    return self.request_close_all(target);
+                }
             }
             return self.close_tab(index);
         }
@@ -2452,6 +2484,14 @@ impl App {
         }
     }
 
+    /// Stops the current tab's export, and its query: the export has read part of the cursor.
+    fn cancel_export(&mut self) {
+        let tab = self.tab();
+        if let Some(id) = tab.query.filter(|_| tab.exporting.is_some()) {
+            self.send(Request::Cancel { id });
+        }
+    }
+
     /// Sends a request to the engine; returns `false` (and shows why) if it is unavailable.
     fn send(&mut self, request: Request) -> bool {
         let sent = self.engine.as_ref().map(|engine| engine.send(request).is_ok());
@@ -2484,7 +2524,7 @@ impl App {
         let busy = matches!(self.connection, ConnectionState::Connecting);
         let connected = matches!(self.connection, ConnectionState::Connected { .. });
         let content = if self.home {
-            crate::welcome::view(busy)
+            crate::welcome::view(busy, self.session_enabled)
         } else if self.pending_close == Some(self.tab().number) {
             column![
                 self.close_prompt(),

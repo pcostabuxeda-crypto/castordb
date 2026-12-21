@@ -135,3 +135,117 @@ pub async fn formatting_keeps_results(driver: &dyn DatabaseDriver, queries: &[&s
         }
     }
 }
+
+/// Exports `sql` to Excel and Parquet with its first row "loaded" and the
+/// second pending in the cursor, as the UI does, and checks the values.
+/// `sql` returns two rows of `id` (integer), `name` (Unicode text), `score`
+/// (float), `missing` (NULL) and `formula` (text starting with `=`):
+/// `1, 'Café ☕ 東京', 2.5, NULL, '=1+1'` and `2, 'second', -1.25, NULL, '@sum'`.
+pub async fn export_keeps_types(driver: &dyn DatabaseDriver, sql: &str) {
+    use std::sync::Arc;
+
+    use castordb_core::export::{export, ExportFormat};
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    for format in [ExportFormat::Xlsx, ExportFormat::Parquet] {
+        let mut cursor = driver.execute(sql.into(), QueryOptions::new(1));
+        let first = cursor.next_page().await.expect("first page").expect("page");
+        let path = dir.path().join(format!("types.{}", format.extension()));
+        let summary = export(
+            path.clone(),
+            format,
+            first.columns,
+            Arc::new(first.rows),
+            Some(Arc::new(tokio::sync::Mutex::new(cursor))),
+            Default::default(),
+            |_| {},
+        )
+        .await
+        .expect("export");
+        assert_eq!(summary.rows_written, 2, "{format}");
+        assert!(summary.cursor_drained);
+        match format {
+            ExportFormat::Xlsx => check_xlsx(&path),
+            _ => check_parquet(&path),
+        }
+    }
+}
+
+fn check_xlsx(path: &std::path::Path) {
+    let sheet = xlsx_part(path, "xl/worksheets/sheet1.xml");
+    assert!(cell(&sheet, "A1").contains("<t>id</t>"), "{sheet}");
+    assert!(cell(&sheet, "A2").contains("<v>1</v>"), "{sheet}");
+    assert!(cell(&sheet, "B2").contains("Café ☕ 東京"), "{sheet}");
+    assert!(cell(&sheet, "C3").contains("<v>-1.25</v>"), "{sheet}");
+    assert!(
+        !sheet.contains("r=\"D2\""),
+        "NULL must stay an empty cell: {sheet}"
+    );
+    let formula = cell(&sheet, "E2");
+    assert!(formula.contains("=1+1") && !formula.contains("<f>"), "{formula}");
+    assert!(sheet.contains("<autoFilter ref=\"A1:E3\"/>"), "{sheet}");
+    assert!(
+        sheet.contains("ySplit=\"1\"") && sheet.contains("state=\"frozen\""),
+        "{sheet}"
+    );
+    assert!(xlsx_part(path, "xl/styles.xml").contains("quotePrefix=\"1\""));
+}
+
+/// One file inside an .xlsx archive, as text.
+pub fn xlsx_part(path: &std::path::Path, name: &str) -> String {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).expect("open xlsx");
+    let mut archive = zip::ZipArchive::new(file).expect("xlsx is a zip archive");
+    let mut text = String::new();
+    archive
+        .by_name(name)
+        .expect("part in xlsx")
+        .read_to_string(&mut text)
+        .expect("read part");
+    text
+}
+
+/// The XML of cell `reference` (e.g. `B2`) in a worksheet.
+fn cell<'a>(sheet: &'a str, reference: &str) -> &'a str {
+    let start = sheet
+        .find(&format!("<c r=\"{reference}\""))
+        .unwrap_or_else(|| panic!("no cell {reference} in {sheet}"));
+    let end = sheet[start..].find("</c>").map_or(sheet.len(), |end| start + end);
+    &sheet[start..end]
+}
+
+fn check_parquet(path: &std::path::Path) {
+    use arrow_array::cast::AsArray;
+    use arrow_array::types::{Float64Type, Int64Type};
+    use arrow_array::Array;
+
+    let file = std::fs::File::open(path).expect("open parquet");
+    let batches = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(file)
+        .expect("parquet reader")
+        .build()
+        .expect("parquet reader")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("read parquet");
+    assert_eq!(batches.len(), 1, "two rows fit one batch");
+    let batch = &batches[0];
+    assert_eq!(batch.num_rows(), 2);
+    let id = batch
+        .column_by_name("id")
+        .expect("id")
+        .as_primitive::<Int64Type>();
+    assert_eq!(id.values(), &[1, 2]);
+    let name = batch.column_by_name("name").expect("name").as_string::<i32>();
+    assert_eq!(name.value(0), "Café ☕ 東京");
+    let score = batch
+        .column_by_name("score")
+        .expect("score")
+        .as_primitive::<Float64Type>();
+    assert_eq!(score.values(), &[2.5, -1.25]);
+    assert_eq!(batch.column_by_name("missing").expect("missing").null_count(), 2);
+    let formula = batch
+        .column_by_name("formula")
+        .expect("formula")
+        .as_string::<i32>();
+    assert_eq!(formula.value(1), "@sum");
+}

@@ -395,6 +395,7 @@ async fn export_people(fx: &Fixture, sql: &str, format: ExportFormat) -> String 
         columns,
         loaded,
         Some(Arc::new(Mutex::new(cursor))),
+        Default::default(),
         move |rows| seen.store(rows, Ordering::Relaxed),
     )
     .await
@@ -403,7 +404,8 @@ async fn export_people(fx: &Fixture, sql: &str, format: ExportFormat) -> String 
         summary,
         ExportSummary {
             rows_written: ROWS as u64,
-            cursor_drained: true
+            cursor_drained: true,
+            cells_truncated: 0,
         }
     );
     assert_eq!(progress.load(Ordering::Relaxed), ROWS as u64);
@@ -467,6 +469,7 @@ async fn empty_json_export_is_an_empty_array() {
         columns,
         Arc::new(Vec::new()),
         None,
+        Default::default(),
         |_| {},
     )
     .await
@@ -633,4 +636,53 @@ async fn list_columns_includes_generated_columns() {
         .map(|col| col.name.clone())
         .collect();
     assert_eq!(listed, schema_cols);
+}
+
+#[tokio::test]
+async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
+    let fx = fixture().await;
+    let driver = &fx.driver;
+    common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, 'Café ☕ 東京' AS name, 2.5 AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, 'second', -1.25, NULL, '@sum' ORDER BY id").await;
+}
+
+/// 150,000 rows stream through Excel and Parquet in pages without changing a value.
+#[tokio::test]
+async fn large_excel_and_parquet_exports_hold_every_row() {
+    const LARGE: u64 = 150_000;
+    let fx = fixture().await;
+    let sql = format!(
+        "WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < {LARGE})
+         SELECT x AS id, 'row ' || x AS label, x * 0.25 AS share, CASE WHEN x % 3 = 0 THEN NULL ELSE x END AS sparse FROM seq"
+    );
+    for format in [ExportFormat::Xlsx, ExportFormat::Parquet] {
+        let mut cursor = fx.driver.execute(sql.clone(), QueryOptions::new(500));
+        let first = cursor.next_page().await.expect("page").expect("page");
+        let out = fx.path.with_file_name(format!("large.{}", format.extension()));
+        let summary = export(
+            out.clone(),
+            format,
+            first.columns,
+            Arc::new(first.rows),
+            Some(Arc::new(Mutex::new(cursor))),
+            Default::default(),
+            |_| {},
+        )
+        .await
+        .expect("export");
+        assert_eq!(summary.rows_written, LARGE);
+        if format == ExportFormat::Xlsx {
+            let sheet = common::xlsx_part(&out, "xl/worksheets/sheet1.xml");
+            assert_eq!(sheet.matches("<row ").count() as u64, LARGE + 1);
+            assert!(sheet.contains(&format!("<autoFilter ref=\"A1:D{}\"/>", LARGE + 1)));
+        } else {
+            let file = std::fs::File::open(&out).expect("open");
+            let reader = parquet::file::reader::SerializedFileReader::new(file).expect("parquet");
+            let metadata = parquet::file::reader::FileReader::metadata(&reader);
+            assert_eq!(metadata.file_metadata().num_rows() as u64, LARGE);
+            assert!(
+                metadata.num_row_groups() > 1,
+                "rows must be flushed in bounded row groups"
+            );
+        }
+    }
 }

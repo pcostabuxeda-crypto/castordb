@@ -1008,6 +1008,17 @@ async fn editor_keys_format_undo_redo_and_open_snippets_through_the_widget() -> 
 
 #[tokio::test]
 #[ignore = "generates README images in target/readme"]
+async fn render_session() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    app.session_enabled = Some(true);
+    capture(&app, &mut renderer, "session")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
 async fn render_snippets() -> Result<()> {
     use super::snippets::Action;
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))

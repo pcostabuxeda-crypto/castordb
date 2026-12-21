@@ -1,5 +1,8 @@
-//! CSV, JSON and JSON Lines export that streams rows to disk instead of
-//! collecting them in RAM.
+//! CSV, JSON, JSON Lines, Excel and Parquet export that streams rows to disk
+//! in bounded batches instead of collecting them in RAM.
+
+mod parquet;
+mod xlsx;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -9,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
+use tokio_util::sync::CancellationToken;
 
 use crate::error::DbError;
 use crate::query::QueryCursor;
@@ -23,16 +27,22 @@ pub enum ExportFormat {
     Json,
     /// One JSON object per line (`.jsonl`).
     JsonLines,
+    /// An Excel workbook, split into more worksheets past Excel's row limit.
+    Xlsx,
+    /// Apache Parquet with one typed column per result column.
+    Parquet,
 }
 
 impl ExportFormat {
-    pub const ALL: [Self; 3] = [Self::Csv, Self::Json, Self::JsonLines];
+    pub const ALL: [Self; 5] = [Self::Csv, Self::Json, Self::JsonLines, Self::Xlsx, Self::Parquet];
 
     pub fn extension(self) -> &'static str {
         match self {
             Self::Csv => "csv",
             Self::Json => "json",
             Self::JsonLines => "jsonl",
+            Self::Xlsx => "xlsx",
+            Self::Parquet => "parquet",
         }
     }
 }
@@ -43,6 +53,8 @@ impl fmt::Display for ExportFormat {
             Self::Csv => "CSV",
             Self::Json => "JSON",
             Self::JsonLines => "JSON Lines",
+            Self::Xlsx => "Excel",
+            Self::Parquet => "Parquet",
         })
     }
 }
@@ -54,42 +66,63 @@ pub struct ExportSummary {
     /// `true` when the cursor was read to the end, i.e. the file holds the
     /// complete result and the cursor has no more pages to offer.
     pub cursor_drained: bool,
+    /// Excel cells cut to Excel's limit of 32,767 characters; 0 in other formats.
+    pub cells_truncated: u64,
 }
+
+/// Rows handed to a writer at a time, so a cancel is noticed between batches.
+const BATCH_ROWS: usize = 1024;
 
 /// Writes `columns` + `loaded` rows, then every page still pending in
 /// `cursor` (if any), to `path` in `format`. `progress` is called with the
-/// number of rows written so far after the loaded rows and after each page.
+/// number of rows written so far after each batch.
 ///
 /// File I/O runs on a blocking thread fed through a small channel, so at most
-/// a couple of pages are in memory at any time.
+/// a couple of pages are in memory at any time. The file is written next to
+/// `path` and renamed into place at the end: a failed or cancelled export
+/// (`cancel`, which returns [`DbError::Cancelled`]) leaves `path` untouched.
 pub async fn export(
     path: PathBuf,
     format: ExportFormat,
     columns: Arc<[ColumnMeta]>,
     loaded: Arc<Vec<Row>>,
     cursor: Option<Arc<Mutex<QueryCursor>>>,
+    cancel: CancellationToken,
     progress: impl Fn(u64) + Send + 'static,
 ) -> Result<ExportSummary, DbError> {
     let (tx, mut rx) = mpsc::channel::<Vec<Row>>(2);
-    let writer_path = path.clone();
+    let part = partial_path(&path);
+    let writer_path = part.clone();
+    let writer_cancel = cancel.clone();
 
-    let writer = tokio::task::spawn_blocking(move || -> Result<u64, DbError> {
+    let writer = tokio::task::spawn_blocking(move || -> Result<(u64, u64), DbError> {
         let mut sink = Sink::create(&writer_path, format, &columns)?;
         let mut written: u64 = 0;
-        for row in loaded.iter() {
-            sink.row(row)?;
-            written += 1;
-        }
-        progress(written);
-        while let Some(rows) = rx.blocking_recv() {
-            for row in &rows {
-                sink.row(row)?;
-                written += 1;
+        let mut write = |rows: &[Row]| -> Result<(), DbError> {
+            if writer_cancel.is_cancelled() {
+                return Err(DbError::Cancelled);
             }
+            sink.rows(rows)?;
+            written += rows.len() as u64;
             progress(written);
+            Ok(())
+        };
+        if loaded.is_empty() {
+            write(&[])?;
         }
-        sink.finish()?;
-        Ok(written)
+        for batch in loaded.chunks(BATCH_ROWS) {
+            write(batch)?;
+        }
+        while let Some(rows) = rx.blocking_recv() {
+            for batch in rows.chunks(BATCH_ROWS) {
+                write(batch)?;
+            }
+        }
+        if writer_cancel.is_cancelled() {
+            return Err(DbError::Cancelled);
+        }
+        let truncated = sink.finish()?;
+        Ok((written, truncated))
     });
 
     let mut cursor_drained = cursor.is_none();
@@ -97,7 +130,12 @@ pub async fn export(
     if let Some(cursor) = cursor {
         let mut cursor = cursor.lock().await;
         loop {
-            match cursor.next_page().await {
+            let page = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => Err(DbError::Cancelled),
+                page = cursor.next_page() => page,
+            };
+            match page {
                 Ok(Some(page)) => {
                     let done = page.done;
                     // A send error means the writer failed; its error is reported below.
@@ -129,22 +167,31 @@ pub async fn export(
         .map_err(|error| DbError::Internal(format!("export writer task failed: {error}")))
         .and_then(|res| res);
 
-    if let Some(error) = fetch_error {
-        let _ = std::fs::remove_file(&path);
-        return Err(error);
-    }
-
-    let rows_written = match write_result {
-        Ok(rows) => rows,
-        Err(error) => {
-            let _ = std::fs::remove_file(&path);
-            return Err(error);
-        }
+    let result = match (fetch_error, write_result) {
+        (Some(error), _) | (None, Err(error)) => Err(error),
+        (None, Ok(counts)) => std::fs::rename(&part, &path)
+            .map(|()| counts)
+            .map_err(DbError::from),
     };
-    Ok(ExportSummary {
-        rows_written,
-        cursor_drained,
-    })
+    match result {
+        Ok((rows_written, cells_truncated)) => Ok(ExportSummary {
+            rows_written,
+            cursor_drained,
+            cells_truncated,
+        }),
+        Err(error) => {
+            let _ = std::fs::remove_file(&part);
+            Err(error)
+        }
+    }
+}
+
+/// `results.xlsx` → `results.xlsx.part`, in the same folder so the final
+/// rename stays on one file system.
+fn partial_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    path.with_file_name(name)
 }
 
 enum Sink {
@@ -156,6 +203,8 @@ enum Sink {
         lines: bool,
         first: bool,
     },
+    Xlsx(Box<xlsx::Writer>),
+    Parquet(Box<parquet::Writer>),
 }
 
 impl Sink {
@@ -179,17 +228,21 @@ impl Sink {
                     first: true,
                 }
             }
+            ExportFormat::Xlsx => Self::Xlsx(Box::new(xlsx::Writer::new(out, columns, xlsx::MAX_DATA_ROWS)?)),
+            ExportFormat::Parquet => Self::Parquet(Box::new(parquet::Writer::new(out, columns))),
         })
     }
 
-    fn row(&mut self, row: &Row) -> Result<(), DbError> {
+    fn rows(&mut self, rows: &[Row]) -> Result<(), DbError> {
         match self {
             Self::Csv(csv) => {
-                for value in row {
-                    csv.write_field(value.to_text().as_bytes())?;
+                for row in rows {
+                    for value in row {
+                        csv.write_field(value.to_text().as_bytes())?;
+                    }
+                    // Terminates the record started by the `write_field` calls above.
+                    csv.write_record(None::<&[u8]>)?;
                 }
-                // Terminates the record started by the `write_field` calls above.
-                csv.write_record(None::<&[u8]>)?;
             }
             Self::Json {
                 out,
@@ -197,20 +250,25 @@ impl Sink {
                 lines,
                 first,
             } => {
-                if !*lines {
-                    out.write_all(if *first { b"\n" } else { b",\n" })?;
-                }
-                *first = false;
-                write_json_object(out, keys, row)?;
-                if *lines {
-                    out.write_all(b"\n")?;
+                for row in rows {
+                    if !*lines {
+                        out.write_all(if *first { b"\n" } else { b",\n" })?;
+                    }
+                    *first = false;
+                    write_json_object(out, keys, row)?;
+                    if *lines {
+                        out.write_all(b"\n")?;
+                    }
                 }
             }
+            Self::Xlsx(writer) => writer.rows(rows)?,
+            Self::Parquet(writer) => writer.rows(rows)?,
         }
         Ok(())
     }
 
-    fn finish(self) -> Result<(), DbError> {
+    /// Returns the number of cells cut to fit the format.
+    fn finish(self) -> Result<u64, DbError> {
         match self {
             Self::Csv(mut csv) => csv.flush()?,
             Self::Json { mut out, lines, .. } => {
@@ -219,8 +277,10 @@ impl Sink {
                 }
                 out.flush()?;
             }
+            Self::Xlsx(writer) => return writer.finish(),
+            Self::Parquet(writer) => writer.finish()?,
         }
-        Ok(())
+        Ok(0)
     }
 }
 
@@ -245,9 +305,17 @@ fn write_json_object(out: &mut impl Write, keys: &[String], row: &Row) -> Result
     Ok(())
 }
 
-/// JSON-encoded object keys. Repeated names (`SELECT a.id, b.id`) get a
-/// `_2`, `_3`... suffix so no column is lost when the object is parsed.
+/// JSON-encoded object keys, from [`unique_names`].
 fn json_keys(columns: &[ColumnMeta]) -> Vec<String> {
+    unique_names(columns)
+        .into_iter()
+        .map(|name| serde_json::Value::String(name).to_string())
+        .collect()
+}
+
+/// Column names where repeats (`SELECT a.id, b.id`) get a `_2`, `_3`...
+/// suffix, so no column is lost when a JSON object or Parquet file is read.
+fn unique_names(columns: &[ColumnMeta]) -> Vec<String> {
     let mut seen = HashSet::new();
     columns
         .iter()
@@ -258,7 +326,7 @@ fn json_keys(columns: &[ColumnMeta]) -> Vec<String> {
                 name = format!("{}_{suffix}", column.name);
                 suffix += 1;
             }
-            serde_json::Value::String(name).to_string()
+            name
         })
         .collect()
 }
@@ -342,11 +410,149 @@ mod tests {
             columns,
             Arc::new(vec![vec![Value::Int(1)]]),
             Some(Arc::new(Mutex::new(cursor))),
+            CancellationToken::new(),
             |_| {},
         )
         .await;
 
         assert!(matches!(result, Err(DbError::Internal(msg)) if msg.contains("simulated page failure")));
         assert!(!path.exists(), "partial export file should be removed on error");
+        assert!(!partial_path(&path).exists());
+    }
+
+    /// A cursor that sends `rows`-row pages of increasing ids until nobody reads them.
+    fn endless_cursor(columns: &Arc<[ColumnMeta]>, rows: i64) -> QueryCursor {
+        let (tx, cursor) = QueryCursor::channel(CancellationToken::new());
+        let columns = Arc::clone(columns);
+        tokio::spawn(async move {
+            for page in 0.. {
+                let page = crate::Page {
+                    columns: Arc::clone(&columns),
+                    rows: (0..rows).map(|i| vec![Value::Int(page * rows + i)]).collect(),
+                    done: false,
+                    rows_affected: None,
+                };
+                if tx.send(Ok(page)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        cursor
+    }
+
+    #[tokio::test]
+    async fn cancelled_export_keeps_the_previous_file_and_leaves_no_partial_one() {
+        for format in ExportFormat::ALL {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join(format!("results.{}", format.extension()));
+            std::fs::write(&path, "previous export").expect("write");
+            let columns: Arc<[ColumnMeta]> = Arc::from(vec![column("id")]);
+            let cursor = endless_cursor(&columns, 500);
+            let cancel = CancellationToken::new();
+            let stop = cancel.clone();
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                export(
+                    path.clone(),
+                    format,
+                    columns,
+                    Arc::new(Vec::new()),
+                    Some(Arc::new(Mutex::new(cursor))),
+                    cancel,
+                    move |written| {
+                        if written >= 5_000 {
+                            stop.cancel();
+                        }
+                    },
+                ),
+            )
+            .await
+            .expect("cancel must stop the export promptly");
+
+            assert!(matches!(result, Err(DbError::Cancelled)), "{format}: {result:?}");
+            assert_eq!(std::fs::read_to_string(&path).expect("read"), "previous export");
+            assert!(!partial_path(&path).exists(), "{format}");
+        }
+    }
+
+    #[tokio::test]
+    async fn parquet_rejects_a_column_that_changes_type_and_removes_the_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("mixed.parquet");
+        let columns: Arc<[ColumnMeta]> = Arc::from(vec![column("value")]);
+        let (tx, cursor) = QueryCursor::channel(CancellationToken::new());
+        let page_columns = Arc::clone(&columns);
+        tokio::spawn(async move {
+            let _ = tx
+                .send(Ok(crate::Page {
+                    columns: page_columns,
+                    rows: vec![vec![Value::Text("later text".into())]],
+                    done: true,
+                    rows_affected: None,
+                }))
+                .await;
+        });
+        let result = export(
+            path.clone(),
+            ExportFormat::Parquet,
+            columns,
+            Arc::new(vec![vec![Value::Int(1)], vec![Value::Null]]),
+            Some(Arc::new(Mutex::new(cursor))),
+            CancellationToken::new(),
+            |_| {},
+        )
+        .await;
+        assert!(
+            matches!(&result, Err(DbError::Export(msg)) if msg.contains("\"value\" holds integers")),
+            "{result:?}"
+        );
+        assert!(!path.exists() && !partial_path(&path).exists());
+    }
+
+    #[test]
+    fn excel_splits_rows_past_the_sheet_limit_and_neutralizes_formulas() {
+        use std::io::Read;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("split.xlsx");
+        let columns = [column("id"), column("note")];
+        let out = BufWriter::new(File::create(&path).expect("create"));
+        let mut writer = xlsx::Writer::new(out, &columns, 2).expect("writer");
+        let rows: Vec<Row> = (1..=5)
+            .map(|i| {
+                vec![
+                    Value::Int(i),
+                    Value::Text(format!("=HYPERLINK(\"http://x/{i}\")")),
+                ]
+            })
+            .collect();
+        writer.rows(&rows).expect("rows");
+        assert_eq!(writer.finish().expect("finish"), 0);
+
+        let mut archive = zip::ZipArchive::new(File::open(&path).expect("open")).expect("zip");
+        let mut part = |name: &str| {
+            let mut text = String::new();
+            archive
+                .by_name(name)
+                .expect(name)
+                .read_to_string(&mut text)
+                .expect("read");
+            text
+        };
+        let workbook = part("xl/workbook.xml");
+        for name in ["Results", "Results 2", "Results 3"] {
+            assert!(workbook.contains(&format!("name=\"{name}\"")), "{workbook}");
+        }
+        let last = part("xl/worksheets/sheet3.xml");
+        assert!(
+            last.contains("<t>id</t>"),
+            "every sheet repeats the header: {last}"
+        );
+        assert!(last.contains("<v>5</v>"));
+        assert!(last.contains("<autoFilter ref=\"A1:B2\"/>"), "{last}");
+        assert!(
+            !last.contains("<f>"),
+            "database text must never become a formula: {last}"
+        );
     }
 }

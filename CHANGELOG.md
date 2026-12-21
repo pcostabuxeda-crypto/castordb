@@ -9,6 +9,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Export results to Excel (`.xlsx`) and Apache Parquet from the **Export** menu,
+  on every driver. Both stream in batches with flat memory and keep numbers,
+  booleans and NULL values. Excel files get a bold, frozen and filtered header,
+  continue on new sheets past 1,048,576 rows and never turn database text into
+  formulas. Parquet files get one typed column per result column.
+- Cancel a running export with **Cancel** or Esc. A cancelled or failed export
+  of any format leaves the chosen file untouched and removes its partial copy.
+- The core API adds `Xlsx` and `Parquet` to `ExportFormat`, an `Export` variant
+  to `DbError`, a `CancellationToken` argument to `export::export`, a
+  `cells_truncated` field to `ExportSummary` and `Event::ExportFinished`, and an
+  `Event::ExportCancelled` engine event.
+- Opt in to encrypted session recovery. Reopen SQL files, unsaved drafts, cursor
+  positions and sidebars across workspaces without reconnecting or running SQL.
 - Save SQL snippets in folders and search them with Ctrl/Cmd+Shift+K. Fill in
   reusable variables, preview the SQL and insert it without running it. Includes
   examples for all five drivers and JSON import and export.
