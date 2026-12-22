@@ -107,7 +107,9 @@ Measured as in the cards above with DBeaver 26.3.0 CE and Beekeeper Studio 6.3.5
 and DataGrip were not installed for the run. Licenses were checked in December 2026 and may
 change.
 
-¹ Software renderer, the default after v0.4.0. v0.4.0 draws with the GPU: 0.76 s and 211 MiB.
+¹ The table shows the software renderer, which became the default after v0.4.0.
+In the [GPU benchmark](docs/benchmarks.md#results), development build `7fc4428` had a
+median startup time of 0.76 s and used 211 MiB of private memory.
 
 ## Features
 
