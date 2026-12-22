@@ -144,6 +144,79 @@ async fn imports_into_a_new_table_with_detected_types() {
 }
 
 #[tokio::test]
+async fn imports_unicode_spreadsheets_across_buffers_and_batches() {
+    let fx = fixture().await;
+    let mut text = String::from("\u{feff}sep=;\r\nid;note\r\n1;\"");
+    // Put the two halves of the emoji on opposite sides of the 8 KiB input buffer.
+    let note = format!(
+        "{}🦫; Júlia\r\n東京",
+        "x".repeat(4095 - text.encode_utf16().count())
+    );
+    text.push_str(&note);
+    text.push_str("\"\r\n");
+    for n in 2..=ROWS {
+        text.push_str(&format!("{n};漢字東京\r\n"));
+    }
+    let bytes = text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+    let size = bytes.len() as u64;
+    std::fs::write(&fx.csv, bytes).expect("write");
+    let plan = plan_from_preview(&fx.csv, "notes");
+    assert_eq!(plan.delimiter, b';');
+    let seen = Arc::new(AtomicU64::new(0));
+    let last = Arc::clone(&seen);
+    let rows = import::import_csv(
+        Arc::clone(&fx.driver),
+        plan,
+        CancellationToken::new(),
+        move |progress| {
+            assert_eq!(progress.total_bytes, size);
+            assert!(progress.bytes <= size);
+            assert!(last.swap(progress.bytes, Ordering::Relaxed) <= progress.bytes);
+        },
+    )
+    .await
+    .expect("import");
+    assert_eq!(rows, ROWS as u64);
+    assert_eq!(seen.load(Ordering::Relaxed), size);
+    let data = query(&fx.driver, "SELECT note FROM notes ORDER BY id")
+        .await
+        .expect("read");
+    assert_eq!(data[0], [Value::Text(note)]);
+    assert_eq!(data[ROWS - 1], [Value::Text("漢字東京".into())]);
+}
+
+#[tokio::test]
+async fn late_utf16_error_rolls_back_earlier_batches() {
+    let fx = fixture().await;
+    let original = std::fs::read_to_string(&fx.csv).expect("read");
+    let mut bytes = format!("\u{feff}{original}")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    bytes.push(0x41);
+    std::fs::write(&fx.csv, bytes).expect("write");
+    let plan = plan_from_preview(&fx.csv, "people");
+    let error = import::import_csv(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {})
+        .await
+        .expect_err("truncated character");
+    assert!(error.to_string().contains("invalid UTF-16"), "{error}");
+    assert!(fx.driver.list_tables().await.expect("tables").is_empty());
+}
+
+#[tokio::test]
+async fn separator_does_not_hide_the_first_data_row_or_shift_error_lines() {
+    let fx = fixture().await;
+    std::fs::write(&fx.csv, "sep=|\n1|first\n2|second\n").expect("write");
+    let plan = plan_from_preview(&fx.csv, "people");
+    assert!(!plan.has_header);
+    std::fs::write(&fx.csv, "sep=|\n1|first\nbad|second\n").expect("write");
+    let error = import::import_csv(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {})
+        .await
+        .expect_err("not an integer");
+    assert!(error.to_string().contains("line 3,"), "{error}");
+}
+
+#[tokio::test]
 async fn maps_columns_into_an_existing_table() {
     let fx = fixture().await;
     query(

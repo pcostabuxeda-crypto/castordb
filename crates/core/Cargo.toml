@@ -15,6 +15,7 @@ arrow-schema.workspace = true
 async-trait.workspace = true
 csv.workspace = true
 duckdb.workspace = true
+encoding_rs.workspace = true
 futures-util.workspace = true
 parquet.workspace = true
 russh.workspace = true

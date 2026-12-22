@@ -61,6 +61,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The core API adds an `ssh` field to `PostgresConfig`, `MySqlConfig` and
   `SqlServerConfig`, `Ssh` and `UnknownHostKey` variants to `DbError` and an
   `Event::HostKeyUnknown` engine event.
+- Import UTF-16 spreadsheet files with a byte order mark, including tab-separated
+  Unicode Text from Excel. The CSV wizard also recognizes a first line such as
+  `sep=;` and skips it in both the preview and the import.
 
 ### Changed
 
