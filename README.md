@@ -25,24 +25,24 @@
   &nbsp;
   <a href="https://castordb.dev">castordb.dev</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.4.0">v0.4.0 release notes</a>
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.5.0">v0.5.0 release notes</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">MIT license</a>
 </p>
 
 ## Download
 
-**CastorDB v0.4.0** is an early desktop release. Try the sample database first. SQL runs
+**CastorDB v0.5.0** is an early desktop release. Try the sample database first. SQL runs
 against the connected database and can change or delete data.
 
 | Download | Start CastorDB |
 | --- | --- |
-| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
-| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
-| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
+| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
+| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
+| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
 On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/SHA256SUMS).
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
 
@@ -100,14 +100,14 @@ memory on the same machine.
 | Built with | Rust, Iced | Java, Eclipse | Electron | Native | Java, IntelliJ Platform |
 | Startup | 0.11 s¹ | 4.44 s | 0.61 s | Not measured | Not measured |
 | Private memory | 12 MiB¹ | 501 MiB | 1,068 MiB | Not measured | Not measured |
-| Size on disk | 70 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
+| Size on disk | 76 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
 | Linux | Yes | Yes | Yes | Yes | Yes |
 
 Measured as in the cards above with DBeaver 26.3.0 CE and Beekeeper Studio 6.3.5. TablePlus
 and DataGrip were not installed for the run. Licenses were checked in December 2026 and may
 change.
 
-¹ The table shows the software renderer, which became the default after v0.4.0.
+¹ The table shows the software renderer, the default since v0.5.0.
 In the [GPU benchmark](docs/benchmarks.md#results), development build `7fc4428` had a
 median startup time of 0.76 s and used 211 MiB of private memory.
 
@@ -117,7 +117,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   MySQL, MariaDB or SQL Server, paste a URL or enter the host, port, database, user, password and SSL mode.
   SQL Server connections use a SQL Server login; Windows authentication and named
   instances (`host\instance`) are not supported, so give the instance's port.
-- **[Query files with DuckDB](docs/assets/workspace-duckdb.png)** (unreleased). Choose **Start DuckDB in memory** on Home.
+- **[Query files with DuckDB](docs/assets/workspace-duckdb.png)**. Choose **Start DuckDB in memory** on Home.
   Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
   You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
   `SELECT * FROM 'sales.parquet' LIMIT 100;`. Outside the file explorer, dropping a CSV opens the import wizard.
@@ -129,16 +129,16 @@ median startup time of 0.76 s and used 211 MiB of private memory.
 - **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
-- **[SQL snippets](#sql-snippets)** (unreleased). Save queries in folders, search your
+- **[SQL snippets](#sql-snippets)**. Save queries in folders, search your
   library and fill in reusable templates with **Ctrl/Cmd+Shift+K**.
-- **[Session restore](#session-restore)** (unreleased). Recover SQL tabs and unsaved drafts
+- **[Session restore](#session-restore)**. Recover SQL tabs and unsaved drafts
   across workspaces after a restart or unexpected exit.
 - **Work with SQL files.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
   Save with **Ctrl/Cmd+S**. A dot on the tab marks unsaved changes, and closing the tab or window asks
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
-- **[Connect through SSH](#ssh-tunnels)** (unreleased). Reach PostgreSQL, MySQL, MariaDB or SQL Server behind
+- **[Connect through SSH](#ssh-tunnels)**. Reach PostgreSQL, MySQL, MariaDB or SQL Server behind
   a bastion host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
@@ -167,7 +167,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   **Import CSV**. A first line such as `sep=;` sets the separator and stays out of the data.
   Quoted values can contain separators, quotes and line breaks.
 
-Version 0.4.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
+Version 0.5.0 does not support SSH agents or jump chains, advanced SSL certificate settings, themes or plugins.
 
 ### Explore data files with DuckDB
 
@@ -539,7 +539,7 @@ instead of the release tag below.
 | Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
 ```sh
-git clone --branch v0.4.0 https://github.com/pcostabuxeda-crypto/castordb.git
+git clone --branch v0.5.0 https://github.com/pcostabuxeda-crypto/castordb.git
 cd castordb
 cargo run --release --locked -p castordb-ui
 ```
