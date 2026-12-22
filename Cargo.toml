@@ -71,6 +71,9 @@ toml = "1"
 keyring = "4.2"
 ring = "0.17"
 
+# Version details in the Windows executable (build script only)
+winresource = "0.1"
+
 # Tests
 tempfile = "3"
 # Reads exported .xlsx files back in tests; the version rust_xlsxwriter builds.

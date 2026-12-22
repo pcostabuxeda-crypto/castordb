@@ -45,6 +45,23 @@ On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks i
 Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
+See the [code signing policy](CODE_SIGNING.md).
+
+### Uninstall
+
+CastorDB has no installer. Close it, then delete the extracted folder, or `CastorDB.app` on macOS.
+
+To remove your data too, delete these folders. They hold saved connections, settings, query
+history, snippets, recovered sessions and the sample database.
+
+| System | Folders |
+| --- | --- |
+| Windows | `%APPDATA%\CastorDB` |
+| macOS | `~/Library/Application Support/CastorDB` |
+| Linux | `~/.config/castordb` and `~/.local/share/castordb` |
+
+Saved passwords and the session recovery key stay in Windows Credential Manager, macOS Keychain or
+Secret Service. Search there for `castordb` and delete the entries you find.
 
 ## Try it
 

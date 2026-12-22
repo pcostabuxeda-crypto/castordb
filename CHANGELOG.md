@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The Windows executable shows its product name, description and version under
+  **Properties > Details**.
+- A [code signing policy](CODE_SIGNING.md) with the privacy policy, and
+  uninstall instructions in the README. Releases are not signed yet.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
