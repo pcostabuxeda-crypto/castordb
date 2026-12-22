@@ -15,19 +15,19 @@ text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fon
 <g transform="translate(16,40)">
 <rect class="card" width="848" height="168" rx="10"/>
 <text class="name" x="20" y="28">CastorDB</text>
-<text class="muted" x="828" y="28" text-anchor="end">0.4.0 + develop</text>
+<text class="muted" x="828" y="28" text-anchor="end">0.5.0</text>
 <text class="label" x="20" y="59">Arranque</text>
-<rect class="m0" x="150" y="47" width="12.8" height="16" rx="4"><title>CastorDB: Startup 0.11 s</title></rect>
-<text class="value" x="170.8" y="59">0,11 s</text>
+<rect class="m0" x="150" y="47" width="13.1" height="16" rx="4"><title>CastorDB: Startup 0.11 s</title></rect>
+<text class="value" x="171.1" y="59">0,11 s</text>
 <text class="label" x="20" y="87">Memoria privada</text>
 <rect class="m1" x="150" y="75" width="5.9" height="16" rx="4"><title>CastorDB: Private memory 12 MiB</title></rect>
 <text class="value" x="163.9" y="87">12 MiB</text>
 <text class="label" x="20" y="115">Conjunto de trabajo</text>
-<rect class="m2" x="150" y="103" width="13.2" height="16" rx="4"><title>CastorDB: Working set 31 MiB</title></rect>
-<text class="value" x="171.2" y="115">31 MiB</text>
+<rect class="m2" x="150" y="103" width="13.3" height="16" rx="4"><title>CastorDB: Working set 31 MiB</title></rect>
+<text class="value" x="171.3" y="115">31 MiB</text>
 <text class="label" x="20" y="143">Tamaño en disco</text>
-<rect class="m3" x="150" y="131" width="30.4" height="16" rx="4"><title>CastorDB: Size on disk 70 MiB</title></rect>
-<text class="value" x="188.4" y="143">70 MiB</text>
+<rect class="m3" x="150" y="131" width="32.9" height="16" rx="4"><title>CastorDB: Size on disk 76 MiB</title></rect>
+<text class="value" x="190.9" y="143">76 MiB</text>
 </g>
 <g transform="translate(16,220)">
 <rect class="card" width="848" height="168" rx="10"/>
