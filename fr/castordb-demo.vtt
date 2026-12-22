@@ -1,0 +1,22 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.800
+J’en avais assez des applications de bases de données trop lourdes, alors j’ai créé la mienne.
+
+00:00:04.200 --> 00:00:09.300
+CastorDB ouvre une base d’exemple de plus de 800 000 lignes en un clic.
+
+00:00:09.900 --> 00:00:14.000
+Il est écrit en pur Rust. Pas d’Electron. Le défilement reste donc fluide.
+
+00:00:14.900 --> 00:00:17.800
+Collez du SQL en désordre, appuyez sur Format, et tout est propre.
+
+00:00:18.600 --> 00:00:22.000
+Les requêtes dangereuses demandent confirmation avant de s’exécuter. Fini les accidents.
+
+00:00:22.800 --> 00:00:25.000
+Les diagrammes de schéma et les graphiques sont inclus.
+
+00:00:25.900 --> 00:00:29.900
+CastorDB est gratuit et open source. Lien dans ma bio.

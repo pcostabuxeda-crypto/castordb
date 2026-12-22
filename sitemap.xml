@@ -41,4 +41,28 @@
       <video:publication_date>2026-12-20T17:25:55+01:00</video:publication_date>
     </video:video>
   </url>
+  <url>
+    <loc>https://www.castordb.dev/es/demo/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://www.castordb.dev/ca/demo/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://www.castordb.dev/fr/demo/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://www.castordb.dev/de/demo/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://www.castordb.dev/pt/demo/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
+  <url>
+    <loc>https://www.castordb.dev/zh/demo/</loc>
+    <lastmod>2026-12-22</lastmod>
+  </url>
 </urlset>
