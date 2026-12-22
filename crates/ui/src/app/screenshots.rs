@@ -474,6 +474,51 @@ ORDER BY o.id;",
 
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
+async fn render_cte_completion() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?;
+    receive(&mut app, &mut events).await?;
+    let sql = "WITH inventory AS (
+    SELECT category, COUNT(*) AS products,
+           SUM(stock) AS units, ROUND(AVG(price), 2) AS avg_price
+    FROM products
+    GROUP BY category
+)
+SELECT i.category, i.
+FROM inventory AS i
+ORDER BY i.units DESC;";
+    let editor = &mut app.tab_mut().editor;
+    *editor = text_editor::Content::with_text(sql);
+    editor.move_to(text_editor::Cursor {
+        position: text_editor::Position {
+            line: 6,
+            column: "SELECT i.category, i.".len(),
+        },
+        selection: None,
+    });
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::ToggleEditor);
+    let _ = app.update(Message::Complete(Completion::Open));
+    let menu = app.tab().completion.as_ref().ok_or("Missing CTE menu")?;
+    assert!(menu.has_items() && menu.pending.is_empty());
+    capture(&app, &mut renderer, "cte-completion")?;
+    let _ = app.update(Message::Complete(Completion::Accept(None)));
+    assert_eq!(app.tab().editor.text(), sql.replace("i.\n", "i.units\n"));
+    assert!(app.tab().query.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
 async fn render_formatter() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await
