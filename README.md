@@ -41,6 +41,8 @@ against the connected database and can change or delete data.
 | [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
 | [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
+On Windows, if the app reports a missing `MSVCP140.dll` or `VCRUNTIME140.dll`, install the
+[Microsoft Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe).
 On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
 Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
