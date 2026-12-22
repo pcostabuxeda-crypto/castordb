@@ -814,6 +814,7 @@ dependencies = [
  "async-trait",
  "csv",
  "duckdb",
+ "encoding_rs",
  "futures-util",
  "parquet",
  "percent-encoding",

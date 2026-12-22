@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Import UTF-16 spreadsheet files with a byte order mark, including tab-separated
+  Unicode Text from Excel. The CSV wizard also recognizes a first line such as
+  `sep=;` and skips it in both the preview and the import.
 - Filter the query history by connection, by period (last 24 hours, 7 days or
   30 days) and by minimum duration, together with the search, favorites and
   failed filters. The panel shows how many queries match, and **Reset filters**

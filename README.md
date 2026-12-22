@@ -159,11 +159,13 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   - **Parquet** gives each column one type (integer, float, boolean, text or binary) from the first rows
     that have values, compressed with Snappy. Dates and decimals stay text, as in the grid. A column
     that changes type later stops the export with a message: export it as CSV or JSON instead.
-- **Import CSV.** Choose **Import CSV** in the tab bar or drop a `.csv` file on the window.
+- **Import CSV.** Choose **Import CSV** in the tab bar or drop a `.csv` or `.tsv` file on the window.
   CastorDB detects the separator, the header row and each column's type, which you can change,
   and previews the first 100 rows. Create a new table or match the CSV columns to an existing one.
   The whole file goes in one transaction: if a value does not fit, or you cancel, nothing is imported.
-  Save the file as UTF-8 (in Excel, **CSV UTF-8**). Quoted values can contain separators, quotes and line breaks.
+  Use UTF-8 or UTF-16 with a byte order mark (Excel's **Unicode Text**). Pick `.txt` files through
+  **Import CSV**. A first line such as `sep=;` sets the separator and stays out of the data.
+  Quoted values can contain separators, quotes and line breaks.
 
 Version 0.4.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
 
