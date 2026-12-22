@@ -3,8 +3,8 @@
 
 use std::ops::Range;
 
-use iced::widget::{button, container, row, text, text_input};
-use iced::{Center, Element, Fill};
+use iced::widget::{button, column, container, responsive, row, text, text_input};
+use iced::{Center, Element, Fill, Shrink};
 
 use crate::app::Message;
 use crate::design::{self as ui, Icon};
@@ -17,6 +17,9 @@ pub const SHORTCUT: &str = if cfg!(target_os = "macos") {
 };
 
 pub const INPUT: &str = "find-input";
+
+/// Below this width the buttons leave no room for the text fields on one row.
+const ONE_ROW: f32 = 820.0;
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -211,7 +214,13 @@ pub fn replace_all(text: &str, matches: &[Range<usize>], replacement: &str) -> S
 }
 
 /// The bar shown above the editor. `current` is the selected match, if any.
-pub fn view<'a>(find: &'a Find, current: Option<usize>, total: usize) -> Element<'a, Message> {
+pub fn view(find: &Find, current: Option<usize>, total: usize) -> Element<'_, Message> {
+    responsive(move |size| bar(find, current, total, size.width < ONE_ROW))
+        .height(Shrink)
+        .into()
+}
+
+fn bar(find: &Find, current: Option<usize>, total: usize, narrow: bool) -> Element<'_, Message> {
     let query = text_input("Find", &find.query)
         .id(INPUT)
         .size(13)
@@ -256,33 +265,52 @@ pub fn view<'a>(find: &'a Find, current: Option<usize>, total: usize) -> Element
     );
     let found = total > 0;
     let small = |label| button(text(label).size(13)).padding([6, 9]).style(ui::quiet);
-    container(
-        row![
-            Icon::Search.draw(15.0, ui::SOFT),
-            query.width(Fill),
-            case,
-            word,
-            scope,
-            text(count).size(12).color(ui::SOFT).width(84),
-            small("Previous").on_press_maybe(found.then_some(msg(Action::Previous))),
-            small("Next").on_press_maybe(found.then_some(msg(Action::Next))),
-            replacement.width(Fill),
-            small("Replace").on_press_maybe(found.then_some(msg(Action::Replace))),
-            small("Replace all").on_press_maybe(found.then_some(msg(Action::ReplaceAll))),
-            ui::tool(Icon::Close, "Close (Esc)", msg(Action::Close)),
-        ]
-        .spacing(6)
-        .align_y(Center),
-    )
-    .padding([6, 14])
-    .width(Fill)
-    .style(ui::surface(ui::RAISED))
-    .into()
+    let search = row![
+        Icon::Search.draw(15.0, ui::SOFT),
+        query.width(Fill),
+        case,
+        word,
+        scope,
+        text(count).size(12).color(ui::SOFT).width(84),
+    ]
+    .spacing(6)
+    .align_y(Center);
+    let actions: [Element<'_, Message>; 5] = [
+        small("Previous")
+            .on_press_maybe(found.then_some(msg(Action::Previous)))
+            .into(),
+        small("Next")
+            .on_press_maybe(found.then_some(msg(Action::Next)))
+            .into(),
+        replacement.width(Fill).into(),
+        small("Replace")
+            .on_press_maybe(found.then_some(msg(Action::Replace)))
+            .into(),
+        small("Replace all")
+            .on_press_maybe(found.then_some(msg(Action::ReplaceAll)))
+            .into(),
+    ];
+    let close = ui::tool(Icon::Close, "Close (Esc)", msg(Action::Close));
+    // Both shapes start with the same row, so the search field keeps its focus on a resize.
+    let rows = if narrow {
+        column![search.push(close), row(actions).spacing(6).align_y(Center)]
+    } else {
+        column![search.extend(actions).push(close)]
+    };
+    container(rows.spacing(6))
+        .padding([6, 14])
+        .width(Fill)
+        .style(ui::surface(ui::RAISED))
+        .into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::advanced::layout::{self, Layout};
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::{operation::Focusable, Id, Operation, Tree};
+    use iced::{Rectangle, Size};
 
     #[test]
     fn matches_ignore_case_unless_asked_and_never_overlap() {
@@ -336,6 +364,63 @@ mod tests {
         let tail = format!("{longer}\nselect id;");
         find.follow_edit(&longer, &tail);
         assert_eq!(&tail[find.scope.clone().unwrap()], "select id from bigger;");
+    }
+
+    /// Focuses a field when `focus` names it, and notes each field's width and focus.
+    #[derive(Default)]
+    struct Fields {
+        focus: Option<Id>,
+        seen: Vec<(f32, bool)>,
+    }
+
+    impl Operation for Fields {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
+            if id.is_some() && id == self.focus.as_ref() {
+                state.focus();
+            }
+            self.seen.push((bounds.width, state.is_focused()));
+        }
+    }
+
+    #[tokio::test]
+    async fn bar_keeps_room_for_both_fields_and_the_focus_at_any_width() {
+        let renderer = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"))
+            .await
+            .expect("headless renderer");
+        let find = Find {
+            query: "id".into(),
+            ..Find::default()
+        };
+        let mut tree = Tree::empty();
+        let mut lay_out = |width: f32, focus: Option<Id>| {
+            let mut view = view(&find, Some(0), 2);
+            tree.diff(view.as_widget());
+            let limits = layout::Limits::new(Size::ZERO, Size::new(width, 400.0));
+            let node = view.as_widget_mut().layout(&mut tree, &renderer, &limits);
+            let mut fields = Fields {
+                focus,
+                ..Fields::default()
+            };
+            view.as_widget_mut()
+                .operate(&mut tree, Layout::new(&node), &renderer, &mut fields);
+            (node.size().height, fields.seen)
+        };
+        let (one_row, _) = lay_out(960.0, Some(Id::new(INPUT)));
+        // 540 px is the smallest window with the sidebar open. The buttons and
+        // labels are laid out first, so a field with room means that they fit.
+        for (width, rows) in [(960.0, 1), (820.0, 1), (819.0, 2), (540.0, 2), (960.0, 1)] {
+            let (height, fields) = lay_out(width, None);
+            assert_eq!(height > one_row, rows == 2, "{width}: {height}");
+            assert_eq!(fields.len(), 2, "{width}");
+            assert!(
+                fields.iter().all(|(field, _)| *field >= 90.0),
+                "{width}: {fields:?}"
+            );
+            assert!(fields[0].1, "the search field lost its focus at {width}");
+        }
     }
 
     #[test]
