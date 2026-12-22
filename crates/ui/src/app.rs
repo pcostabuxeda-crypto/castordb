@@ -166,6 +166,7 @@ pub enum Message {
     AutoFitColumns,
     CopyCell,
     CopyRowAs(crate::grid::CopyFormat),
+    CopySelectionAs(crate::grid::CopyFormat),
     ExportFormatPicked(ExportFormat),
     Export,
     CancelExport,
@@ -729,7 +730,11 @@ impl App {
                 Task::none()
             }
             Message::Plan(plan::Action::Close) => Task::none(),
-            Message::Chart(_) | Message::Filter(_) | Message::CopyCell | Message::CopyRowAs(_)
+            Message::Chart(_)
+            | Message::Filter(_)
+            | Message::CopyCell
+            | Message::CopyRowAs(_)
+            | Message::CopySelectionAs(_)
                 if self.tab().plan.is_some() =>
             {
                 Task::none()
@@ -758,6 +763,7 @@ impl App {
             | Message::Run(_)
             | Message::CopyCell
             | Message::CopyRowAs(_)
+            | Message::CopySelectionAs(_)
             | Message::Filter(_)
                 if self.tab().chart.is_some() =>
             {
@@ -1086,7 +1092,13 @@ impl App {
                 Task::none()
             }
             // Keyboard shortcuts must never run SQL or copy data from a hidden tab.
-            Message::Run(_) | Message::CopyCell | Message::CopyRowAs(_) | Message::Cancel if self.home => {
+            Message::Run(_)
+            | Message::CopyCell
+            | Message::CopyRowAs(_)
+            | Message::CopySelectionAs(_)
+            | Message::Cancel
+                if self.home =>
+            {
                 Task::none()
             }
             Message::Run(_) if !matches!(self.connection, ConnectionState::Connected { .. }) => {
@@ -1177,6 +1189,16 @@ impl App {
                 }
                 None => {
                     self.notice = Some(String::from("Click a cell or a row number, then copy the row"));
+                    Task::none()
+                }
+            },
+            Message::CopySelectionAs(format) => match self.tab().grid.selection_as(format) {
+                Ok(value) => {
+                    self.notice = Some(format!("Selection copied as {format}"));
+                    iced::clipboard::write(value)
+                }
+                Err(reason) => {
+                    self.notice = Some(reason.into());
                     Task::none()
                 }
             },
@@ -3484,6 +3506,17 @@ mod tests {
         assert_eq!(
             app.notice.as_deref(),
             Some("Click a cell or a row number, then copy the row")
+        );
+    }
+
+    #[test]
+    fn copy_selection_as_without_a_selection_explains_what_to_do() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        let _ = app.update(Message::CopySelectionAs(crate::grid::CopyFormat::Csv));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Click a cell or drag over cells, then copy the selection")
         );
     }
 

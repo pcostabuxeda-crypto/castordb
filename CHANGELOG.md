@@ -14,6 +14,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `customer_id`. In selection limits the search to the text selected when the
   bar opened; stepping through matches keeps that block, and **Replace all**
   changes only what lies inside it, in one step that Ctrl+Z undoes.
+- Copy a rectangular range of results as CSV, JSON or Markdown with
+  **Copy selection as** in the grid menu. It follows local filters, sorting,
+  the displayed column order and hidden columns. Separate ranges get an
+  explanation instead of a copy that would fill gaps with other cells.
 - Filter the query history by connection, by period (last 24 hours, 7 days or
   30 days) and by minimum duration, together with the search, favorites and
   failed filters. The panel shows how many queries match, and **Reset filters**

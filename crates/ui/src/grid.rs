@@ -92,40 +92,61 @@ impl std::fmt::Display for CopyFormat {
 /// One row with its column names: a JSON object, a CSV header and record, or
 /// a Markdown table. NULL stays distinct from the text "NULL" and from "".
 fn format_row(format: CopyFormat, columns: &[ColumnMeta], row: &DataRow) -> Option<String> {
-    let names = || columns.iter().map(|column| column.name.as_str());
     match format {
         CopyFormat::Json => castordb_core::export::json_object(columns, row).ok(),
-        CopyFormat::Csv => {
-            let header: Vec<_> = names().map(csv_text).collect();
-            let record: Vec<_> = row
+        _ => format_rows(format, columns, std::slice::from_ref(row)),
+    }
+}
+
+/// Rows with their column names: a JSON array of objects, a CSV header and
+/// records, or a Markdown table.
+fn format_rows(format: CopyFormat, columns: &[ColumnMeta], rows: &[DataRow]) -> Option<String> {
+    let names = || columns.iter().map(|column| column.name.as_str());
+    match format {
+        CopyFormat::Json => {
+            let objects = rows
                 .iter()
-                .map(|value| {
-                    // Unquoted empty is NULL, quoted empty ("") is an empty string.
-                    if value.is_null() {
-                        String::new()
-                    } else {
-                        csv_text(&value.to_text())
-                    }
-                })
-                .collect();
-            Some(format!("{}\r\n{}", header.join(","), record.join(",")))
+                .map(|row| castordb_core::export::json_object(columns, row).ok())
+                .collect::<Option<Vec<_>>>()?;
+            Some(format!("[\n{}\n]", objects.join(",\n")))
+        }
+        CopyFormat::Csv => {
+            let mut lines = vec![names().map(csv_text).collect::<Vec<_>>().join(",")];
+            lines.extend(rows.iter().map(|row| {
+                row.iter()
+                    .map(|value| {
+                        // Unquoted empty is NULL, quoted empty ("") is an empty string.
+                        if value.is_null() {
+                            String::new()
+                        } else {
+                            csv_text(&value.to_text())
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
+            }));
+            Some(lines.join("\r\n"))
         }
         CopyFormat::Markdown => {
             let line = |cells: Vec<String>| format!("| {} |", cells.join(" | "));
-            let header = line(names().map(markdown_text).collect());
-            let rule = line(columns.iter().map(|_| "---".to_owned()).collect());
-            let record = line(
-                row.iter()
-                    .map(|value| {
-                        if value.is_null() {
-                            "*NULL*".to_owned()
-                        } else {
-                            markdown_text(&value.to_text())
-                        }
-                    })
-                    .collect(),
-            );
-            Some(format!("{header}\n{rule}\n{record}"))
+            let mut lines = vec![
+                line(names().map(markdown_text).collect()),
+                line(columns.iter().map(|_| "---".to_owned()).collect()),
+            ];
+            lines.extend(rows.iter().map(|row| {
+                line(
+                    row.iter()
+                        .map(|value| {
+                            if value.is_null() {
+                                "*NULL*".to_owned()
+                            } else {
+                                markdown_text(&value.to_text())
+                            }
+                        })
+                        .collect(),
+                )
+            }));
+            Some(lines.join("\n"))
         }
     }
 }
@@ -863,6 +884,55 @@ impl ResultGrid {
                 .copy_text(false)
                 .map(|(text, cells)| (text, format!("{cells} cells"))),
         }
+    }
+
+    /// The selected block in display order, with its column names, in `format`.
+    /// Only one rectangle can be copied this way, so no unselected cell ever
+    /// fills a gap between separate ranges.
+    pub fn selection_as(&self, format: CopyFormat) -> Result<String, &'static str> {
+        const PICK: &str = "Click a cell or drag over cells, then copy the selection";
+        if self.selected.is_none() {
+            return Err(PICK);
+        }
+        let blocks = self.current_blocks();
+        let display = self.layout.display();
+        let (Some(last_row), Some(last_column)) =
+            (self.visible_count().checked_sub(1), display.len().checked_sub(1))
+        else {
+            return Err(PICK);
+        };
+        let rows = cells::span(blocks.iter().map(|b| (b.top, b.bottom.min(last_row))));
+        let columns = cells::span(blocks.iter().map(|b| (b.left, b.right.min(last_column))));
+        let contiguous = |span: &[usize]| {
+            span.first()
+                .zip(span.last())
+                .is_some_and(|(first, last)| last - first + 1 == span.len())
+        };
+        if !contiguous(&rows)
+            || !contiguous(&columns)
+            || self.selected_cell_count() != rows.len() * columns.len()
+        {
+            return Err("Copy selection as needs one rectangular range. Select a single range, or use Copy for separate ranges");
+        }
+        let names: Vec<ColumnMeta> = columns
+            .iter()
+            .map(|&at| self.columns[display[at]].clone())
+            .collect();
+        let values: Vec<DataRow> = rows
+            .iter()
+            .map(|&position| {
+                let row = &self.rows[self.source_index(position)];
+                columns
+                    .iter()
+                    .map(|&at| {
+                        row.get(display[at])
+                            .cloned()
+                            .unwrap_or(castordb_core::Value::Null)
+                    })
+                    .collect()
+            })
+            .collect();
+        format_rows(format, &names, &values).ok_or("The selection could not be copied")
     }
 
     /// The row of the selected cell or row, with its column names, in `format`.
@@ -1715,6 +1785,124 @@ mod tests {
         click(&mut grid, Modifiers::empty(), 2, Some(3));
         assert!(grid.blocks.is_empty());
         assert_eq!(grid.selected_text().unwrap().0, "23");
+    }
+
+    #[test]
+    fn copy_selection_as_keeps_display_order_filters_and_hidden_columns() {
+        use keyboard::Modifiers;
+        let mut grid = wide_grid();
+        assert_eq!(
+            grid.selection_as(CopyFormat::Csv),
+            Err("Click a cell or drag over cells, then copy the selection")
+        );
+        // Pinned c first, hidden a left out; dragged bottom-right to top-left.
+        let _ = grid.apply(GridAction::Pin(2, true));
+        let _ = grid.apply(GridAction::Hide(0));
+        // Clicks name source columns: b is 1, c is 2.
+        click(&mut grid, Modifiers::empty(), 1, Some(1));
+        click(&mut grid, Modifiers::SHIFT, 0, Some(2));
+        assert_eq!(
+            grid.selection_as(CopyFormat::Csv).as_deref(),
+            Ok("c,b\r\n02,01\r\n,11")
+        );
+        assert_eq!(
+            grid.selection_as(CopyFormat::Json).as_deref(),
+            Ok("[\n{\"c\":\"02\",\"b\":\"01\"},\n{\"c\":null,\"b\":\"11\"}\n]")
+        );
+        assert_eq!(
+            grid.selection_as(CopyFormat::Markdown).as_deref(),
+            Ok("| c | b |\n| --- | --- |\n| 02 | 01 |\n| *NULL* | 11 |")
+        );
+        // A single cell is a one-row block; a whole row is every visible column.
+        click(&mut grid, Modifiers::empty(), 2, Some(1));
+        assert_eq!(grid.selection_as(CopyFormat::Csv).as_deref(), Ok("b\r\n21"));
+        click(&mut grid, Modifiers::empty(), 2, None);
+        assert_eq!(
+            grid.selection_as(CopyFormat::Csv).as_deref(),
+            Ok("c,b,d\r\n22,21,23")
+        );
+
+        // Filtered and sorted rows copy in their visible order only.
+        let view = Browse {
+            column: Some(1),
+            operator: castordb_core::browse::Operator::Less,
+            value: "21".into(),
+            sort: Some(Sort {
+                column: 1,
+                descending: true,
+            }),
+            ..Browse::default()
+        };
+        let _ = grid.apply_local(&view);
+        assert_eq!(grid.visible_count(), 2);
+        click(&mut grid, Modifiers::empty(), 0, Some(1));
+        click(&mut grid, Modifiers::SHIFT, 1, Some(1));
+        assert_eq!(grid.selection_as(CopyFormat::Csv).as_deref(), Ok("b\r\n11\r\n01"));
+    }
+
+    #[test]
+    fn copy_selection_as_refuses_separate_ranges() {
+        use keyboard::Modifiers;
+        let mut grid = wide_grid();
+        let refused = Err(
+            "Copy selection as needs one rectangular range. Select a single range, or use Copy for separate ranges",
+        );
+        // Two cells with a gap between them.
+        click(&mut grid, Modifiers::empty(), 0, Some(0));
+        click(&mut grid, Modifiers::COMMAND, 2, Some(0));
+        assert_eq!(grid.selection_as(CopyFormat::Json), refused);
+        // An L shape spans a full rectangle but leaves a cell out.
+        click(&mut grid, Modifiers::empty(), 0, Some(0));
+        click(&mut grid, Modifiers::SHIFT, 1, Some(0));
+        click(&mut grid, Modifiers::COMMAND, 1, Some(1));
+        assert_eq!(grid.selected_cell_count(), 3);
+        assert_eq!(grid.selection_as(CopyFormat::Csv), refused);
+        // Touching blocks that fill a rectangle are fine.
+        click(&mut grid, Modifiers::COMMAND, 0, Some(1));
+        assert_eq!(
+            grid.selection_as(CopyFormat::Csv).as_deref(),
+            Ok("a,b\r\n00,01\r\n10,11")
+        );
+    }
+
+    #[test]
+    fn copy_selection_as_handles_null_empty_quotes_breaks_and_repeated_names() {
+        let (columns, row) = tricky_row();
+        let mut grid = ResultGrid::default();
+        grid.append(Page {
+            columns: Arc::from(columns),
+            rows: vec![row.clone(), row],
+            done: true,
+            rows_affected: None,
+        });
+        let _ = grid.apply(GridAction::Pressed(keyboard::Modifiers::empty()));
+        let _ = grid.apply(GridAction::Click {
+            position: 0,
+            column: None,
+        });
+        let _ = grid.apply(GridAction::Pressed(keyboard::Modifiers::SHIFT));
+        let _ = grid.apply(GridAction::Click {
+            position: 1,
+            column: None,
+        });
+        let record = "7,,NULL,\"\",\"a,\"\"b\"\" | *c*\r\nd\te\",0.5";
+        assert_eq!(
+            grid.selection_as(CopyFormat::Csv).unwrap(),
+            format!("id,null,word,empty,messy,id\r\n{record}\r\n{record}")
+        );
+        let object =
+            r#"{"id":7,"null":null,"word":"NULL","empty":"","messy":"a,\"b\" | *c*\r\nd\te","id_2":0.5}"#;
+        assert_eq!(
+            grid.selection_as(CopyFormat::Json).unwrap(),
+            format!("[\n{object},\n{object}\n]")
+        );
+        let line = "| 7 | *NULL* | NULL |  | a,\"b\" \\| \\*c\\*<br>d\te | 0.5 |";
+        assert_eq!(
+            grid.selection_as(CopyFormat::Markdown).unwrap(),
+            format!(
+                "| id | null | word | empty | messy | id |\n| --- | --- | --- | --- | --- | --- |\n{line}\n{line}"
+            )
+        );
     }
 
     #[test]
