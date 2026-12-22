@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Whole word** and **In selection** options in the editor's find and replace
+  bar. Whole word skips matches inside longer names, such as `id` in
+  `customer_id`. In selection limits the search to the text selected when the
+  bar opened; stepping through matches keeps that block, and **Replace all**
+  changes only what lies inside it, in one step that Ctrl+Z undoes.
 - Copy a rectangular range of results as CSV, JSON or Markdown with
   **Copy selection as** in the grid menu. It follows local filters, sorting,
   the displayed column order and hidden columns. Separate ranges get an

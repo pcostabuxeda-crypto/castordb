@@ -275,7 +275,10 @@ Press **Ctrl+H** (**Cmd+Option+F** on macOS) or run **Find and replace** from th
 command palette. A bar opens above the editor with the selected text as the search.
 Matches are highlighted in the editor and the selected one is shown in orange.
 Typing jumps to the first match, **Enter** or **Next** moves to the following one, and
-the bar counts the matches. **Aa** makes the search case-sensitive.
+the bar counts the matches. **Aa** makes the search case-sensitive, and **ab** matches
+whole words only, so `id` skips `customer_id`. To search part of a script, select it
+before opening the bar and turn on **In selection**: moving between matches keeps that
+block, and **Replace all** changes only what lies inside it.
 **Replace** changes the selected match and moves on, and **Replace all** changes every
 match in one step that **Ctrl+Z** undoes. Press **Esc** to close the bar.
 
