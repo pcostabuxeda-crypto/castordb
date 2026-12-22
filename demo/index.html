@@ -6,6 +6,14 @@
   <title>CastorDB in 30 seconds — SQL client demo</title>
   <meta name="description" content="Watch CastorDB open a sample SQLite database with 810,500 rows, format SQL, review a DELETE query and explore diagrams and charts.">
   <link rel="canonical" href="https://www.castordb.dev/demo/">
+  <link rel="alternate" hreflang="en" href="https://www.castordb.dev/demo/">
+  <link rel="alternate" hreflang="es" href="https://www.castordb.dev/es/demo/">
+  <link rel="alternate" hreflang="ca" href="https://www.castordb.dev/ca/demo/">
+  <link rel="alternate" hreflang="fr" href="https://www.castordb.dev/fr/demo/">
+  <link rel="alternate" hreflang="de" href="https://www.castordb.dev/de/demo/">
+  <link rel="alternate" hreflang="pt-BR" href="https://www.castordb.dev/pt/demo/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://www.castordb.dev/zh/demo/">
+  <link rel="alternate" hreflang="x-default" href="https://www.castordb.dev/demo/">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <meta property="og:type" content="video.other">
@@ -74,6 +82,26 @@
       text-decoration: none;
     }
     .download:hover { background: #065650; }
+    .actions { display: flex; align-items: center; gap: .5rem; }
+    #languages { position: relative; font-size: .875rem; font-weight: 500; }
+    #languages summary { display: flex; align-items: center; gap: .375rem; padding: .5rem .75rem; border-radius: .5rem; cursor: pointer; list-style: none; }
+    #languages summary::-webkit-details-marker { display: none; }
+    #languages summary:hover { background: white; }
+    #languages div {
+      position: absolute;
+      right: 0;
+      z-index: 1;
+      width: 12rem;
+      margin-top: .5rem;
+      padding: .375rem;
+      background: white;
+      border: 1px solid #d1e8dd;
+      border-radius: .75rem;
+      box-shadow: 0 10px 15px -3px #0869611a;
+    }
+    #languages a { display: block; padding: .5rem .75rem; border-radius: .5rem; color: var(--ink); font-weight: 500; text-decoration: none; }
+    #languages a:hover { background: #eefaf4; }
+    #languages [aria-current] { color: var(--brand); font-weight: 600; }
     main { width: min(60rem, 100% - 2rem); margin: clamp(1.2rem, 4vh, 3rem) auto 4rem; }
     h1 { font-size: clamp(1.7rem, 4vw, 2.45rem); letter-spacing: -.045em; line-height: 1.15; }
     video {
@@ -105,6 +133,10 @@
     @media (max-width: 35rem) {
       nav { padding: .65rem 1rem; }
       .download { padding: .5rem .75rem; }
+      .actions { gap: .25rem; }
+      #languages summary { padding: .5rem .3rem; }
+      #languages div { right: -4rem; }
+      #languages svg { display: none; }
       video { margin-top: 1rem; border-radius: .65rem; }
       li { gap: .7rem; }
     }
@@ -117,7 +149,22 @@
         <img src="/assets/favicon.svg" alt="" width="32" height="32">
         <span><b>Castor</b>DB</span>
       </a>
-      <a class="download" href="/#download">Download CastorDB</a>
+      <div class="actions">
+        <!-- Language names stay as they are on every page. -->
+        <details id="languages">
+          <summary aria-label="Language"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg> <span id="language">EN</span></summary>
+          <div>
+            <a href="/demo/" aria-current="page" hreflang="en" lang="en">English</a>
+            <a href="/es/demo/" hreflang="es" lang="es">Español</a>
+            <a href="/ca/demo/" hreflang="ca" lang="ca">Català</a>
+            <a href="/fr/demo/" hreflang="fr" lang="fr">Français</a>
+            <a href="/de/demo/" hreflang="de" lang="de">Deutsch</a>
+            <a href="/pt/demo/" hreflang="pt-BR" lang="pt-BR">Português (Brasil)</a>
+            <a href="/zh/demo/" hreflang="zh-Hans" lang="zh-Hans">简体中文</a>
+          </div>
+        </details>
+        <a class="download" href="/#download">Download CastorDB</a>
+      </div>
     </nav>
   </header>
   <main>
@@ -164,6 +211,9 @@
       });
       time.replaceWith(button);
     });
+    const languages = document.getElementById('languages');
+    document.addEventListener('click', (e) => { if (!languages.contains(e.target)) languages.open = false; });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') languages.open = false; });
   </script>
 </body>
 </html>

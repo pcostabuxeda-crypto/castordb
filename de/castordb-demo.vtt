@@ -1,0 +1,22 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.800
+Ich hatte genug von schwerfälligen Datenbank-Apps, also habe ich meine eigene gebaut.
+
+00:00:04.200 --> 00:00:09.300
+CastorDB öffnet mit einem Klick eine Beispieldatenbank mit über 800.000 Zeilen.
+
+00:00:09.900 --> 00:00:14.000
+Es ist in reinem Rust geschrieben. Kein Electron. Deshalb bleibt das Scrollen flüssig.
+
+00:00:14.900 --> 00:00:17.800
+Unordentliches SQL einfügen, Format drücken, und es ist sauber.
+
+00:00:18.600 --> 00:00:22.000
+Gefährliche Abfragen fragen nach, bevor sie laufen. Keine Unfälle mehr.
+
+00:00:22.800 --> 00:00:25.000
+Schemadiagramme und Diagramme sind eingebaut.
+
+00:00:25.900 --> 00:00:29.900
+CastorDB ist kostenlos und Open Source. Link in meiner Bio.
