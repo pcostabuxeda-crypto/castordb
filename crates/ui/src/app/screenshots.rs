@@ -755,6 +755,62 @@ async fn sample_diagram(backend: &str) -> Result<(App, Driver, tempfile::TempDir
     Ok((app, driver, temp))
 }
 
+/// Searches the sample for `customer_id` and clicks the only result.
+fn pick_customer_id(app: &mut App, driver: &mut Driver) -> Result<()> {
+    let _ = app.update(Message::Diagram(diagram::Action::Search("CUSTOMER_ID".into())));
+    let results: Vec<_> = driver
+        .texts(app)
+        .into_iter()
+        .filter(|(_, text)| text == "customer_id")
+        .collect();
+    let [(bounds, _)] = results.as_slice() else {
+        return Err(format!("Expected one result: {results:?}").into());
+    };
+    driver.moved(app, bounds.center());
+    driver.press(app, mouse::Button::Left);
+    let picked = driver.release(app, mouse::Button::Left);
+    assert!(matches!(
+        picked.as_slice(),
+        [Message::Diagram(diagram::Action::Focus(_))]
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_diagram_search() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    pick_customer_id(&mut app, &mut driver)?;
+    capture(&app, &mut driver.renderer, "diagram-search")
+}
+
+#[tokio::test]
+async fn a_picked_column_is_centered_and_stays_highlighted_while_dragging() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    pick_customer_id(&mut app, &mut driver)?;
+    let picked = driver.frame(&app);
+    // The canvas spans x 229..1280; its middle is on the centered table.
+    let start = iced::Point::new(754.0, 420.0);
+    driver.moved(&mut app, start);
+    let press = driver.press(&mut app, mouse::Button::Left);
+    assert!(matches!(
+        press.as_slice(),
+        [Message::Diagram(diagram::Action::Select(Some(_)))]
+    ));
+    assert!(picked == driver.frame(&app), "Pressing changed the highlight");
+    assert!(driver
+        .moved(&mut app, start + iced::Vector::new(60.0, 30.0))
+        .is_empty());
+    let preview = driver.frame(&app);
+    assert!(preview != picked);
+    driver.release(&mut app, mouse::Button::Left);
+    assert!(preview == driver.frame(&app), "The diagram jumped on release");
+    // Clearing the search removes the highlight.
+    let _ = app.update(Message::Diagram(diagram::Action::Search(String::new())));
+    assert!(preview != driver.frame(&app));
+    Ok(())
+}
+
 #[tokio::test]
 async fn diagram_motion_stays_local_until_release() -> Result<()> {
     let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
@@ -838,11 +894,20 @@ async fn minimap_moves_the_view_and_folds() -> Result<()> {
 async fn measure_diagram_motion() -> Result<()> {
     let backend = std::env::var("CASTORDB_DIAGRAM_RENDERER").unwrap_or_else(|_| "tiny-skia".into());
     let (mut app, mut driver, _temp) = sample_diagram(&backend).await?;
-    for (name, x) in [("table", 460.0), ("pan", 250.0)] {
-        let start = iced::Point::new(x, 155.0);
+    for (name, x, y) in [
+        ("table", 460.0, 155.0),
+        ("pan", 250.0, 155.0),
+        ("highlighted", 754.0, 420.0),
+    ] {
+        if name == "highlighted" {
+            pick_customer_id(&mut app, &mut driver)?;
+        }
+        let start = iced::Point::new(x, y);
         driver.moved(&mut app, start);
         let messages = driver.press(&mut app, mouse::Button::Left);
-        assert!(messages.iter().any(|m| matches!(m, Message::Diagram(diagram::Action::Select(id)) if id.is_some() == (name == "table"))));
+        assert!(messages.iter().any(
+            |m| matches!(m, Message::Diagram(diagram::Action::Select(id)) if id.is_some() == (name != "pan"))
+        ));
         let mut times = Vec::new();
         for i in 0..28 {
             let now = std::time::Instant::now();

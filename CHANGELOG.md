@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Search the schema diagram by column as well as by table. Each matching table
+  is listed once with the column that matches; choosing it centers the table and
+  highlights the column. Typing no longer moves the view, and clearing the search
+  keeps the zoom and position. Exported SVG files leave the highlight out.
 - **Whole word** and **In selection** options in the editor's find and replace
   bar. Whole word skips matches inside longer names, such as `id` in
   `customer_id`. In selection limits the search to the text selected when the

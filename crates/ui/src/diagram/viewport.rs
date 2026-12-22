@@ -57,7 +57,9 @@ impl Widget<Message, Theme, Renderer> for &Scene {
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
-        layout::atomic(limits, Fill, Fill)
+        let node = layout::atomic(limits, Fill, Fill);
+        self.canvas.set(node.size());
+        node
     }
 
     fn update(
@@ -417,6 +419,17 @@ impl Scene {
             Size::new(WIDTH - 2.0, 1.0),
             tint(color!(0x354254)),
         );
+        if selected {
+            for &column in &self.marked {
+                let top = HEADER + column as f32 * ROW;
+                frame.fill_rectangle(
+                    Point::new(1.0, top + 1.0),
+                    Size::new(WIDTH - 2.0, ROW - 1.0),
+                    ui::ACCENT.scale_alpha(0.22),
+                );
+                frame.fill_rectangle(Point::new(1.0, top + 1.0), Size::new(4.0, ROW - 1.0), ui::ACCENT);
+            }
+        }
         if scale < TITLE_SCALE {
             return;
         }
