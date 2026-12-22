@@ -242,6 +242,7 @@ def localize(folder, sources):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252
     names = [path + "index.html" for path in PAGES] + IMAGES + [CAPTIONS]
     sources = {name: (ROOT / name).read_text(encoding="utf-8") for name in names}
     results = {folder: localize(folder, sources) for folder in LANGS}
