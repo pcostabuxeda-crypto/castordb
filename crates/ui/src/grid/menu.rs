@@ -8,7 +8,7 @@ use crate::app::Message;
 use crate::design::{self as ui, Icon};
 use crate::grid::CopyFormat;
 
-const WIDTH: f32 = 264.0;
+const WIDTH: f32 = 312.0;
 const ITEM_HEIGHT: f32 = 28.0;
 const SECTION_HEIGHT: f32 = 25.0;
 const PADDING: f32 = 6.0;
@@ -23,8 +23,8 @@ enum Entry {
         message: Message,
     },
     Section(&'static str),
-    /// "Copy row as" with one button per format.
-    Formats,
+    /// "Copy selection as" or "Copy row as" with one button per format.
+    Formats(&'static str, fn(CopyFormat) -> Message),
     Rule,
 }
 
@@ -60,7 +60,8 @@ fn entries(grid: &ResultGrid, target: MenuTarget) -> Vec<Entry> {
             "Copy with headers",
             GridAction::Copy { headers: true }.into(),
         ));
-        entries.push(Entry::Formats);
+        entries.push(Entry::Formats("Copy selection as", Message::CopySelectionAs));
+        entries.push(Entry::Formats("Copy row as", Message::CopyRowAs));
         entries.push(Entry::Rule);
         entries.push(item(Icon::Inspect, "Inspect", Message::OpenInspector));
         if column.is_some() {
@@ -119,7 +120,7 @@ fn height(entries: &[Entry]) -> f32 {
         + entries
             .iter()
             .map(|entry| match entry {
-                Entry::Item { .. } | Entry::Formats => ITEM_HEIGHT,
+                Entry::Item { .. } | Entry::Formats(..) => ITEM_HEIGHT,
                 Entry::Section(_) => SECTION_HEIGHT,
                 Entry::Rule => 9.0,
             })
@@ -163,12 +164,12 @@ pub fn view(grid: &ResultGrid, target: MenuTarget, at: Point, bounds: Size) -> E
                     ..Padding::ZERO
                 })
                 .into(),
-            Entry::Formats => CopyFormat::ALL
+            Entry::Formats(label, message) => CopyFormat::ALL
                 .iter()
                 .fold(
                     row![
                         Icon::Code.draw(14.0, ui::MUTED),
-                        text("Copy row as")
+                        text(label)
                             .size(13)
                             .color(ui::SOFT)
                             .wrapping(iced::widget::text::Wrapping::None)
@@ -191,7 +192,7 @@ pub fn view(grid: &ResultGrid, target: MenuTarget, at: Point, bounds: Size) -> E
                                     };
                                     style
                                 })
-                                .on_press(GridAction::Choose(Box::new(Message::CopyRowAs(format))).into()),
+                                .on_press(GridAction::Choose(Box::new(message(format))).into()),
                         )
                     },
                 )
