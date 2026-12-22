@@ -18,8 +18,9 @@ pub const SHORTCUT: &str = if cfg!(target_os = "macos") {
 
 pub const INPUT: &str = "find-input";
 
-/// Below this width the buttons leave no room for the text fields on one row.
-const ONE_ROW: f32 = 820.0;
+/// Below this width the buttons leave little room for the text fields on one
+/// row. The slack covers Linux, whose default font makes the buttons wider.
+const ONE_ROW: f32 = 900.0;
 
 #[derive(Debug, Clone)]
 pub enum Action {
@@ -411,7 +412,7 @@ mod tests {
         let (one_row, _) = lay_out(960.0, Some(Id::new(INPUT)));
         // 540 px is the smallest window with the sidebar open. The buttons and
         // labels are laid out first, so a field with room means that they fit.
-        for (width, rows) in [(960.0, 1), (820.0, 1), (819.0, 2), (540.0, 2), (960.0, 1)] {
+        for (width, rows) in [(960.0, 1), (900.0, 1), (899.0, 2), (540.0, 2), (960.0, 1)] {
             let (height, fields) = lay_out(width, None);
             assert_eq!(height > one_row, rows == 2, "{width}: {height}");
             assert_eq!(fields.len(), 2, "{width}");
