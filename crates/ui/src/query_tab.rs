@@ -255,12 +255,18 @@ impl QueryTab {
         let mut search = highlighter::Search::default();
         let find_bar = self.find.as_ref().map(|find| {
             let text = self.editor.text();
-            let found = crate::find::matches(&text, &find.query, find.case_sensitive);
+            let found = find.found(&text);
             let selected = crate::editor::selection_range(&self.editor);
             let current = found.iter().position(|range| *range == selected);
             search = highlighter::Search {
                 query: find.query.clone(),
                 case_sensitive: find.case_sensitive,
+                whole_word: find.whole_word,
+                scope: find.scope.as_ref().map(|scope| {
+                    let at = |offset| crate::editor::position_at(&self.editor, offset);
+                    let (start, end) = (at(scope.start), at(scope.end));
+                    ((start.line, start.column), (end.line, end.column))
+                }),
                 current: current.map(|index| {
                     let start = crate::editor::position_at(&self.editor, found[index].start);
                     (start.line, start.column)

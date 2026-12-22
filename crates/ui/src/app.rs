@@ -397,6 +397,30 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // In selection keeps its block on the same text through edits made
+        // outside the find bar (typing, undo, redo, line actions, formatting).
+        let edits = matches!(
+            message,
+            Message::EditorAction(text_editor::Action::Edit(_))
+                | Message::Undo
+                | Message::Redo
+                | Message::Lines(_)
+                | Message::Format(_)
+        );
+        let before = (edits && !self.home && self.tab().find.as_ref().is_some_and(|f| f.scope.is_some()))
+            .then(|| self.tab().editor.text());
+        let task = self.handle(message);
+        if let Some(before) = before {
+            let tab = self.tab_mut();
+            let after = tab.editor.text();
+            if let Some(find) = &mut tab.find {
+                find.follow_edit(&before, &after);
+            }
+        }
+        task
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         if self.snippets.is_some() {
             match message {
                 Message::Cancel => return self.snippet_action(snippets::Action::Close),
@@ -2012,21 +2036,22 @@ impl App {
     /// Opens, edits and acts on the find and replace bar of the active tab.
     fn find(&mut self, action: crate::find::Action) -> Task<Message> {
         use crate::editor::{select, selection_range};
-        use crate::find::{matches, replace_all, step, Action, Find};
+        use crate::find::{replace_all, step, Action, Find};
         let tab = self.tab_mut();
         if !matches!(action, Action::Open) && tab.find.is_none() {
             return Task::none();
         }
         match action {
             Action::Open => {
+                let selection = selection_range(&tab.editor);
+                let selected = tab.editor.selection().filter(|s| !s.is_empty());
                 let find = tab.find.get_or_insert_with(Find::default);
-                // A one-line selection becomes the search, as in most editors.
-                if let Some(selected) = tab
-                    .editor
-                    .selection()
-                    .filter(|s| !s.is_empty() && !s.contains('\n'))
-                {
-                    find.query = selected;
+                match selected {
+                    // A one-line selection becomes the search, as in most editors.
+                    Some(selected) if !selected.contains('\n') => find.query = selected,
+                    // A block is kept for In selection, since searching moves the selection.
+                    Some(_) => find.opened_with = Some(selection),
+                    None => {}
                 }
                 self.editor_expanded = false;
                 return Task::batch([
@@ -2039,18 +2064,15 @@ impl App {
                 return iced::widget::operation::focus("sql-editor");
             }
             Action::Query(query) => {
-                if let Some(find) = &mut tab.find {
-                    find.query = query;
-                }
+                let Some(find) = &mut tab.find else {
+                    return Task::none();
+                };
+                find.query = query;
                 // Search as you type: jump to the first match from the cursor.
-                let find = tab.find.as_ref().map(|f| (f.query.clone(), f.case_sensitive));
-                if let Some((query, case)) = find {
-                    let text = tab.editor.text();
-                    let found = matches(&text, &query, case);
-                    let from = selection_range(&tab.editor).start;
-                    if let Some(index) = step(&found, &(from..from), true) {
-                        select(&mut tab.editor, found[index].clone());
-                    }
+                let found = find.found(&tab.editor.text());
+                let from = selection_range(&tab.editor).start;
+                if let Some(index) = step(&found, &(from..from), true) {
+                    select(&mut tab.editor, found[index].clone());
                 }
             }
             Action::Replacement(replacement) => {
@@ -2063,19 +2085,54 @@ impl App {
                     find.case_sensitive = !find.case_sensitive;
                 }
             }
+            Action::ToggleWholeWord => {
+                if let Some(find) = &mut tab.find {
+                    find.whole_word = !find.whole_word;
+                }
+            }
+            Action::ToggleInSelection => {
+                let selection = selection_range(&tab.editor);
+                let text = tab.editor.text();
+                let Some(find) = &mut tab.find else {
+                    return Task::none();
+                };
+                if find.scope.take().is_none() {
+                    // A selected match comes from searching, not from the user.
+                    let picked = !selection.is_empty() && !find.found(&text).contains(&selection);
+                    find.scope = if picked {
+                        Some(selection)
+                    } else {
+                        find.opened_with.clone()
+                    };
+                    if find.scope.is_none() {
+                        self.notice = Some("Select the text to search in first".into());
+                    }
+                }
+            }
             Action::Next | Action::Previous | Action::Replace | Action::ReplaceAll => {
                 let Some(find) = &tab.find else {
                     return Task::none();
                 };
-                let (query, replacement, case) =
-                    (find.query.clone(), find.replacement.clone(), find.case_sensitive);
+                let (query, replacement) = (find.query.clone(), find.replacement.clone());
                 let text = tab.editor.text();
-                let found = matches(&text, &query, case);
+                let found = find.found(&text);
                 if found.is_empty() {
-                    self.notice = (!query.is_empty()).then(|| format!("No matches for “{query}”"));
+                    let place = if find.scope.is_some() {
+                        " in the selection"
+                    } else {
+                        ""
+                    };
+                    self.notice = (!query.is_empty()).then(|| format!("No matches for “{query}”{place}"));
                     return Task::none();
                 }
                 let selected = selection_range(&tab.editor);
+                // Replacements change the text inside the scope, so its end moves by the
+                // difference in length (one Undo checkpoint covers the whole change).
+                let grow = |find: &mut Find, count: usize, removed: usize| {
+                    if let Some(scope) = &mut find.scope {
+                        scope.end = (scope.end + replacement.len() * count).saturating_sub(removed);
+                    }
+                };
                 match action {
                     Action::ReplaceAll => {
                         tab.undo.checkpoint(&tab.editor);
@@ -2087,6 +2144,10 @@ impl App {
                             position: text_editor::Position { line, column: 0 },
                             selection: None,
                         });
+                        let removed = found.iter().map(|range| range.len()).sum();
+                        if let Some(find) = &mut tab.find {
+                            grow(find, found.len(), removed);
+                        }
                         self.editor_replaced();
                         let undo = if cfg!(target_os = "macos") {
                             "Cmd+Z"
@@ -2101,12 +2162,17 @@ impl App {
                         tab.undo.checkpoint(&tab.editor);
                         tab.editor
                             .perform(text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(
-                                replacement,
+                                replacement.clone(),
                             ))));
+                        if let Some(find) = &mut tab.find {
+                            grow(find, 1, selected.len());
+                        }
                         self.editor_replaced();
                         let tab = self.tab_mut();
-                        let text = tab.editor.text();
-                        let found = matches(&text, &query, case);
+                        let Some(find) = &tab.find else {
+                            return Task::none();
+                        };
+                        let found = find.found(&tab.editor.text());
                         let from = selection_range(&tab.editor).start;
                         if let Some(index) = step(&found, &(from..from), true) {
                             select(&mut tab.editor, found[index].clone());
@@ -3137,6 +3203,89 @@ mod tests {
         // Esc closes the bar when no query is running.
         let _ = app.update(Message::Cancel);
         assert!(app.tab().find.is_none());
+    }
+
+    #[test]
+    fn find_whole_word_in_a_reversed_selection_replaces_inside_it_only() {
+        use crate::find::Action as Find;
+        use text_editor::{Cursor, Position};
+        let sql = "select id, customer_id from a where id = 1;\n\
+                   select id, customer_id, 'café' from b\n\
+                   where id = 2 and nom = 'Café';\n\
+                   select id from c;";
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        app.tab_mut().load_file("scope.sql".into(), sql);
+        // Selected from the end of line 2 back to the start of line 1.
+        app.tab_mut().editor.move_to(Cursor {
+            position: Position { line: 1, column: 0 },
+            selection: Some(Position {
+                line: 2,
+                column: "where id = 2 and nom = 'Café';".len(),
+            }),
+        });
+        let scope = |app: &App| {
+            let find = app.tab().find.as_ref().expect("find bar");
+            app.tab().editor.text()[find.scope.clone().expect("scope")].to_owned()
+        };
+        let line = |app: &App| app.tab().editor.cursor().position.line;
+
+        let _ = app.update(Message::Find(Find::Open));
+        let _ = app.update(Message::Find(Find::ToggleWholeWord));
+        // Typing selects a match, yet In selection still takes the block the bar opened with.
+        let _ = app.update(Message::Find(Find::Query("id".into())));
+        let _ = app.update(Message::Find(Find::ToggleInSelection));
+        let block = "select id, customer_id, 'café' from b\nwhere id = 2 and nom = 'Café';";
+        assert_eq!(scope(&app), block);
+        // Jumping visits only the two whole-word matches inside, and wraps between them.
+        let mut lines = Vec::new();
+        for _ in 0..4 {
+            let _ = app.update(Message::Find(Find::Next));
+            assert_eq!(app.tab().editor.selection().as_deref(), Some("id"));
+            lines.push(line(&app));
+        }
+        assert_eq!(lines, [2, 1, 2, 1]);
+        let _ = app.update(Message::Find(Find::Previous));
+        assert_eq!(line(&app), 2);
+        assert_eq!(scope(&app), block);
+
+        // A longer replacement grows the scope, so the accented matches at its end still count.
+        let _ = app.update(Message::Find(Find::Replacement("customer_ref".into())));
+        let _ = app.update(Message::Find(Find::ReplaceAll));
+        let once = sql
+            .replacen(
+                "select id, customer_id, 'café'",
+                "select customer_ref, customer_id, 'café'",
+                1,
+            )
+            .replacen("where id = 2", "where customer_ref = 2", 1);
+        assert_eq!(app.tab().editor.text(), once);
+        let _ = app.update(Message::Find(Find::Query("CAFÉ".into())));
+        let _ = app.update(Message::Find(Find::Replacement("tea".into())));
+        let _ = app.update(Message::Find(Find::ReplaceAll));
+        let twice = once.replace("café", "tea").replace("Café", "tea");
+        assert_eq!(app.tab().editor.text(), twice);
+        assert_eq!(
+            scope(&app),
+            "select customer_ref, customer_id, 'tea' from b\nwhere customer_ref = 2 and nom = 'tea';"
+        );
+
+        // Each Replace all is one undo step, and the scope follows the text back.
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tab().editor.text(), once);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tab().editor.text(), sql);
+        assert_eq!(scope(&app), block);
+
+        // Off again, the search reaches the whole script.
+        let _ = app.update(Message::Find(Find::ToggleInSelection));
+        let _ = app.update(Message::Find(Find::Query("id".into())));
+        let mut lines = std::collections::BTreeSet::new();
+        for _ in 0..5 {
+            let _ = app.update(Message::Find(Find::Next));
+            lines.insert(line(&app));
+        }
+        assert_eq!(lines.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3]);
     }
 
     #[test]

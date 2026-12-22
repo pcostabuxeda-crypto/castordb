@@ -9,9 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Import UTF-16 spreadsheet files with a byte order mark, including tab-separated
-  Unicode Text from Excel. The CSV wizard also recognizes a first line such as
-  `sep=;` and skips it in both the preview and the import.
+- **Whole word** and **In selection** options in the editor's find and replace
+  bar. Whole word skips matches inside longer names, such as `id` in
+  `customer_id`. In selection limits the search to the text selected when the
+  bar opened; stepping through matches keeps that block, and **Replace all**
+  changes only what lies inside it, in one step that Ctrl+Z undoes.
 - Copy a rectangular range of results as CSV, JSON or Markdown with
   **Copy selection as** in the grid menu. It follows local filters, sorting,
   the displayed column order and hidden columns. Separate ranges get an
@@ -59,6 +61,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The core API adds an `ssh` field to `PostgresConfig`, `MySqlConfig` and
   `SqlServerConfig`, `Ssh` and `UnknownHostKey` variants to `DbError` and an
   `Event::HostKeyUnknown` engine event.
+- Import UTF-16 spreadsheet files with a byte order mark, including tab-separated
+  Unicode Text from Excel. The CSV wizard also recognizes a first line such as
+  `sep=;` and skips it in both the preview and the import.
 
 ### Changed
 
