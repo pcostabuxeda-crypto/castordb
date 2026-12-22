@@ -184,7 +184,7 @@
   <img src="/ca/benchmarks.svg" width="880" height="956" loading="lazy"
        alt="CastorDB arrenca en 0,11 s amb 12 MiB de memòria privada i 70 MiB al disc; DBeaver necessita 4,44 s, 501 MiB i 197 MiB; també hi surten Beekeeper Studio, DB Browser for SQLite i HeidiSQL"
        class="mx-auto mt-8 w-full max-w-3xl">
-  <p class="mx-auto mt-4 max-w-2xl text-center text-sm text-ink/70">Les xifres de CastorDB són de la pròxima versió, que dibuixa per programari per defecte. La v0.4.0 dibuixa amb la GPU i fa servir uns 210 MiB. <a href="https://github.com/pcostabuxeda-crypto/castordb/blob/develop/docs/benchmarks.md" class="font-medium text-brand underline-offset-2 hover:underline">Com s'ha mesurat</a></p>
+  <p class="mx-auto mt-4 max-w-2xl text-center text-sm text-ink/70">Les xifres de CastorDB són de la pròxima versió, que dibuixa per programari per defecte. Per a un desplaçament més fluid en una pantalla 4K, tria <strong>Use GPU rendering</strong> a la paleta d'ordres i reinicia l'app. Llavors fa servir uns 210 MiB, com la v0.4.0. <a href="https://github.com/pcostabuxeda-crypto/castordb/blob/develop/docs/benchmarks.md" class="font-medium text-brand underline-offset-2 hover:underline">Com s'ha mesurat</a></p>
   <div class="mx-auto mt-10 max-w-5xl overflow-x-auto rounded-2xl border border-line bg-white">
     <table class="w-full min-w-[720px] text-left text-sm">
       <caption class="sr-only">CastorDB comparat amb DBeaver CE, Beekeeper Studio, TablePlus i DataGrip</caption>
@@ -362,6 +362,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
         <h3 class="mt-4 font-semibold">Historial de consultes amb contrasenyes amagades</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Mira què has executat, on, quant ha trigat i quantes files ha retornat. Cerca, marca preferides i torna a obrir consultes. Els patrons habituals de contrasenyes s'amaguen.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Pròxima versió</span> Filtra per connexió, període i durada mínima per trobar aquella consulta lenta de la setmana passada.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m0 12l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
@@ -383,6 +384,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><path d="M17 14v6M14 17h6"/></svg>
         <h3 class="mt-4 font-semibold">Diverses connexions</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Tingues diverses bases de dades obertes en una finestra. Cada espai de treball té les seves pestanyes, resultats i explorador, i les consultes continuen en marxa quan canvies de l'un a l'altre.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Pròxima versió</span> Activa la restauració de sessió per recuperar pestanyes, fitxers i esborranys sense desar quan reiniciïs. La còpia de recuperació va xifrada i cap consulta s'executa sola.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
@@ -429,6 +431,8 @@
           <tr><td class="px-5 py-3">Dona format a la selecció o a tot l'script</td><td class="px-5 py-3"><kbd>Shift+Alt+F</kbd> (<kbd>Shift+Option+F</kbd> a macOS)</td></tr>
           <tr><td class="px-5 py-3">Desfés / refés a l'editor</td><td class="px-5 py-3"><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> o <kbd>Ctrl+Shift+Z</kbd></td></tr>
           <tr><td class="px-5 py-3">Cerca i reemplaça a l'editor</td><td class="px-5 py-3"><kbd>Ctrl+H</kbd> (<kbd>Cmd+Option+F</kbd> a macOS)</td></tr>
+          <tr><td class="px-5 py-3">Comenta o descomenta línies SQL <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Pròxima versió</span></td><td class="px-5 py-3"><kbd>Ctrl+/</kbd></td></tr>
+          <tr><td class="px-5 py-3">Mou / duplica línies SQL <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Pròxima versió</span></td><td class="px-5 py-3"><kbd>Alt+↑/↓</kbd> / <kbd>Shift+Alt+↑/↓</kbd> (<kbd>Option</kbd> a macOS)</td></tr>
           <tr><td class="px-5 py-3">Cerca i filtra resultats</td><td class="px-5 py-3"><kbd>Ctrl+F</kbd></td></tr>
           <tr><td class="px-5 py-3">Obre o tanca una pestanya de consulta</td><td class="px-5 py-3"><kbd>Ctrl+T</kbd> / <kbd>Ctrl+W</kbd></td></tr>
           <tr><td class="px-5 py-3">Obre un fitxer <code>.sql</code></td><td class="px-5 py-3"><kbd>Ctrl+O</kbd></td></tr>

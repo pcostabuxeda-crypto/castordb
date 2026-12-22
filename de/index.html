@@ -184,7 +184,7 @@
   <img src="/de/benchmarks.svg" width="880" height="956" loading="lazy"
        alt="CastorDB startet in 0,11 s mit 12 MiB privatem Speicher und 70 MiB auf der Festplatte; DBeaver braucht 4,44 s, 501 MiB und 197 MiB; Beekeeper Studio, DB Browser for SQLite und HeidiSQL sind ebenfalls aufgeführt"
        class="mx-auto mt-8 w-full max-w-3xl">
-  <p class="mx-auto mt-4 max-w-2xl text-center text-sm text-ink/70">Die Werte von CastorDB gelten für die nächste Version, die standardmäßig per Software zeichnet. v0.4.0 zeichnet mit der GPU und belegt etwa 210 MiB. <a href="https://github.com/pcostabuxeda-crypto/castordb/blob/develop/docs/benchmarks.md" class="font-medium text-brand underline-offset-2 hover:underline">So wurde gemessen</a></p>
+  <p class="mx-auto mt-4 max-w-2xl text-center text-sm text-ink/70">Die Werte von CastorDB gelten für die nächste Version, die standardmäßig per Software zeichnet. Für flüssigeres Scrollen auf einem 4K-Bildschirm wähle <strong>Use GPU rendering</strong> in der Befehlspalette und starte die App neu. Dann belegt CastorDB etwa 210 MiB, wie v0.4.0. <a href="https://github.com/pcostabuxeda-crypto/castordb/blob/develop/docs/benchmarks.md" class="font-medium text-brand underline-offset-2 hover:underline">So wurde gemessen</a></p>
   <div class="mx-auto mt-10 max-w-5xl overflow-x-auto rounded-2xl border border-line bg-white">
     <table class="w-full min-w-[720px] text-left text-sm">
       <caption class="sr-only">CastorDB im Vergleich mit DBeaver CE, Beekeeper Studio, TablePlus und DataGrip</caption>
@@ -362,6 +362,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
         <h3 class="mt-4 font-semibold">Abfrageverlauf mit verdeckten Passwörtern</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Sieh nach, was du wo ausgeführt hast, wie lange es dauerte und wie viele Zeilen es lieferte. Suche, markiere Favoriten und öffne Abfragen erneut. Übliche Passwortmuster werden verdeckt.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Filtere nach Verbindung, Zeitraum und Mindestdauer, um die langsame Abfrage von letzter Woche zu finden.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m0 12l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
@@ -383,6 +384,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><path d="M17 14v6M14 17h6"/></svg>
         <h3 class="mt-4 font-semibold">Mehrere Verbindungen</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Halte mehrere Datenbanken in einem Fenster offen. Jeder Arbeitsbereich hat eigene Tabs, Ergebnisse und einen Explorer, und Abfragen laufen beim Wechseln weiter.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Aktiviere die Sitzungswiederherstellung, um Tabs, Dateien und ungespeicherte Entwürfe nach einem Neustart zurückzubekommen. Die Wiederherstellungskopie ist verschlüsselt, und keine Abfrage läuft von selbst.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
@@ -429,6 +431,8 @@
           <tr><td class="px-5 py-3">Auswahl oder ganzes Skript formatieren</td><td class="px-5 py-3"><kbd>Shift+Alt+F</kbd> (<kbd>Shift+Option+F</kbd> unter macOS)</td></tr>
           <tr><td class="px-5 py-3">Im Editor rückgängig machen / wiederholen</td><td class="px-5 py-3"><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> oder <kbd>Ctrl+Shift+Z</kbd></td></tr>
           <tr><td class="px-5 py-3">Im Editor suchen und ersetzen</td><td class="px-5 py-3"><kbd>Ctrl+H</kbd> (<kbd>Cmd+Option+F</kbd> unter macOS)</td></tr>
+          <tr><td class="px-5 py-3">Kommentar für SQL-Zeilen umschalten <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></td><td class="px-5 py-3"><kbd>Ctrl+/</kbd></td></tr>
+          <tr><td class="px-5 py-3">SQL-Zeilen verschieben / duplizieren <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></td><td class="px-5 py-3"><kbd>Alt+↑/↓</kbd> / <kbd>Shift+Alt+↑/↓</kbd> (<kbd>Option</kbd> unter macOS)</td></tr>
           <tr><td class="px-5 py-3">Ergebnisse durchsuchen und filtern</td><td class="px-5 py-3"><kbd>Ctrl+F</kbd></td></tr>
           <tr><td class="px-5 py-3">Abfrage-Tab öffnen oder schließen</td><td class="px-5 py-3"><kbd>Ctrl+T</kbd> / <kbd>Ctrl+W</kbd></td></tr>
           <tr><td class="px-5 py-3"><code>.sql</code>-Datei öffnen</td><td class="px-5 py-3"><kbd>Ctrl+O</kbd></td></tr>
