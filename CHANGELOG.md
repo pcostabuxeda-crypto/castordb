@@ -79,6 +79,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The find and replace bar splits into two rows in narrow windows, so its text
+  fields and close button stay visible with the sidebar open.
 - Compare schemas now matches SQL Server's `dbo` schema to SQLite `main`, the
   MySQL database and PostgreSQL `public`, instead of listing every table as
   added and removed.
