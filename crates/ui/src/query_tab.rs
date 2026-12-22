@@ -40,7 +40,7 @@ pub struct QueryTab {
     /// The `.sql` file the editor was opened from or saved to.
     pub file: Option<PathBuf>,
     /// Editor text as last opened or saved, to tell whether it changed since.
-    saved_text: String,
+    pub(crate) saved_text: String,
     /// The file used CRLF line endings; saving keeps them.
     crlf: bool,
     /// The editor has changes that are not in `file` (or, without a file, any text).
@@ -255,12 +255,18 @@ impl QueryTab {
         let mut search = highlighter::Search::default();
         let find_bar = self.find.as_ref().map(|find| {
             let text = self.editor.text();
-            let found = crate::find::matches(&text, &find.query, find.case_sensitive);
+            let found = find.found(&text);
             let selected = crate::editor::selection_range(&self.editor);
             let current = found.iter().position(|range| *range == selected);
             search = highlighter::Search {
                 query: find.query.clone(),
                 case_sensitive: find.case_sensitive,
+                whole_word: find.whole_word,
+                scope: find.scope.as_ref().map(|scope| {
+                    let at = |offset| crate::editor::position_at(&self.editor, offset);
+                    let (start, end) = (at(scope.start), at(scope.end));
+                    ((start.line, start.column), (end.line, end.column))
+                }),
                 current: current.map(|index| {
                     let start = crate::editor::position_at(&self.editor, found[index].start);
                     (start.line, start.column)
@@ -463,7 +469,9 @@ impl QueryTab {
                     Message::ToggleInspector,
                 ));
             if let Some(rows) = self.exporting {
-                results = results.push(text(format!("Exporting… {rows} rows")).size(13).color(ui::MUTED));
+                results = results
+                    .push(text(format!("Exporting… {rows} rows")).size(13).color(ui::MUTED))
+                    .push(ui::action(Icon::Stop, "Cancel", Message::CancelExport).style(ui::secondary));
             } else {
                 results = results
                     .push(
@@ -559,6 +567,9 @@ fn plural(count: u64, word: &str) -> String {
 fn editor_key_binding(key_press: KeyPress, menu: Option<&Menu>) -> Option<Binding<Message>> {
     if let Some(message) = crate::app::palette_shortcut(&key_press.key, key_press.modifiers) {
         return Some(Binding::Custom(message));
+    }
+    if let Some(action) = crate::editor::LineAction::shortcut(&key_press) {
+        return Some(Binding::Custom(Message::Lines(action)));
     }
     if let Some(action) = completion::shortcut(&key_press, menu) {
         return Some(Binding::Custom(Message::Complete(action)));

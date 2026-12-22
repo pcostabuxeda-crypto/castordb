@@ -106,6 +106,53 @@ async fn render_safety() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "generates README images in target/readme"]
+async fn render_data_files() -> Result<()> {
+    use super::data_files::{message, Action};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    let _ = app.update(Message::DuckDbMemory);
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(message(Action::Open));
+    let _ = app.update(message(Action::Add(vec!["tests/data/orders.csv".into()])));
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "files-preview")?;
+    let _ = app.update(message(Action::Analyze));
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(message(Action::All(false)));
+    for index in [1, 2, 4, 5] {
+        let _ = app.update(message(Action::Toggle(index, true)));
+    }
+    capture(&app, &mut renderer, "files")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_duckdb() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    app.notice = None;
+    capture(&app, &mut renderer, "home")?;
+    let _ = app.update(Message::Form(FormMessage::Kind(
+        castordb_core::DriverKind::DuckDb,
+    )));
+    capture(&app, &mut renderer, "duckdb-form")?;
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    let _ = app.update(Message::DuckDbMemory);
+    receive(&mut app, &mut events).await?;
+    query(&mut app,"SELECT i AS id, [i, i * 2] AS samples,\n       (i * 1.25)::DECIMAL(10, 2) AS amount\nFROM range(1, 21) AS t(i);");
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "duckdb")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
 async fn render_readme() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await
@@ -262,6 +309,33 @@ ORDER BY units DESC;",
     let _ = app.update(Message::Edit(editing::Action::Review));
     capture(&app, &mut renderer, "review")?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_ssh() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::NewPostgres);
+    for message in [
+        FormMessage::Name("Orders (production)".into()),
+        FormMessage::Host("db.internal".into()),
+        FormMessage::Database("orders".into()),
+        FormMessage::User("reporting".into()),
+        FormMessage::ToggleSsh,
+        FormMessage::SshEnabled(true),
+        FormMessage::SshHost("bastion.example.com".into()),
+        FormMessage::SshUser("deploy".into()),
+        FormMessage::SshUseKey(true),
+        FormMessage::SshKeyPath("~/.ssh/id_ed25519".into()),
+    ] {
+        let _ = app.update(Message::Form(message));
+    }
+    app.form
+        .offer_host_key("SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8".into());
+    capture(&app, &mut renderer, "ssh")
 }
 
 #[tokio::test]
@@ -427,6 +501,23 @@ order by t.spent desc limit 10;",
     let _ = app.update(Message::Format(crate::formatting::Action::Run));
     assert!(app.tab().query.is_none(), "formatting must not run SQL");
     capture(&app, &mut renderer, "formatter")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_line_actions() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::SelectTab(0));
+    app.tab_mut().editor = text_editor::Content::with_text(
+        "SELECT id, name, price\nFROM products\nWHERE stock > 0\nORDER BY price DESC;",
+    );
+    let _ = app.update(Message::Lines(editor::LineAction::Comment));
+    let _ = app.update(Message::Palette(palette::Action::Open(palette::Scope::Commands)));
+    let _ = app.update(Message::Palette(palette::Action::Search("line".into())));
+    capture(&app, &mut renderer, "line-actions")
 }
 
 #[tokio::test]
@@ -698,6 +789,48 @@ async fn diagram_motion_stays_local_until_release() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn minimap_moves_the_view_and_folds() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    let before = driver.frame(&app);
+    // The minimap sits in the canvas's bottom-right corner.
+    let start = iced::Point::new(1100.0, 700.0);
+    driver.moved(&mut app, start);
+    assert!(driver.press(&mut app, mouse::Button::Left).is_empty());
+    driver.moved(&mut app, start + iced::Vector::new(40.0, 20.0));
+    let preview = driver.frame(&app);
+    assert!(preview != before, "The view did not follow the minimap");
+    let release = driver.release(&mut app, mouse::Button::Left);
+    assert!(matches!(
+        release.as_slice(),
+        [Message::Diagram(diagram::Action::PanTo(_))]
+    ));
+    assert!(preview == driver.frame(&app), "The diagram jumped on release");
+
+    let _ = app.update(Message::Diagram(diagram::Action::Minimap(false)));
+    let folded = driver.frame(&app);
+    assert!(folded != preview);
+    // Folded, the same point pans the diagram itself.
+    driver.moved(&mut app, start);
+    let press = driver.press(&mut app, mouse::Button::Left);
+    assert!(matches!(
+        press.as_slice(),
+        [Message::Diagram(diagram::Action::Select(_))]
+    ));
+    driver.release(&mut app, mouse::Button::Left);
+    if std::env::var_os("CASTORDB_SAVE_MINIMAP").is_some() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/readme");
+        std::fs::create_dir_all(&dir)?;
+        for (name, rgba) in [("open", &preview), ("folded", &folded)] {
+            let size = IntSize::from_wh(1280, 820).ok_or("Invalid size")?;
+            Pixmap::from_vec(rgba.clone(), size)
+                .ok_or("Invalid buffer")?
+                .save_png(dir.join(format!("minimap-{name}.png")))?;
+        }
+    }
+    Ok(())
+}
+
 /// Repeatable benchmark. Include layout, rasterization and readback but
 /// exclude PNG encoding, OS presentation and the first few warm-up frames.
 #[tokio::test]
@@ -855,7 +988,7 @@ async fn drive_grid_with_window_events() -> Result<()> {
 }
 
 #[tokio::test]
-async fn editor_keys_format_undo_and_redo_through_the_widget() -> Result<()> {
+async fn editor_keys_format_undo_redo_and_open_snippets_through_the_widget() -> Result<()> {
     use iced::keyboard::key::{Code, Physical};
     use iced::keyboard::{Location, Modifiers};
     let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
@@ -903,5 +1036,52 @@ async fn editor_keys_format_undo_and_redo_through_the_widget() -> Result<()> {
     key(&mut driver, &mut app, "y", Code::KeyY, Modifiers::COMMAND);
     assert_eq!(app.tab().editor.text(), "SELECT\n  1;");
     assert!(app.tab().query.is_none());
+    key(
+        &mut driver,
+        &mut app,
+        "k",
+        Code::KeyK,
+        Modifiers::COMMAND | Modifiers::SHIFT,
+    );
+    assert!(app.snippets.is_some());
+    assert!(app.tab().query.is_none());
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_session() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    app.session_enabled = Some(true);
+    capture(&app, &mut renderer, "session")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_snippets() -> Result<()> {
+    use super::snippets::Action;
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::SelectTab(0));
+    let samples = serde_json::from_str(
+        r#"[
+        {"name":"Products in stock","folder":"Inventory","sql":"SELECT * FROM products WHERE stock > 0"},
+        {"name":"Order totals","folder":"Sales","sql":"SELECT order_id, SUM(quantity * unit_price) FROM order_items GROUP BY order_id"}
+    ]"#,
+    )?;
+    for action in [
+        Action::Open,
+        Action::Loaded(Ok(samples)),
+        Action::Select(2),
+        Action::Value(0, "category".into()),
+        Action::Value(1, "products".into()),
+    ] {
+        let _ = app.update(Message::Snippets(action));
+    }
+    capture(&app, &mut renderer, "snippets")
 }

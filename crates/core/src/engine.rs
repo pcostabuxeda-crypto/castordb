@@ -79,6 +79,8 @@ pub enum Request {
     },
     /// Writes `loaded` rows plus the rest of query `id` (if still open) to
     /// `path` in `format`, reporting [`Event::ExportProgress`] as it goes.
+    /// [`Request::Cancel`] with the same id stops it and the query, whose
+    /// cursor the export has been reading: it ends with `ExportCancelled`.
     Export {
         id: QueryId,
         path: PathBuf,
@@ -108,6 +110,12 @@ pub enum Event {
         tables: Vec<TableInfo>,
     },
     ConnectFailed(String),
+    /// Sent just before [`Event::ConnectFailed`] when the SSH server's key is
+    /// unknown, so the front-end can show it and let the user trust it.
+    HostKeyUnknown {
+        host: String,
+        fingerprint: String,
+    },
     Disconnected,
     /// The sample database is ready (`created` is false if it was reused);
     /// [`Event::Connected`] or [`Event::ConnectFailed`] follows.
@@ -165,6 +173,12 @@ pub enum Event {
         path: PathBuf,
         rows_written: u64,
         cursor_drained: bool,
+        /// Excel cells cut to Excel's 32,767-character limit.
+        cells_truncated: u64,
+    },
+    /// The export stopped and no file was written.
+    ExportCancelled {
+        id: QueryId,
     },
     ExportFailed {
         id: QueryId,
@@ -202,6 +216,7 @@ pub fn spawn(page_size: usize) -> (EngineHandle, mpsc::UnboundedReceiver<Event>)
         generation: 0,
         active: HashMap::new(),
         imports: HashMap::new(),
+        exports: HashMap::new(),
     };
     tokio::spawn(engine.run(request_rx));
     (EngineHandle { requests: request_tx }, event_rx)
@@ -227,6 +242,9 @@ enum Internal {
     ImportDone {
         id: QueryId,
     },
+    ExportDone {
+        id: QueryId,
+    },
 }
 
 type InternalSender = mpsc::UnboundedSender<Internal>;
@@ -241,6 +259,8 @@ struct Engine {
     active: HashMap<QueryId, ActiveQuery>,
     /// Running imports, to cancel them.
     imports: HashMap<QueryId, CancellationToken>,
+    /// Running exports, to cancel them.
+    exports: HashMap<QueryId, CancellationToken>,
 }
 
 impl Engine {
@@ -336,6 +356,15 @@ impl Engine {
                 }
             }
             Request::Import { id, plan } => self.import(id, plan, internal.clone()),
+            Request::Cancel { id } if self.exports.contains_key(&id) => {
+                if let Some(cancel) = self.exports.get(&id) {
+                    cancel.cancel();
+                }
+                // The export read part of the cursor, so the grid cannot load the rest.
+                if let Some(active) = self.active.remove(&id) {
+                    active.cancel.cancel();
+                }
+            }
             Request::Cancel { id } => {
                 if let Some(active) = self.active.remove(&id) {
                     active.cancel.cancel();
@@ -361,25 +390,31 @@ impl Engine {
                     let _ = progress_events.send(Event::ExportProgress { id, rows_written });
                 };
                 let internal = internal.clone();
+                let cancel = CancellationToken::new();
+                self.exports.insert(id, cancel.clone());
                 tokio::spawn(async move {
-                    let event =
-                        match export::export(path.clone(), format, columns, loaded, cursor, progress).await {
-                            Ok(summary) => {
-                                if summary.cursor_drained {
-                                    let _ = internal.send(Internal::QueryFinished { id });
-                                }
-                                Event::ExportFinished {
-                                    id,
-                                    path,
-                                    rows_written: summary.rows_written,
-                                    cursor_drained: summary.cursor_drained,
-                                }
+                    let result =
+                        export::export(path.clone(), format, columns, loaded, cursor, cancel, progress).await;
+                    let event = match result {
+                        Ok(summary) => {
+                            if summary.cursor_drained {
+                                let _ = internal.send(Internal::QueryFinished { id });
                             }
-                            Err(error) => Event::ExportFailed {
+                            Event::ExportFinished {
                                 id,
-                                error: error.to_string(),
-                            },
-                        };
+                                path,
+                                rows_written: summary.rows_written,
+                                cursor_drained: summary.cursor_drained,
+                                cells_truncated: summary.cells_truncated,
+                            }
+                        }
+                        Err(error) if error.is_cancelled() => Event::ExportCancelled { id },
+                        Err(error) => Event::ExportFailed {
+                            id,
+                            error: error.to_string(),
+                        },
+                    };
+                    let _ = internal.send(Internal::ExportDone { id });
                     let _ = events.send(event);
                 });
             }
@@ -405,11 +440,22 @@ impl Engine {
                         });
                         self.driver = Some(driver);
                     }
-                    Err(error) => self.emit(Event::ConnectFailed(error.to_string())),
+                    Err(error) => {
+                        if let DbError::UnknownHostKey { host, fingerprint } = &error {
+                            self.emit(Event::HostKeyUnknown {
+                                host: host.clone(),
+                                fingerprint: fingerprint.clone(),
+                            });
+                        }
+                        self.emit(Event::ConnectFailed(error.to_string()));
+                    }
                 }
             }
             Internal::ImportDone { id } => {
                 self.imports.remove(&id);
+            }
+            Internal::ExportDone { id } => {
+                self.exports.remove(&id);
             }
             Internal::QueryFinished { id } => {
                 // Finished: nothing left to cancel, just free the cursor.
@@ -560,7 +606,7 @@ impl Engine {
         for (_, active) in self.active.drain() {
             active.cancel.cancel();
         }
-        for (_, cancel) in self.imports.drain() {
+        for (_, cancel) in self.imports.drain().chain(self.exports.drain()) {
             cancel.cancel();
         }
     }

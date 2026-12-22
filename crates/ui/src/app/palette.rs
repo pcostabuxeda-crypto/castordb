@@ -164,6 +164,36 @@ impl Palette {
         let connected = matches!(app.connection, ConnectionState::Connected { .. });
         command("New query tab", Icon::Plus, "Ctrl+T", Message::NewTab);
         command("Open SQL file", Icon::Folder, "Ctrl+O", Message::OpenSqlFile);
+        command(
+            "SQL snippets",
+            Icon::Code,
+            "Ctrl+Shift+K",
+            super::snippets::open(),
+        );
+        if !app.home && app.tab().chart.is_none() {
+            command(
+                "Save as SQL snippet",
+                Icon::Plus,
+                "Selection or query",
+                Message::Snippets(super::snippets::Action::FromEditor),
+            );
+        }
+        if !connected {
+            command(
+                "Start DuckDB in memory",
+                Icon::Database,
+                "Temporary",
+                Message::DuckDbMemory,
+            );
+        }
+        if super::data_files::available(&app.connection, app.safety.read_only) {
+            command(
+                "Explore data files",
+                Icon::Folder,
+                "DuckDB",
+                Message::DataFiles(super::data_files::Action::Open),
+            );
+        }
         if connected {
             command(
                 "Show schema diagram",
@@ -213,6 +243,14 @@ impl Palette {
                         Message::Filter(crate::filters::Action::Open),
                     );
                 }
+                for (action, label, keys) in crate::editor::LineAction::COMMANDS {
+                    let hint = if cfg!(target_os = "macos") {
+                        keys.replace("Alt", "Option")
+                    } else {
+                        keys.to_owned()
+                    };
+                    command(label, Icon::Code, &hint, Message::Lines(action));
+                }
                 command(
                     "Format SQL",
                     Icon::Format,
@@ -250,6 +288,36 @@ impl Palette {
             Message::ShowHistory(false),
         );
         command("Toggle sidebar", Icon::Panel, "Ctrl+B", Message::ToggleSidebar);
+        if let Some(enabled) = app.session_enabled {
+            command(
+                if enabled {
+                    "Disable session restore"
+                } else {
+                    "Enable session restore"
+                },
+                Icon::Clock,
+                if enabled {
+                    "Delete recovery copy"
+                } else {
+                    "Encrypted SQL drafts"
+                },
+                Message::SetSession(!enabled),
+            );
+        }
+        match app.renderer {
+            crate::rendering::Renderer::Software => command(
+                "Use GPU rendering",
+                Icon::Settings,
+                "Smoother on large screens · restart",
+                Message::SetRenderer(crate::rendering::Renderer::Gpu),
+            ),
+            crate::rendering::Renderer::Gpu => command(
+                "Use software rendering",
+                Icon::Settings,
+                "Less memory · restart",
+                Message::SetRenderer(crate::rendering::Renderer::Software),
+            ),
+        }
         if connected {
             command(
                 "Refresh tables and views",

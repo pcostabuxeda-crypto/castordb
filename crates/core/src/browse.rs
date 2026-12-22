@@ -92,7 +92,7 @@ impl Browse {
         };
         let contains = |field: &str, value: &str| {
             let function = match kind {
-                DriverKind::Sqlite => "instr",
+                DriverKind::Sqlite | DriverKind::DuckDb => "instr",
                 DriverKind::Postgres => "strpos",
                 DriverKind::MySql => {
                     return format!(
@@ -158,7 +158,7 @@ pub(crate) fn literal(kind: DriverKind, input: &str) -> Result<String, &'static 
             "CONVERT(X'{}' USING utf8mb4)",
             &crate::types::hex(input.as_bytes())[2..]
         ),
-        DriverKind::Sqlite => format!("'{quoted}'"),
+        DriverKind::Sqlite | DriverKind::DuckDb => format!("'{quoted}'"),
         // T-SQL has no backslash escapes; N keeps non-Latin text intact.
         DriverKind::SqlServer => format!("N'{quoted}'"),
         DriverKind::Postgres => format!("E'{}'", quoted.replace('\\', "\\\\")),

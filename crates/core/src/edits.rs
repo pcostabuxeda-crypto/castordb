@@ -42,9 +42,8 @@ impl EditPlan {
         }
         let target = match (kind, &table.schema) {
             (DriverKind::Sqlite, None) => format!("main.{}", table.sql_name()),
-            (DriverKind::Postgres | DriverKind::SqlServer, Some(_)) | (DriverKind::MySql, _) => {
-                table.sql_name_for(kind)
-            }
+            (DriverKind::DuckDb | DriverKind::Postgres | DriverKind::SqlServer, Some(_))
+            | (DriverKind::MySql, _) => table.sql_name_for(kind),
             _ => return Err(DbError::Edit("Invalid table schema.")),
         };
         if target.contains('\0') || columns.iter().any(|c| c.name.contains('\0')) {
@@ -177,7 +176,7 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
             (DriverKind::Postgres, Value::Text(_)) => format!(r#"{name}::text COLLATE "C" = {old}"#),
             (DriverKind::Postgres, _) => format!("{name} = {old}"),
             // The literal converts to the column's type, so dates and decimals compare as values.
-            (DriverKind::SqlServer, _) => format!("{name} = {old}"),
+            (DriverKind::DuckDb | DriverKind::SqlServer, _) => format!("{name} = {old}"),
         });
     }
     Ok(clauses.join("\n  AND "))
@@ -197,6 +196,7 @@ fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
             let digits = &hex[2..];
             match kind {
                 DriverKind::Sqlite | DriverKind::MySql => format!("X'{digits}'"),
+                DriverKind::DuckDb => format!("from_hex('{digits}')"),
                 DriverKind::Postgres => format!("decode('{digits}', 'hex')"),
                 DriverKind::SqlServer => format!("0x{digits}"),
             }

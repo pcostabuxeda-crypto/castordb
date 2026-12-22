@@ -1,0 +1,300 @@
+mod common;
+
+use castordb_core::{
+    connect, driver::connect_with_access, import::ImportBatch, ConnectionConfig, DatabaseDriver, DbError,
+    DriverKind, QueryOptions, Row, TableKind, TableRef, Value,
+};
+use std::path::Path;
+const ROWS: i64 = 3;
+const FIXTURE: &str = "CREATE TABLE people(id INTEGER PRIMARY KEY, name VARCHAR, age INTEGER);
+    INSERT INTO people VALUES (1,'Ada',22),(2,'Ben',33),(3,'Cam',44);";
+
+fn config(path: impl AsRef<Path>) -> ConnectionConfig {
+    ConnectionConfig::DuckDb {
+        path: path.as_ref().to_owned(),
+    }
+}
+async fn query(db: &dyn DatabaseDriver, sql: &str) -> Result<Vec<Row>, DbError> {
+    let mut cursor = db.execute(sql.to_owned(), QueryOptions::new(2));
+    let mut rows = Vec::new();
+    while let Some(page) = cursor.next_page().await? {
+        assert!(page.rows.len() <= 2);
+        rows.extend(page.rows);
+    }
+    Ok(rows)
+}
+
+#[tokio::test]
+async fn memory_catalog_plans_and_edits() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    let db = db.as_ref();
+    assert_eq!(db.kind(), DriverKind::DuckDb);
+    query(db, FIXTURE).await?;
+    query(db, "CREATE VIEW adults AS SELECT * FROM people WHERE age>=18").await?;
+    let tables = db.list_tables().await?;
+    assert_eq!(tables.len(), 2);
+    assert_eq!(tables[0].kind, TableKind::View);
+    assert_eq!(db.list_columns(&tables[0].table).await?.len(), 3);
+    let columns = db.list_columns(&tables[1].table).await?;
+    assert!(columns[0].primary_key);
+    assert!(!columns[0].nullable);
+    assert_eq!(columns[1].data_type, "VARCHAR");
+    assert_eq!(query(db, &tables[1].table.preview_sql()).await?.len(), 3);
+    let mut preview = db.execute(tables[1].table.preview_sql(), QueryOptions::new(10));
+    let page = preview.next_page().await?.unwrap();
+    let mut browse = castordb_core::browse::Browse {
+        search: "aDa".into(),
+        ..Default::default()
+    };
+    browse.cycle_sort(0);
+    let filtered = browse.sql(&tables[1].table, db.kind(), &page.columns).unwrap();
+    assert_eq!(
+        query(db, &filtered).await?,
+        vec![vec![Value::Int(1), Value::Text("Ada".into()), Value::Int(22)]]
+    );
+    let plan = db.explain("SELECT * FROM people WHERE age>25").await?;
+    assert!(
+        plan.iter().any(|s| s.access == castordb_core::plan::Access::Scan),
+        "{plan:?}"
+    );
+    assert!(db.explain("SELECT 1; DELETE FROM people").await.is_err());
+    common::exercise_edits(db, Some("main".into())).await;
+    query(
+        db,
+        "CREATE TABLE orders(id INTEGER, customer INTEGER REFERENCES people(id))",
+    )
+    .await?;
+    let schema = db.schema().await?;
+    assert_eq!(schema.tables.len(), 2);
+    assert_eq!(schema.links.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn file_read_only_and_missing_path() -> Result<(), DbError> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.ddb");
+    let cfg = config(&path);
+    assert!(matches!(connect(&cfg).await, Err(DbError::FileNotFound(_))));
+    assert!(!path.exists());
+    duckdb::Connection::open(&path)?.execute_batch(FIXTURE)?;
+    let db = connect_with_access(&cfg, true).await?;
+    common::exercise_read_only(db.as_ref(), Some("main".into())).await?;
+    let csv = dir.path().join("actual.csv");
+    std::fs::write(&csv, "id\n12\n")?;
+    let path = csv.display().to_string().replace('\'', "''");
+    assert!(query(db.as_ref(), &format!("SELECT * FROM read_csv('{path}')"))
+        .await
+        .is_err());
+    db.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_types_and_streaming() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    let sql = "SELECT NULL, true, 123, 1.5::DOUBLE, '922337203685477580812'::HUGEINT,
+       1234.560::DECIMAL(14,3), '550e8400-e29b-41d4-a716-446655440000'::UUID, INTERVAL 2 DAY,
+       [1,2], {'key':42}, MAP(['a'],[2]), from_hex('ff00'), '340282366920938463463374607431768211455'::UHUGEINT";
+    let rows = query(db.as_ref(), sql).await?;
+    assert_eq!(
+        query(db.as_ref(), "SELECT NULL::VARCHAR, 'NULL'").await?[0],
+        vec![Value::Null, Value::Text("NULL".into())]
+    );
+    let row = &rows[0];
+    assert_eq!(
+        &row[..4],
+        &[Value::Null, Value::Bool(true), Value::Int(123), Value::Float(1.5)]
+    );
+    assert_eq!(row[4].to_text(), "922337203685477580812");
+    assert_eq!(row[5].to_text(), "1234.560");
+    assert_eq!(row[6].to_text(), "550e8400-e29b-41d4-a716-446655440000");
+    for (cell, part) in row[7..11].iter().zip(["2", "1", "42", "a"]) {
+        assert!(cell.to_text().contains(part), "{cell:?}");
+    }
+    assert_eq!(row[11], Value::Bytes(vec![255, 0]));
+    assert_eq!(row[12].to_text(), u128::MAX.to_string());
+    let mut cursor = db.execute("SELECT i FROM range(1000000) t(i)".into(), QueryOptions::new(16));
+    assert_eq!(cursor.next_page().await?.unwrap().rows.len(), 16);
+    cursor.cancel();
+    assert!(matches!(cursor.next_page().await, Err(DbError::Cancelled)));
+    assert_eq!(query(db.as_ref(), "SELECT 42").await?[0][0], Value::Int(42));
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_formats_are_bundled() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    let dir = tempfile::tempdir()?;
+    for ext in ["parquet", "csv", "json"] {
+        let file = dir.path().join(format!("people.{ext}"));
+        let path = file.display().to_string().replace('\'', "''");
+        query(
+            db.as_ref(),
+            &format!("COPY (SELECT 123 AS id) TO '{path}' (FORMAT {ext})"),
+        )
+        .await?;
+        let rows = query(db.as_ref(), &format!("SELECT id FROM '{path}'")).await?;
+        assert_eq!(rows[0][0], Value::Int(123));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_sessions_are_isolated_and_scripts_keep_the_first_result() -> Result<(), DbError> {
+    let one = connect(&config(":memory:")).await?;
+    let two = connect(&config(":memory:")).await?;
+    let mut script=one.execute("CREATE TABLE t(id INTEGER); INSERT INTO t VALUES (1),(2); SELECT * FROM t ORDER BY id; SELECT 3; INSERT INTO t VALUES (4)".into(),QueryOptions::new(10));
+    let page = script.next_page().await?.unwrap();
+    assert_eq!(page.rows, vec![vec![Value::Int(1)], vec![Value::Int(2)]]);
+    assert_eq!(page.rows_affected, Some(3));
+    assert_eq!(one.list_tables().await?.len(), 1);
+    assert!(two.list_tables().await?.is_empty());
+    let mut empty = one.execute("SELECT id FROM t WHERE false".into(), QueryOptions::new(10));
+    let page = empty.next_page().await?.unwrap();
+    assert!(page.done && page.rows.is_empty());
+    assert_eq!(page.columns[0].name, "id");
+    one.close().await;
+    assert!(matches!(one.list_tables().await, Err(DbError::NotConnected)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn file_writes_persist_and_csv_export_drains_the_cursor() -> Result<(), DbError> {
+    use castordb_core::export::{export, ExportFormat};
+    use std::sync::Arc;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("sales.duckdb");
+    duckdb::Connection::open(&path)?.execute_batch("CREATE TABLE sales(id BIGINT, price DECIMAL(17,2))")?;
+    let cfg = config(&path);
+    let writer = connect(&cfg).await?;
+    query(
+        writer.as_ref(),
+        "INSERT INTO sales SELECT i, i * 0.25 FROM range(4097) t(i)",
+    )
+    .await?;
+    writer.close().await;
+    let reader = connect_with_access(&cfg, true).await?;
+    let mut cursor = reader.execute(
+        "SELECT id,price FROM sales ORDER BY id".into(),
+        QueryOptions::new(500),
+    );
+    let first = cursor.next_page().await?.unwrap();
+    assert_eq!(first.rows.len(), 500);
+    let csv = dir.path().join("sales.csv");
+    let summary = export(
+        csv.clone(),
+        ExportFormat::Csv,
+        first.columns,
+        Arc::new(first.rows),
+        Some(Arc::new(tokio::sync::Mutex::new(cursor))),
+        Default::default(),
+        |_| {},
+    )
+    .await?;
+    assert_eq!(summary.rows_written, 4097);
+    assert!(summary.cursor_drained);
+    assert_eq!(std::fs::read_to_string(csv)?.lines().last(), Some("4096,1024.00"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn csv_batches_are_atomic() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    let table = TableRef {
+        schema: None,
+        name: "order".into(),
+    };
+    for done in [false, true] {
+        let (tx, rx) = tokio::sync::mpsc::channel(2);
+        tx.send(ImportBatch::Rows(vec![vec![Value::Int(42)]]))
+            .await
+            .unwrap();
+        tx.send(if done {
+            ImportBatch::Done
+        } else {
+            ImportBatch::Failed(DbError::Cancelled)
+        })
+        .await
+        .unwrap();
+        let result = db
+            .import(
+                Some("CREATE TABLE \"order\" (id BIGINT)".into()),
+                &table,
+                &["id".into()],
+                rx,
+                &Default::default(),
+            )
+            .await;
+        if done {
+            assert_eq!(result?, 1);
+        } else {
+            assert!(matches!(result, Err(DbError::Cancelled)), "{result:?}");
+            assert!(db.list_tables().await?.is_empty());
+        }
+    }
+    assert_eq!(
+        query(db.as_ref(), &table.preview_sql()).await?[0][0],
+        Value::Int(42)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
+    let driver = connect(&config(":memory:")).await.expect("connect");
+    common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, 'Café ☕ 東京' AS name, 2.5::DOUBLE AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, 'second', -1.25::DOUBLE, NULL, '@sum' ORDER BY id").await;
+}
+
+/// DuckDB's own Parquet reader, a separate implementation, reads back what CastorDB wrote.
+#[tokio::test]
+async fn parquet_export_reads_back_in_duckdb() -> Result<(), DbError> {
+    use castordb_core::export::{export, ExportFormat};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("people.parquet");
+    let db = connect(&config(":memory:")).await?;
+    let mut cursor = db.execute(
+        "SELECT 1 AS id, 'Café ☕' AS name, NULL::INTEGER AS age, 'x'::BLOB AS raw, true AS ok \
+         UNION ALL SELECT 2, NULL, 7, NULL, false ORDER BY id"
+            .into(),
+        QueryOptions::new(1),
+    );
+    let first = cursor.next_page().await?.ok_or(DbError::NotConnected)?;
+    export(
+        path.clone(),
+        ExportFormat::Parquet,
+        first.columns,
+        Arc::new(first.rows),
+        Some(Arc::new(tokio::sync::Mutex::new(cursor))),
+        Default::default(),
+        |_| {},
+    )
+    .await?;
+    let sql = format!(
+        "SELECT id, name, age, raw, ok, typeof(id), typeof(age), typeof(raw), typeof(ok) FROM read_parquet('{}') ORDER BY id",
+        path.display().to_string().replace('\'', "''")
+    );
+    let rows = query(db.as_ref(), &sql).await?;
+    let text = |s: &str| Value::Text(s.into());
+    assert_eq!(
+        rows[0],
+        vec![
+            Value::Int(1),
+            text("Café ☕"),
+            Value::Null,
+            Value::Bytes(b"x".to_vec()),
+            Value::Bool(true),
+            text("BIGINT"),
+            text("BIGINT"),
+            text("BLOB"),
+            text("BOOLEAN"),
+        ]
+    );
+    assert_eq!(
+        rows[1][1..5],
+        [Value::Null, Value::Int(7), Value::Null, Value::Bool(false)]
+    );
+    Ok(())
+}

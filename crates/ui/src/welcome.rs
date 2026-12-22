@@ -29,19 +29,26 @@ fn shortcut<'a>(
     .into()
 }
 
-pub fn view(busy: bool) -> Element<'static, Message> {
+pub fn view(busy: bool, session_enabled: Option<bool>) -> Element<'static, Message> {
     let banner = svg(svg::Handle::from_memory(
         include_bytes!("../assets/river.svg").as_slice(),
     ))
     .width(Fill)
-    .height(164);
+    .height(132);
     let shortcuts = column![
         shortcut(
             Icon::Folder,
             ui::BLUE,
-            "Open SQLite file",
+            "Open SQLite or DuckDB file",
             "or drop a file here",
             (!busy).then_some(Message::OpenFile)
+        ),
+        shortcut(
+            Icon::Database,
+            ui::ACCENT,
+            "Start DuckDB in memory",
+            "Temporary session for Parquet, CSV and JSON",
+            (!busy).then_some(Message::DuckDbMemory)
         ),
         shortcut(
             Icon::Database,
@@ -122,7 +129,25 @@ pub fn view(busy: bool) -> Element<'static, Message> {
         shortcuts,
         sample,
     ]
-    .spacing(19);
+    .spacing(15)
+    .extend(session_enabled.into_iter().map(|enabled| {
+        column![
+            iced::widget::checkbox(enabled)
+                .label("Restore SQL tabs and drafts on startup")
+                .size(16)
+                .text_size(14)
+                .on_toggle(Message::SetSession),
+            text(if enabled {
+                "Encrypted on this device. Turn off to delete the recovery copy."
+            } else {
+                "Encrypt drafts locally using the OS keychain. Connections stay closed."
+            })
+            .size(12)
+            .color(ui::MUTED),
+        ]
+        .spacing(5)
+        .into()
+    }));
     let center = container(container(content).width(Fill).max_width(620))
         .padding(28)
         .center_x(Fill);

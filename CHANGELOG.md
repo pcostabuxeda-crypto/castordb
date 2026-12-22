@@ -7,6 +7,94 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+### Added
+
+- **Whole word** and **In selection** options in the editor's find and replace
+  bar. Whole word skips matches inside longer names, such as `id` in
+  `customer_id`. In selection limits the search to the text selected when the
+  bar opened; stepping through matches keeps that block, and **Replace all**
+  changes only what lies inside it, in one step that Ctrl+Z undoes.
+- Copy a rectangular range of results as CSV, JSON or Markdown with
+  **Copy selection as** in the grid menu. It follows local filters, sorting,
+  the displayed column order and hidden columns. Separate ranges get an
+  explanation instead of a copy that would fill gaps with other cells.
+- Filter the query history by connection, by period (last 24 hours, 7 days or
+  30 days) and by minimum duration, together with the search, favorites and
+  failed filters. The panel shows how many queries match, and **Reset filters**
+  shows them all again without touching the saved history.
+- Navigate large schema diagrams with a foldable minimap in the bottom-right
+  corner. It shows every table and the visible area, follows zoom, table moves
+  and **Auto layout**, and moves the view on a click or drag. Exported SVG files
+  leave it out.
+- Export results to Excel (`.xlsx`) and Apache Parquet from the **Export** menu,
+  on every driver. Both stream in batches with flat memory and keep numbers,
+  booleans and NULL values. Excel files get a bold, frozen and filtered header,
+  continue on new sheets past 1,048,576 rows and never turn database text into
+  formulas. Parquet files get one typed column per result column.
+- Cancel a running export with **Cancel** or Esc. A cancelled or failed export
+  of any format leaves the chosen file untouched and removes its partial copy.
+- The core API adds `Xlsx` and `Parquet` to `ExportFormat`, an `Export` variant
+  to `DbError`, a `CancellationToken` argument to `export::export`, a
+  `cells_truncated` field to `ExportSummary` and `Event::ExportFinished`, and an
+  `Event::ExportCancelled` engine event.
+- Opt in to encrypted session recovery. Reopen SQL files, unsaved drafts, cursor
+  positions and sidebars across workspaces without reconnecting or running SQL.
+- Save SQL snippets in folders and search them with Ctrl/Cmd+Shift+K. Fill in
+  reusable variables, preview the SQL and insert it without running it. Includes
+  examples for all five drivers and JSON import and export.
+- Explore local Parquet, CSV and JSON files in a writable DuckDB workspace.
+  Preview rows, analyze column statistics and open a query for selected columns
+  in a new tab without importing the data.
+- Comment, move or duplicate SQL lines from the editor or command palette.
+  Use Ctrl/Cmd+/ for comments, Alt+Up/Down to move and Shift+Alt+Up/Down to
+  duplicate. Each action can be undone in one step.
+- Open existing DuckDB files and start private in-memory sessions. Query local
+  Parquet, JSON and CSV files, inspect schemas and plans, edit keyed tables
+  and export paged results. Drop Parquet or JSON to prepare a preview query.
+- The core API adds `DuckDb` variants to `DriverKind`, `ConnectionConfig` and
+  `DbError`. Update exhaustive matches when upgrading.
+- Connect to PostgreSQL, MySQL, MariaDB and SQL Server through an SSH tunnel,
+  set in the new **SSH Tunnel** section of the connection form. Log in with a
+  password or a private key. Host keys are checked against `~/.ssh/known_hosts`
+  or confirmed by fingerprint on first connect, and SSH secrets are kept in the
+  OS keychain. Each workspace's tunnel closes with its connection.
+- The core API adds an `ssh` field to `PostgresConfig`, `MySqlConfig` and
+  `SqlServerConfig`, `Ssh` and `UnknownHostKey` variants to `DbError` and an
+  `Event::HostKeyUnknown` engine event.
+- Import UTF-16 spreadsheet files with a byte order mark, including tab-separated
+  Unicode Text from Excel. The CSV wizard also recognizes a first line such as
+  `sep=;` and skips it in both the preview and the import.
+
+### Changed
+
+- CastorDB now draws its window in software by default. It starts in about a
+  tenth of a second and uses about 12 MiB of memory instead of about 200 MiB of
+  GPU driver memory. Scrolling large results costs more CPU than on the GPU, so
+  choose **Use GPU rendering** in the command palette (Ctrl/Cmd+Shift+P) and
+  restart for smoother scrolling on large or 4K screens. Setting the
+  `ICED_BACKEND` environment variable (`wgpu` or `tiny-skia`) still overrides
+  the choice.
+- The connection form's keychain option now reads **Remember passwords in the OS
+  keychain**, as it also covers the SSH password or key passphrase.
+
+### Fixed
+
+- The find and replace bar splits into two rows in narrow windows, so its text
+  fields and close button stay visible with the sidebar open.
+- Compare schemas now matches SQL Server's `dbo` schema to SQLite `main`, the
+  MySQL database and PostgreSQL `public`, instead of listing every table as
+  added and removed.
+- MySQL **Explain** now recognizes `INSERT`, `UPDATE` and `DELETE` statements preceded by leading SQL comments (`--` or `/* */`) instead of failing inside a read-only transaction.
+- MySQL CSV import now drops a newly created table if starting or committing the import transaction fails.
+- SQLite column listing now uses `pragma_table_xinfo` (excluding hidden internal columns), so generated columns appear consistently with the schema explorer.
+- SQL Server multi-statement batches that return a result set and end with DML now preserve the DML affected-row count instead of overwriting it with `0`.
+- Result export now joins its writer task and removes the partial output file when fetching a subsequent page fails.
+- Guard closing a workspace when only one workspace remains so `Desktop::finish` cannot index out of bounds.
+- Reopening a table from the explorer no longer overwrites a tab marked dirty; it opens a fresh preview tab instead.
+- Filtering a numeric column with the `!=` (`Different`) operator and non-numeric input now keeps non-null numeric rows instead of hiding all of them.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added
@@ -145,7 +233,8 @@ First public version. Requires Rust 1.94 or newer to build from source.
   row copy as tab-separated values, streaming CSV export.
 - Status bar with row counts, affected rows and execution time.
 
-[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.1.0...v0.2.0

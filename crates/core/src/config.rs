@@ -10,6 +10,7 @@ use crate::error::DbError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DriverKind {
     Sqlite,
+    DuckDb,
     Postgres,
     MySql,
     SqlServer,
@@ -19,6 +20,7 @@ impl fmt::Display for DriverKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Sqlite => "SQLite",
+            Self::DuckDb => "DuckDB",
             Self::Postgres => "PostgreSQL",
             Self::MySql => "MySQL",
             Self::SqlServer => "SQL Server",
@@ -34,6 +36,10 @@ pub enum ConnectionConfig {
     Sqlite {
         path: PathBuf,
     },
+    /// An existing local file or a private `:memory:` database.
+    DuckDb {
+        path: PathBuf,
+    },
     Postgres(PostgresConfig),
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
@@ -43,9 +49,46 @@ impl ConnectionConfig {
     pub fn kind(&self) -> DriverKind {
         match self {
             Self::Sqlite { .. } => DriverKind::Sqlite,
+            Self::DuckDb { .. } => DriverKind::DuckDb,
             Self::Postgres(_) => DriverKind::Postgres,
             Self::MySql(_) => DriverKind::MySql,
             Self::SqlServer(_) => DriverKind::SqlServer,
+        }
+    }
+
+    /// The SSH tunnel to open first, with the database host and port it forwards to.
+    pub fn ssh(&self) -> Option<(&SshConfig, &str, u16)> {
+        let (ssh, host, port) = match self {
+            Self::Postgres(c) => (&c.ssh, &c.host, c.port),
+            Self::MySql(c) => (&c.ssh, &c.host, c.port),
+            Self::SqlServer(c) => (&c.ssh, &c.host, c.port),
+            Self::Sqlite { .. } | Self::DuckDb { .. } => return None,
+        };
+        ssh.as_ref().map(|ssh| (ssh, host.as_str(), port))
+    }
+
+    /// A copy that connects straight to `host:port`, without SSH.
+    pub(crate) fn direct_to(&self, host: &str, port: u16) -> Self {
+        let mut config = self.clone();
+        let (h, p, ssh) = match &mut config {
+            Self::Postgres(c) => (&mut c.host, &mut c.port, &mut c.ssh),
+            Self::MySql(c) => (&mut c.host, &mut c.port, &mut c.ssh),
+            Self::SqlServer(c) => (&mut c.host, &mut c.port, &mut c.ssh),
+            Self::Sqlite { .. } | Self::DuckDb { .. } => return config,
+        };
+        *h = host.to_owned();
+        *p = port;
+        *ssh = None;
+        config
+    }
+
+    /// `user@host:port/database` (or the file), safe to display.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Sqlite { path } | Self::DuckDb { path } => path.display().to_string(),
+            Self::Postgres(c) => c.label(),
+            Self::MySql(c) => c.label(),
+            Self::SqlServer(c) => c.label(),
         }
     }
 }
@@ -78,6 +121,56 @@ impl fmt::Display for SslMode {
     }
 }
 
+/// An SSH server that forwards the database connection (`ssh -L`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct SshConfig {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub auth: SshAuth,
+    /// SHA-256 fingerprint (`SHA256:...`) the user accepted for this server.
+    /// Checked when `~/.ssh/known_hosts` does not list the host.
+    pub host_key: Option<String>,
+}
+
+impl SshConfig {
+    pub const DEFAULT_PORT: u16 = 22;
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum SshAuth {
+    Password(String),
+    /// An OpenSSH, PEM or PKCS#8 private key file.
+    PrivateKey {
+        path: PathBuf,
+        passphrase: Option<String>,
+    },
+}
+
+impl fmt::Debug for SshConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SshConfig")
+            .field("target", &format!("{}@{}:{}", self.user, self.host, self.port))
+            .field("auth", &self.auth)
+            .field("host_key", &self.host_key)
+            .finish()
+    }
+}
+
+// Manual impl so that SSH secrets never end up in logs.
+impl fmt::Debug for SshAuth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Password(_) => f.write_str("Password(<redacted>)"),
+            Self::PrivateKey { path, passphrase } => f
+                .debug_struct("PrivateKey")
+                .field("path", path)
+                .field("passphrase", &passphrase.as_ref().map(|_| "<redacted>"))
+                .finish(),
+        }
+    }
+}
+
 /// PostgreSQL connection parameters, entered as separate fields so that
 /// passwords never need URL-escaping and never appear in a URL.
 #[derive(Clone, PartialEq, Eq)]
@@ -89,6 +182,7 @@ pub struct PostgresConfig {
     /// `None` lets libpq-style sources (`PGPASSWORD`, `.pgpass`) provide it.
     pub password: Option<String>,
     pub ssl_mode: SslMode,
+    pub ssh: Option<SshConfig>,
 }
 
 impl PostgresConfig {
@@ -137,6 +231,7 @@ impl PostgresConfig {
             },
             password: url.password().map(decode),
             ssl_mode,
+            ssh: None,
         })
     }
 
@@ -155,6 +250,7 @@ impl Default for PostgresConfig {
             user: "postgres".to_owned(),
             password: None,
             ssl_mode: SslMode::default(),
+            ssh: None,
         }
     }
 }
@@ -169,6 +265,7 @@ impl fmt::Debug for PostgresConfig {
             .field("user", &self.user)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .field("ssl_mode", &self.ssl_mode)
+            .field("ssh", &self.ssh)
             .finish()
     }
 }
@@ -182,6 +279,7 @@ pub struct MySqlConfig {
     pub user: String,
     pub password: Option<String>,
     pub ssl_mode: SslMode,
+    pub ssh: Option<SshConfig>,
 }
 
 impl Default for MySqlConfig {
@@ -193,6 +291,7 @@ impl Default for MySqlConfig {
             user: "root".into(),
             password: None,
             ssl_mode: SslMode::Prefer,
+            ssh: None,
         }
     }
 }
@@ -278,6 +377,7 @@ pub struct SqlServerConfig {
     pub user: String,
     pub password: Option<String>,
     pub ssl_mode: SslMode,
+    pub ssh: Option<SshConfig>,
 }
 
 impl Default for SqlServerConfig {
@@ -289,6 +389,7 @@ impl Default for SqlServerConfig {
             user: "sa".into(),
             password: None,
             ssl_mode: SslMode::Prefer,
+            ssh: None,
         }
     }
 }
@@ -309,6 +410,7 @@ impl SqlServerConfig {
             user,
             password,
             ssl_mode,
+            ..
         } = server_url(input, ["sqlserver", "mssql"], "SQL Server", defaults)?;
         Ok(Self {
             host,
@@ -317,6 +419,7 @@ impl SqlServerConfig {
             user,
             password,
             ssl_mode,
+            ssh: None,
         })
     }
 
@@ -330,6 +433,7 @@ impl fmt::Debug for SqlServerConfig {
         f.debug_struct("SqlServerConfig")
             .field("target", &self.label())
             .field("ssl_mode", &self.ssl_mode)
+            .field("ssh", &self.ssh)
             .finish_non_exhaustive()
     }
 }
@@ -339,6 +443,7 @@ impl fmt::Debug for MySqlConfig {
         f.debug_struct("MySqlConfig")
             .field("target", &self.label())
             .field("ssl_mode", &self.ssl_mode)
+            .field("ssh", &self.ssh)
             .finish_non_exhaustive()
     }
 }
@@ -438,6 +543,28 @@ mod tests {
         };
         let printed = format!("{:?}", ConnectionConfig::Postgres(config));
         assert!(!printed.contains("hunter2"), "{printed}");
+        let ssh = |auth| {
+            let config = MySqlConfig {
+                ssh: Some(SshConfig {
+                    host: "bastion".into(),
+                    port: 22,
+                    user: "me".into(),
+                    auth,
+                    host_key: None,
+                }),
+                ..MySqlConfig::default()
+            };
+            format!("{config:?}")
+        };
+        assert!(!ssh(SshAuth::Password("hunter2".into())).contains("hunter2"));
+        let printed = ssh(SshAuth::PrivateKey {
+            path: "id_ed25519".into(),
+            passphrase: Some("hunter2".into()),
+        });
+        assert!(
+            printed.contains("me@bastion:22") && !printed.contains("hunter2"),
+            "{printed}"
+        );
         assert!(printed.contains("<redacted>"));
     }
 }

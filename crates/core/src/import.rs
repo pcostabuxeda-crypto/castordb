@@ -6,9 +6,9 @@
 //! only after the reader reports the end of the file; any parse error,
 //! database error or cancellation rolls everything back.
 
+mod source;
+
 use std::fmt;
-use std::fs::File;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,6 +19,7 @@ use crate::config::DriverKind;
 use crate::driver::DatabaseDriver;
 use crate::error::DbError;
 use crate::types::{Row, TableRef, Value};
+use source::Source;
 
 /// Rows shown in the preview (besides the header).
 pub const PREVIEW_ROWS: usize = 100;
@@ -69,12 +70,12 @@ impl ColumnType {
             (DriverKind::SqlServer, Self::Boolean) => "BIT",
             (DriverKind::SqlServer, Self::Date) => "DATE",
             (DriverKind::SqlServer, Self::DateTime) => "DATETIME2",
-            (DriverKind::Postgres, Self::Text) => "text",
-            (DriverKind::Postgres, Self::Integer) => "bigint",
-            (DriverKind::Postgres, Self::Decimal) => "double precision",
-            (DriverKind::Postgres, Self::Boolean) => "boolean",
-            (DriverKind::Postgres, Self::Date) => "date",
-            (DriverKind::Postgres, Self::DateTime) => "timestamp",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::Text) => "text",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::Integer) => "bigint",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::Decimal) => "double precision",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::Boolean) => "boolean",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::Date) => "date",
+            (DriverKind::DuckDb | DriverKind::Postgres, Self::DateTime) => "timestamp",
         }
     }
 
@@ -237,11 +238,12 @@ pub fn preview(path: &Path, options: Option<(u8, bool)>) -> Result<CsvPreview, D
         None => detect_delimiter(path)?,
     };
     let mut records = Vec::with_capacity(PREVIEW_ROWS + 1);
-    for record in reader(path, delimiter)?.records().take(PREVIEW_ROWS + 1) {
-        let record = record.map_err(read_error)?;
+    let mut csv = reader(path, delimiter)?;
+    let offset = csv.get_ref().line_offset();
+    for record in csv.records().take(PREVIEW_ROWS + 1) {
+        let record = record.map_err(|error| read_error(error, offset))?;
         records.push(record.iter().map(str::to_owned).collect::<Vec<_>>());
     }
-    strip_bom(&mut records);
     let has_header = match options {
         Some((_, has_header)) => has_header,
         None => detect_header(&records),
@@ -269,31 +271,23 @@ pub fn preview(path: &Path, options: Option<(u8, bool)>) -> Result<CsvPreview, D
     })
 }
 
-fn reader(path: &Path, delimiter: u8) -> Result<csv::Reader<BufReader<File>>, DbError> {
+fn reader(path: &Path, delimiter: u8) -> Result<csv::Reader<Source>, DbError> {
     Ok(csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(false)
         .flexible(true)
-        .from_reader(BufReader::new(File::open(path)?)))
+        .from_reader(Source::open(path)?))
 }
 
 /// Spells out the usual cause of bad UTF-8: a CSV saved in a legacy code
 /// page (Excel's plain "CSV" on Windows).
-fn read_error(error: csv::Error) -> DbError {
+fn read_error(error: csv::Error, offset: u64) -> DbError {
     match error.kind() {
         csv::ErrorKind::Utf8 { pos, .. } => DbError::Import(format!(
             "line {} is not UTF-8 text: save the file as \"CSV UTF-8\" and try again",
-            pos.as_ref().map_or(1, csv::Position::line)
+            pos.as_ref().map_or(1, csv::Position::line) + offset
         )),
         _ => DbError::Csv(error),
-    }
-}
-
-fn strip_bom(records: &mut [Vec<String>]) {
-    if let Some(first) = records.first_mut().and_then(|record| record.first_mut()) {
-        if let Some(rest) = first.strip_prefix('\u{feff}') {
-            *first = rest.to_owned();
-        }
     }
 }
 
@@ -303,7 +297,11 @@ fn detect_delimiter(path: &Path) -> Result<u8, DbError> {
     let mut best = (0, 0, b',');
     for delimiter in DELIMITERS {
         let mut counts = Vec::new();
-        for record in reader(path, delimiter)?.records().take(50) {
+        let mut csv = reader(path, delimiter)?;
+        if let Some(declared) = csv.get_ref().delimiter {
+            return Ok(declared);
+        }
+        for record in csv.records().take(50) {
             match record {
                 Ok(record) => counts.push(record.len()),
                 // Bad UTF-8 is reported by the preview itself.
@@ -465,26 +463,24 @@ fn read_batches(
 ) -> Result<(), DbError> {
     let total_bytes = std::fs::metadata(&plan.path)?.len();
     let mut reader = reader(&plan.path, plan.delimiter)?;
+    let offset = reader.get_ref().line_offset();
     let mut record = csv::StringRecord::new();
     let mut batch = Vec::with_capacity(BATCH_ROWS);
     let mut rows: u64 = 0;
     let mut first = true;
-    while reader.read_record(&mut record).map_err(read_error)? {
+    while reader
+        .read_record(&mut record)
+        .map_err(|error| read_error(error, offset))?
+    {
         if std::mem::take(&mut first) && plan.has_header {
             continue;
         }
-        let line = record.position().map_or(0, csv::Position::line);
+        let line = record.position().map_or(0, csv::Position::line) + offset;
         let row = plan
             .columns
             .iter()
             .map(|column| {
                 let field = record.get(column.source).unwrap_or_default();
-                // The BOM can only precede the very first field of the file.
-                let field = if line == 1 {
-                    field.trim_start_matches('\u{feff}')
-                } else {
-                    field
-                };
                 column.kind.parse(field).map_err(|problem| {
                     DbError::Import(format!("line {line}, column {:?}: {problem}", column.name))
                 })
@@ -504,7 +500,7 @@ fn read_batches(
             }
             progress(ImportProgress {
                 rows,
-                bytes: reader.position().byte(),
+                bytes: reader.get_ref().progress(reader.position().byte()),
                 total_bytes,
             });
         }
@@ -582,6 +578,7 @@ pub(crate) fn copy_csv(rows: &[Row]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use std::io::Write;
 
     fn csv_file(contents: &str) -> (tempfile::TempDir, PathBuf) {
@@ -631,6 +628,53 @@ mod tests {
         assert_eq!(preview.headers, ["a", "a_2", "column_3"]);
         let (_dir, path) = csv_file("x|y\nfoo|bar\nbaz|qux\n");
         assert_eq!(super::preview(&path, None).expect("preview").delimiter, b'|');
+    }
+
+    #[test]
+    fn spreadsheet_separator_is_metadata_even_when_overriding_the_preview() {
+        let (_dir, path) = csv_file("\u{feff}SEP=;\r\nid;note\r\n1;a,b,c,d\r\n2;e,f,g,h\r\n");
+        let detected = preview(&path, None).expect("detect");
+        assert_eq!(detected.delimiter, b';');
+        assert_eq!(detected.headers, ["id", "note"]);
+        assert_eq!(detected.rows[0], ["1", "a,b,c,d"]);
+        let forced = preview(&path, Some((b',', false))).expect("override");
+        assert_eq!(forced.rows[0][0], "id;note");
+        assert_eq!(forced.rows[1], ["1;a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn leaves_ordinary_separator_data_intact() {
+        for first in ["sep=;extra", "sep=@", "sep=", "\"sep=;\""] {
+            let (_dir, path) = csv_file(&format!("{first}\nsep=;\n"));
+            let data = preview(&path, Some((b',', false))).expect("data");
+            assert_eq!(data.rows[0][0], first.trim_matches('"'));
+            assert_eq!(data.rows[1][0], "sep=;");
+        }
+    }
+
+    #[test]
+    fn reads_big_endian_unicode_text_without_a_header() {
+        let (_dir, path) = csv_file("");
+        let text = "\u{feff}1\t\"Júlia\t東京\"\r\n2\t🦫\r\n";
+        std::fs::write(
+            &path,
+            text.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<_>>(),
+        )
+        .expect("write");
+        let data = preview(&path, None).expect("preview");
+        assert_eq!(data.delimiter, b'\t');
+        assert!(!data.has_header);
+        assert_eq!(data.rows, [["1", "Júlia\t東京"], ["2", "🦫"]]);
+    }
+
+    #[test]
+    fn rejects_invalid_utf16_instead_of_inserting_replacement_characters() {
+        let (_dir, path) = csv_file("");
+        for bytes in [&b"\xff\xfea\0b"[..], b"\xfe\xff\xdc\0", b"\xff\xfe\0\xd8x\0"] {
+            std::fs::write(&path, bytes).expect("write");
+            let error = preview(&path, None).expect_err("malformed").to_string();
+            assert!(error.contains("invalid UTF-16"), "{error}");
+        }
     }
 
     #[test]

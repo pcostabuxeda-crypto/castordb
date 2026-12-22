@@ -24,7 +24,9 @@ Fixes ship as a patch release of the latest minor version (for example, `v0.2.1`
 
 This especially covers:
 
-- **Credential storage:** saved passwords leaving the OS keychain (Windows Credential Manager, macOS
+- **SSH tunnels:** a tunnel that accepts an unknown or changed host key without the user's
+  confirmation, or stays open after its connection closes.
+- **Credential storage:** saved passwords, SSH passwords or key passphrases leaving the OS keychain (Windows Credential Manager, macOS
   Keychain, Secret Service), or appearing in `connections.toml`, logs, query history, `Debug`
   output, error messages or the window.
 - **SSL/TLS:** a PostgreSQL connection that ignores the selected SSL mode, downgrades it or accepts

@@ -5,9 +5,11 @@
 //! [`Event`]s through a subscription. File dialogs and the clipboard run as
 //! Iced tasks, so the UI thread is never blocked.
 
+pub(crate) mod data_files;
 mod palette;
 #[cfg(test)]
 mod screenshots;
+pub(crate) mod snippets;
 mod workspaces;
 pub use palette::shortcut as palette_shortcut;
 pub use workspaces::Desktop;
@@ -39,8 +41,9 @@ use crate::grid::Selection;
 use crate::history::{self, History, HistoryFile, HistoryStore, Outcome};
 use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWizard};
 use crate::plan::{self, Plan};
-use crate::profiles::{self, Profile, ProfileStore};
+use crate::profiles::{self, Profile, ProfileStore, Secret};
 use crate::query_tab::QueryTab;
+use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
@@ -49,6 +52,8 @@ const SIDEBAR_WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Snippets(snippets::Action),
+    DataFiles(data_files::Action),
     Palette(palette::Action),
     Diagram(diagram::Action),
     Edit(editing::Action),
@@ -57,23 +62,30 @@ pub enum Message {
     Engine(Event),
 
     Form(FormMessage),
-    BrowseSqlite,
+    BrowseLocal,
     OpenFile,
     FilePicked(Option<PathBuf>),
+    DuckDbMemory,
     NewPostgres,
     NewMySql,
     NewSqlServer,
     Home,
     ToggleSidebar,
+    SetSession(bool),
     ToggleEditor,
     FilterTables(String),
     Chart(crate::chart::Action),
     ChartSaved(Result<Option<String>, String>),
-    SqliteFilePicked(Option<PathBuf>),
+    LocalFilePicked(Option<PathBuf>),
     Connect,
     OpenSample,
     FileDropped(PathBuf),
-    StoredPasswordLoaded(Result<Option<String>, String>),
+    /// The stored database password and SSH secret.
+    StoredPasswordLoaded(Result<(Option<String>, Option<String>), String>),
+    BrowseSshKey,
+    SshKeyPicked(Option<PathBuf>),
+    /// Trust the SSH host key the server offered, then connect again.
+    TrustHostKey,
     Disconnect,
     ToggleConnectionForm,
 
@@ -123,9 +135,13 @@ pub enum Message {
     },
 
     EditorAction(text_editor::Action),
+    Lines(editor::LineAction),
     Undo,
     Redo,
     Format(formatting::Action),
+    /// Save the renderer for the next start.
+    SetRenderer(Renderer),
+    RendererSaved(Result<(), String>),
     Find(crate::find::Action),
     Complete(Completion),
     Run(RunScope),
@@ -150,8 +166,10 @@ pub enum Message {
     AutoFitColumns,
     CopyCell,
     CopyRowAs(crate::grid::CopyFormat),
+    CopySelectionAs(crate::grid::CopyFormat),
     ExportFormatPicked(ExportFormat),
     Export,
+    CancelExport,
     /// The chosen file and format, for the query that was shown when export started.
     ExportPathPicked(QueryId, ExportFormat, Option<PathBuf>),
 
@@ -174,7 +192,9 @@ pub struct App {
     safety: crate::safety::Safety,
     pending_run: Option<PendingRun>,
     palette: Option<palette::Palette>,
+    snippets: Option<snippets::Library>,
     diagram: Option<Diagram>,
+    files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
     engine: Option<EngineHandle>,
@@ -187,6 +207,7 @@ pub struct App {
     form_open: bool,
     home: bool,
     sidebar_open: bool,
+    session_enabled: Option<bool>,
     editor_expanded: bool,
     filter: String,
     connection: ConnectionState,
@@ -203,6 +224,8 @@ pub struct App {
     format_options: castordb_core::format::FormatOptions,
     format_store: Option<formatting::Store>,
     format_options_open: bool,
+    /// The renderer chosen for the next start; this process keeps its own.
+    renderer: Renderer,
     /// The CSV import wizard, shown over the workspace while open.
     import: Option<ImportWizard>,
     /// What to open once the engine is ready (from the command line).
@@ -214,7 +237,7 @@ pub struct App {
 /// `castordb sqlserver://user@host/db`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Startup {
-    Sqlite(PathBuf),
+    Local(PathBuf),
     Postgres(PostgresConfig),
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
@@ -236,7 +259,7 @@ impl Startup {
                 .map(Self::SqlServer)
                 .map_err(|error| error.to_string())
         } else {
-            Ok(Self::Sqlite(PathBuf::from(argument)))
+            Ok(Self::Local(PathBuf::from(argument)))
         }
     }
 }
@@ -297,7 +320,9 @@ impl App {
     ) -> Self {
         Self {
             palette: None,
+            snippets: None,
             diagram: None,
+            files: Default::default(),
             editing: None,
             pending_edit: None,
             safety: Default::default(),
@@ -312,6 +337,7 @@ impl App {
             form_open: true,
             home: startup.is_none(),
             sidebar_open: true,
+            session_enabled: None,
             editor_expanded: false,
             filter: String::new(),
             connection: ConnectionState::Disconnected,
@@ -326,6 +352,7 @@ impl App {
             format_options: Default::default(),
             format_store: None,
             format_options_open: false,
+            renderer: Renderer::current(),
             import: None,
             startup,
         }
@@ -347,6 +374,8 @@ impl App {
             window::close_requests().map(Message::CloseWindow),
             if self.palette.is_some() {
                 event::listen_with(palette::navigation)
+            } else if self.snippets.is_some() {
+                event::listen_with(snippets::navigation)
             } else {
                 keyboard::listen().filter_map(global_shortcut)
             },
@@ -368,6 +397,57 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // In selection keeps its block on the same text through edits made
+        // outside the find bar (typing, undo, redo, line actions, formatting).
+        let edits = matches!(
+            message,
+            Message::EditorAction(text_editor::Action::Edit(_))
+                | Message::Undo
+                | Message::Redo
+                | Message::Lines(_)
+                | Message::Format(_)
+        );
+        let before = (edits && !self.home && self.tab().find.as_ref().is_some_and(|f| f.scope.is_some()))
+            .then(|| self.tab().editor.text());
+        let task = self.handle(message);
+        if let Some(before) = before {
+            let tab = self.tab_mut();
+            let after = tab.editor.text();
+            if let Some(find) = &mut tab.find {
+                find.follow_edit(&before, &after);
+            }
+        }
+        task
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
+        if self.snippets.is_some() {
+            match message {
+                Message::Cancel => return self.snippet_action(snippets::Action::Close),
+                Message::CloseWindow(id) => {
+                    let task = self.snippet_action(snippets::Action::Close);
+                    return if self.snippets.is_some() {
+                        task
+                    } else {
+                        self.request_close_all(CloseTarget::Window(id))
+                    };
+                }
+                Message::Snippets(_)
+                | Message::Engine(_)
+                | Message::EngineReady(_)
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::SavePathPicked(..)
+                | Message::ExportPathPicked(..)
+                | Message::RendererSaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                _ => return Task::none(),
+            }
+        }
         // Keep the form and credential lookup bound to one connection attempt.
         if matches!(self.connection, ConnectionState::Connecting)
             && matches!(
@@ -377,13 +457,14 @@ impl App {
                     | Message::ProfileConnect(_)
                     | Message::ProfileEdit(_)
                     | Message::NewProfile
+                    | Message::DuckDbMemory
                     | Message::NewPostgres
                     | Message::NewMySql
                     | Message::NewSqlServer
                     | Message::OpenSample
                     | Message::FileDropped(_)
                     | Message::FilePicked(_)
-                    | Message::SqliteFilePicked(_)
+                    | Message::LocalFilePicked(_)
                     | Message::Disconnect
             )
         {
@@ -401,7 +482,7 @@ impl App {
                 | Message::SqlFileLoaded(..)
                 | Message::FilePicked(_)
                 | Message::SqlFilePicked(_)
-                | Message::SqliteFilePicked(_)
+                | Message::LocalFilePicked(_)
                 | Message::Import(_) => self.pending_run = None,
                 Message::Engine(_)
                 | Message::ChartSaved(_)
@@ -435,8 +516,30 @@ impl App {
                 | Message::ExportPathPicked(..)
                 | Message::FilePicked(_)
                 | Message::SqlFilePicked(_)
-                | Message::SqliteFilePicked(_)
+                | Message::LocalFilePicked(_)
                 | Message::SavePathPicked(..)
+                | Message::RendererSaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                _ => return Task::none(),
+            }
+        }
+        if self.files.open {
+            match message {
+                Message::Cancel => return self.close_files(),
+                Message::CloseWindow(id) => {
+                    let _ = self.close_files();
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                Message::FileDropped(path) => return self.file_action(data_files::Action::Add(vec![path])),
+                Message::DataFiles(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 _ => return Task::none(),
             }
@@ -459,6 +562,7 @@ impl App {
                 | Message::HistorySaved(_)
                 | Message::ProfilesSaved(_)
                 | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 _ => return Task::none(),
             }
@@ -482,6 +586,7 @@ impl App {
                 | Message::ProfilesSaved(_)
                 | Message::HistoryLoaded(_)
                 | Message::HistorySaved(_)
+                | Message::RendererSaved(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
                 Message::GridScrolled(_)
                 | Message::Grid(crate::grid::GridAction::PinnedScrolled(_))
@@ -507,6 +612,8 @@ impl App {
             self.tab_mut().completion = None;
         }
         match message {
+            Message::DataFiles(action) => self.file_action(action),
+            Message::Snippets(action) => self.snippet_action(action),
             Message::Palette(action) => self.palette_action(action),
             Message::Cancel if !self.home && self.tab().grid.menu_open() => {
                 self.tab_mut().grid.close_menu();
@@ -545,7 +652,7 @@ impl App {
             Message::EngineReady(handle) => {
                 self.engine = Some(handle);
                 match self.startup.take() {
-                    Some(Startup::Sqlite(path)) => self.open_sqlite_file(path),
+                    Some(Startup::Local(path)) => self.open_local_file(path),
                     Some(Startup::Postgres(config)) => {
                         self.form = ConnectionForm::from_postgres(config);
                         self.connect()
@@ -565,13 +672,40 @@ impl App {
             Message::FileDropped(path) if import_wizard::is_csv_file(&path) => {
                 self.import_action(ImportAction::FilePicked(Some(path)))
             }
-            Message::FileDropped(path) => self.open_sqlite_file(path),
+            Message::FileDropped(path) if data_reader(&path).is_some() => self.open_data_file(path),
+            Message::FileDropped(path) => self.open_local_file(path),
+            Message::DuckDbMemory => self.open_local_file(":memory:".into()),
             Message::Home => {
                 self.home = true;
                 Task::none()
             }
+            // Commands invoked through the palette return to Desktop.
+            Message::SetSession(_) => Task::done(message),
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
+                Task::none()
+            }
+            Message::SetRenderer(renderer) => {
+                self.renderer = renderer;
+                self.notice = Some(match renderer {
+                    _ if rendering::overridden() => {
+                        "Saved, but the ICED_BACKEND environment variable still picks the renderer.".into()
+                    }
+                    Renderer::Software => {
+                        "Restart CastorDB to draw without the GPU, using less memory.".into()
+                    }
+                    Renderer::Gpu => {
+                        "Restart CastorDB to draw with the GPU, smoother on large screens.".into()
+                    }
+                });
+                let Some(store) = rendering::Store::default_location() else {
+                    return Task::none();
+                };
+                Task::perform(run_io(move || store.save(renderer)), Message::RendererSaved)
+            }
+            Message::RendererSaved(Ok(())) => Task::none(),
+            Message::RendererSaved(Err(error)) => {
+                self.notice = Some(format!("Renderer choice not saved: {error}"));
                 Task::none()
             }
             Message::ChartSaved(result) => {
@@ -596,7 +730,11 @@ impl App {
                 Task::none()
             }
             Message::Plan(plan::Action::Close) => Task::none(),
-            Message::Chart(_) | Message::Filter(_) | Message::CopyCell | Message::CopyRowAs(_)
+            Message::Chart(_)
+            | Message::Filter(_)
+            | Message::CopyCell
+            | Message::CopyRowAs(_)
+            | Message::CopySelectionAs(_)
                 if self.tab().plan.is_some() =>
             {
                 Task::none()
@@ -625,6 +763,7 @@ impl App {
             | Message::Run(_)
             | Message::CopyCell
             | Message::CopyRowAs(_)
+            | Message::CopySelectionAs(_)
             | Message::Filter(_)
                 if self.tab().chart.is_some() =>
             {
@@ -654,12 +793,15 @@ impl App {
                 self.pending_delete = None;
                 Task::none()
             }
-            Message::OpenFile => Task::perform(pick_sqlite_file(), Message::FilePicked),
-            Message::FilePicked(Some(path)) => self.open_sqlite_file(path),
+            Message::OpenFile => Task::perform(pick_local_file(), Message::FilePicked),
+            Message::FilePicked(Some(path)) => self.open_local_file(path),
             Message::FilePicked(None) => Task::none(),
             Message::OpenSample => self.open_sample(),
             Message::OpenTable(index) => self.open_table(index),
             Message::Engine(event) => {
+                if self.file_event(&event) {
+                    return Task::none();
+                }
                 let recorded = self.record_history(&event);
                 let refresh = match &event {
                     Event::Columns { table, .. } | Event::ColumnsFailed { table, .. } => self
@@ -733,18 +875,35 @@ impl App {
                 }
                 Task::none()
             }
-            Message::BrowseSqlite => Task::perform(pick_sqlite_file(), Message::SqliteFilePicked),
-            Message::SqliteFilePicked(Some(path)) => {
-                self.form.sqlite_path = path.display().to_string();
+            Message::BrowseLocal => Task::perform(pick_local_file(), Message::LocalFilePicked),
+            Message::LocalFilePicked(Some(path)) => {
+                if let Some(kind) = local_driver(&path) {
+                    self.form.kind = kind;
+                }
+                self.form.local_path = path.display().to_string();
                 Task::none()
             }
-            Message::SqliteFilePicked(None) => Task::none(),
+            Message::LocalFilePicked(None) => Task::none(),
+            Message::BrowseSshKey => Task::perform(pick_ssh_key(), Message::SshKeyPicked),
+            Message::SshKeyPicked(path) => {
+                if let Some(path) = path {
+                    self.form.ssh.key_path = path.display().to_string();
+                }
+                Task::none()
+            }
+            Message::TrustHostKey => {
+                self.form.trust_host_key();
+                self.notice = Some(String::from(
+                    "Host key trusted: save the connection to remember it",
+                ));
+                self.connect()
+            }
             Message::Connect => self.connect(),
-            Message::StoredPasswordLoaded(Ok(password)) => {
-                if password.is_none() {
+            Message::StoredPasswordLoaded(Ok((password, ssh_secret))) => {
+                if password.is_none() && self.form.password.is_empty() {
                     self.notice = Some(String::from("No saved password found: type it and connect again"));
                 }
-                self.connect_with(password);
+                self.connect_with(password, ssh_secret);
                 Task::none()
             }
             Message::StoredPasswordLoaded(Err(error)) => {
@@ -880,12 +1039,23 @@ impl App {
             } => self.on_file_saved(tab, path, text, result),
 
             Message::Complete(action) => self.complete(action),
-            Message::Undo | Message::Redo | Message::Format(formatting::Action::Run) | Message::Find(_)
+            Message::Undo
+            | Message::Redo
+            | Message::Lines(_)
+            | Message::Format(formatting::Action::Run)
+            | Message::Find(_)
                 if self.home =>
             {
                 Task::none()
             }
             Message::Find(action) => self.find(action),
+            Message::Lines(action) => {
+                let tab = self.tab_mut();
+                if action.apply(&mut tab.editor, &mut tab.undo) {
+                    self.editor_replaced();
+                }
+                iced::widget::operation::focus("sql-editor")
+            }
             Message::Undo | Message::Redo => {
                 let tab = self.tab_mut();
                 let changed = if matches!(message, Message::Undo) {
@@ -922,7 +1092,13 @@ impl App {
                 Task::none()
             }
             // Keyboard shortcuts must never run SQL or copy data from a hidden tab.
-            Message::Run(_) | Message::CopyCell | Message::CopyRowAs(_) | Message::Cancel if self.home => {
+            Message::Run(_)
+            | Message::CopyCell
+            | Message::CopyRowAs(_)
+            | Message::CopySelectionAs(_)
+            | Message::Cancel
+                if self.home =>
+            {
                 Task::none()
             }
             Message::Run(_) if !matches!(self.connection, ConnectionState::Connected { .. }) => {
@@ -944,6 +1120,10 @@ impl App {
             }
             Message::Cancel if !self.tab().is_busy() && self.tab().find.is_some() => {
                 self.tab_mut().find = None;
+                Task::none()
+            }
+            Message::Cancel if self.tab().exporting.is_some() => {
+                self.cancel_export();
                 Task::none()
             }
             Message::Cancel => {
@@ -1012,6 +1192,16 @@ impl App {
                     Task::none()
                 }
             },
+            Message::CopySelectionAs(format) => match self.tab().grid.selection_as(format) {
+                Ok(value) => {
+                    self.notice = Some(format!("Selection copied as {format}"));
+                    iced::clipboard::write(value)
+                }
+                Err(reason) => {
+                    self.notice = Some(reason.into());
+                    Task::none()
+                }
+            },
             Message::ExportFormatPicked(format) => {
                 self.tab_mut().export_format = format;
                 Task::none()
@@ -1030,6 +1220,10 @@ impl App {
                 Task::none()
             }
             Message::ExportPathPicked(_, _, None) => Task::none(),
+            Message::CancelExport => {
+                self.cancel_export();
+                Task::none()
+            }
             Message::Import(action) => self.import_action(action),
         }
     }
@@ -1223,6 +1417,7 @@ impl App {
             event,
             Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected
         ) {
+            self.files = Default::default();
             self.diagram = None;
             for tab in &mut self.tabs {
                 tab.plan = None;
@@ -1277,6 +1472,10 @@ impl App {
             Event::ConnectFailed(error) => {
                 self.connection = ConnectionState::Disconnected;
                 self.notice = Some(format!("Connection failed: {error}"));
+            }
+            Event::HostKeyUnknown { fingerprint, .. } => {
+                self.form.offer_host_key(fingerprint);
+                self.form_open = true;
             }
             Event::SamplePrepared {
                 path,
@@ -1364,6 +1563,7 @@ impl App {
                 path,
                 rows_written,
                 cursor_drained,
+                cells_truncated,
             } => {
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.exporting = None;
@@ -1371,7 +1571,19 @@ impl App {
                         tab.grid.mark_complete();
                     }
                 }
-                self.notice = Some(format!("Exported {rows_written} rows to {}", path.display()));
+                let mut notice = format!("Exported {rows_written} rows to {}", path.display());
+                if cells_truncated > 0 {
+                    notice.push_str(&format!(
+                        " ({cells_truncated} cells cut to Excel's 32,767-character limit)"
+                    ));
+                }
+                self.notice = Some(notice);
+            }
+            Event::ExportCancelled { id } => {
+                if let Some(tab) = self.tab_of_query(id) {
+                    tab.exporting = None;
+                }
+                self.notice = Some(String::from("Export cancelled; no file was written"));
             }
             Event::ImportProgress { id, progress } => {
                 if let Some(wizard) = self.import_of(id) {
@@ -1408,9 +1620,40 @@ impl App {
         Task::none()
     }
 
-    /// Connects to a SQLite file given on the command line or dropped on the window.
-    fn open_sqlite_file(&mut self, path: PathBuf) -> Task<Message> {
-        self.form = ConnectionForm::from_sqlite_path(path);
+    /// Never execute dropped data paths, and keep the SQL tab independent of the source file.
+    fn open_data_file(&mut self, path: PathBuf) -> Task<Message> {
+        let Some(reader) = data_reader(&path) else {
+            return Task::none();
+        };
+        let Some(path) = path.to_str() else {
+            self.notice = Some("The file path must be valid UTF-8.".into());
+            return Task::none();
+        };
+        let connect = match self.connection {
+            ConnectionState::Disconnected => self.open_local_file(":memory:".into()),
+            ConnectionState::Connected {
+                kind: castordb_core::DriverKind::DuckDb,
+                ..
+            } if !self.safety.read_only => Task::none(),
+            _ => {
+                self.notice = Some("Open a writable DuckDB workspace to query local files.".into());
+                return Task::none();
+            }
+        };
+        let mut tab = QueryTab::new(self.next_tab_number);
+        self.next_tab_number += 1;
+        tab.editor = text_editor::Content::with_text(&format!(
+            "SELECT * FROM {reader}('{}') LIMIT 1000;",
+            path.replace('\'', "''")
+        ));
+        self.tabs.push(tab);
+        Task::batch([connect, self.select_tab(self.tabs.len() - 1)])
+    }
+
+    /// Connect to a local file or a private DuckDB session.
+    fn open_local_file(&mut self, path: PathBuf) -> Task<Message> {
+        let kind = local_driver(&path).unwrap_or(castordb_core::DriverKind::Sqlite);
+        self.form = ConnectionForm::from_local_path(path, kind);
         self.connect()
     }
 
@@ -1443,10 +1686,10 @@ impl App {
         let target = match self
             .tabs
             .iter()
-            .position(|tab| tab.preview_of.as_ref() == Some(&table))
+            .position(|tab| !tab.dirty && tab.preview_of.as_ref() == Some(&table))
         {
             Some(existing) => existing,
-            None if self.tab().is_blank() => self.active_tab,
+            None if self.tab().is_blank() && !self.tab().dirty => self.active_tab,
             None => {
                 self.tabs.push(QueryTab::new(self.next_tab_number));
                 self.next_tab_number += 1;
@@ -1587,6 +1830,11 @@ impl App {
                 self.closing = None;
                 return self.request_close(index);
             }
+            if self.session_enabled == Some(true) {
+                if let Some(target @ CloseTarget::Window(_)) = self.closing {
+                    return self.request_close_all(target);
+                }
+            }
             return self.close_tab(index);
         }
         Task::none()
@@ -1634,17 +1882,22 @@ impl App {
             if let Some(id) = self.form.profile_id.clone() {
                 self.connection = ConnectionState::Connecting;
                 return Task::perform(
-                    profiles::run_blocking(move || profiles::load_password(&id)),
+                    profiles::run_blocking(move || {
+                        Ok((
+                            profiles::load_password(&id, Secret::Database)?,
+                            profiles::load_password(&id, Secret::Ssh)?,
+                        ))
+                    }),
                     Message::StoredPasswordLoaded,
                 );
             }
         }
-        self.connect_with(None);
+        self.connect_with(None, None);
         Task::none()
     }
 
-    fn connect_with(&mut self, stored_password: Option<String>) {
-        match self.form.to_config(stored_password) {
+    fn connect_with(&mut self, stored_password: Option<String>, stored_ssh_secret: Option<String>) {
+        match self.form.to_config(stored_password, stored_ssh_secret) {
             Ok(config) => {
                 let request = if self.form.safety.read_only {
                     Request::ConnectReadOnly(config)
@@ -1684,6 +1937,8 @@ impl App {
         let had_password = self.profiles.iter().any(|p| p.id == id && p.save_password);
         let save_password = profile.save_password;
         let password = self.form.password.clone();
+        let has_ssh = profile.ssh().is_some();
+        let ssh_secret = self.form.ssh.secret.clone();
 
         let mut updated = self.profiles.clone();
         match updated.iter_mut().find(|existing| existing.id == id) {
@@ -1696,13 +1951,21 @@ impl App {
             profiles::run_blocking(move || {
                 store.save(&updated)?;
                 // The file is saved: a credential store failure is only a warning.
-                let secret = if save_password && !password.is_empty() {
-                    profiles::store_password(&id, &password)
-                } else if !save_password && had_password {
-                    profiles::delete_password(&id)
-                } else {
-                    Ok(())
-                };
+                let mut secret = Ok(());
+                // A removed tunnel takes its stored SSH secret with it.
+                for (kind, value, used) in [
+                    (Secret::Database, &password, true),
+                    (Secret::Ssh, &ssh_secret, has_ssh),
+                ] {
+                    let result = if save_password && used && !value.is_empty() {
+                        profiles::store_password(&id, kind, value)
+                    } else if had_password && !(save_password && used) {
+                        profiles::delete_password(&id, kind)
+                    } else {
+                        Ok(())
+                    };
+                    secret = secret.and(result);
+                }
                 let warning = secret
                     .err()
                     .map(|error| format!("Saved, but the password was not stored: {error}"));
@@ -1727,7 +1990,8 @@ impl App {
             profiles::run_blocking(move || {
                 store.save(&updated)?;
                 let warning = if had_password {
-                    profiles::delete_password(&id)
+                    profiles::delete_password(&id, Secret::Database)
+                        .and(profiles::delete_password(&id, Secret::Ssh))
                         .err()
                         .map(|error| format!("Deleted, but the stored password was not removed: {error}"))
                 } else {
@@ -1772,21 +2036,22 @@ impl App {
     /// Opens, edits and acts on the find and replace bar of the active tab.
     fn find(&mut self, action: crate::find::Action) -> Task<Message> {
         use crate::editor::{select, selection_range};
-        use crate::find::{matches, replace_all, step, Action, Find};
+        use crate::find::{replace_all, step, Action, Find};
         let tab = self.tab_mut();
         if !matches!(action, Action::Open) && tab.find.is_none() {
             return Task::none();
         }
         match action {
             Action::Open => {
+                let selection = selection_range(&tab.editor);
+                let selected = tab.editor.selection().filter(|s| !s.is_empty());
                 let find = tab.find.get_or_insert_with(Find::default);
-                // A one-line selection becomes the search, as in most editors.
-                if let Some(selected) = tab
-                    .editor
-                    .selection()
-                    .filter(|s| !s.is_empty() && !s.contains('\n'))
-                {
-                    find.query = selected;
+                match selected {
+                    // A one-line selection becomes the search, as in most editors.
+                    Some(selected) if !selected.contains('\n') => find.query = selected,
+                    // A block is kept for In selection, since searching moves the selection.
+                    Some(_) => find.opened_with = Some(selection),
+                    None => {}
                 }
                 self.editor_expanded = false;
                 return Task::batch([
@@ -1799,18 +2064,15 @@ impl App {
                 return iced::widget::operation::focus("sql-editor");
             }
             Action::Query(query) => {
-                if let Some(find) = &mut tab.find {
-                    find.query = query;
-                }
+                let Some(find) = &mut tab.find else {
+                    return Task::none();
+                };
+                find.query = query;
                 // Search as you type: jump to the first match from the cursor.
-                let find = tab.find.as_ref().map(|f| (f.query.clone(), f.case_sensitive));
-                if let Some((query, case)) = find {
-                    let text = tab.editor.text();
-                    let found = matches(&text, &query, case);
-                    let from = selection_range(&tab.editor).start;
-                    if let Some(index) = step(&found, &(from..from), true) {
-                        select(&mut tab.editor, found[index].clone());
-                    }
+                let found = find.found(&tab.editor.text());
+                let from = selection_range(&tab.editor).start;
+                if let Some(index) = step(&found, &(from..from), true) {
+                    select(&mut tab.editor, found[index].clone());
                 }
             }
             Action::Replacement(replacement) => {
@@ -1823,19 +2085,54 @@ impl App {
                     find.case_sensitive = !find.case_sensitive;
                 }
             }
+            Action::ToggleWholeWord => {
+                if let Some(find) = &mut tab.find {
+                    find.whole_word = !find.whole_word;
+                }
+            }
+            Action::ToggleInSelection => {
+                let selection = selection_range(&tab.editor);
+                let text = tab.editor.text();
+                let Some(find) = &mut tab.find else {
+                    return Task::none();
+                };
+                if find.scope.take().is_none() {
+                    // A selected match comes from searching, not from the user.
+                    let picked = !selection.is_empty() && !find.found(&text).contains(&selection);
+                    find.scope = if picked {
+                        Some(selection)
+                    } else {
+                        find.opened_with.clone()
+                    };
+                    if find.scope.is_none() {
+                        self.notice = Some("Select the text to search in first".into());
+                    }
+                }
+            }
             Action::Next | Action::Previous | Action::Replace | Action::ReplaceAll => {
                 let Some(find) = &tab.find else {
                     return Task::none();
                 };
-                let (query, replacement, case) =
-                    (find.query.clone(), find.replacement.clone(), find.case_sensitive);
+                let (query, replacement) = (find.query.clone(), find.replacement.clone());
                 let text = tab.editor.text();
-                let found = matches(&text, &query, case);
+                let found = find.found(&text);
                 if found.is_empty() {
-                    self.notice = (!query.is_empty()).then(|| format!("No matches for “{query}”"));
+                    let place = if find.scope.is_some() {
+                        " in the selection"
+                    } else {
+                        ""
+                    };
+                    self.notice = (!query.is_empty()).then(|| format!("No matches for “{query}”{place}"));
                     return Task::none();
                 }
                 let selected = selection_range(&tab.editor);
+                // Replacements change the text inside the scope, so its end moves by the
+                // difference in length (one Undo checkpoint covers the whole change).
+                let grow = |find: &mut Find, count: usize, removed: usize| {
+                    if let Some(scope) = &mut find.scope {
+                        scope.end = (scope.end + replacement.len() * count).saturating_sub(removed);
+                    }
+                };
                 match action {
                     Action::ReplaceAll => {
                         tab.undo.checkpoint(&tab.editor);
@@ -1847,6 +2144,10 @@ impl App {
                             position: text_editor::Position { line, column: 0 },
                             selection: None,
                         });
+                        let removed = found.iter().map(|range| range.len()).sum();
+                        if let Some(find) = &mut tab.find {
+                            grow(find, found.len(), removed);
+                        }
                         self.editor_replaced();
                         let undo = if cfg!(target_os = "macos") {
                             "Cmd+Z"
@@ -1861,12 +2162,17 @@ impl App {
                         tab.undo.checkpoint(&tab.editor);
                         tab.editor
                             .perform(text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(
-                                replacement,
+                                replacement.clone(),
                             ))));
+                        if let Some(find) = &mut tab.find {
+                            grow(find, 1, selected.len());
+                        }
                         self.editor_replaced();
                         let tab = self.tab_mut();
-                        let text = tab.editor.text();
-                        let found = matches(&text, &query, case);
+                        let Some(find) = &tab.find else {
+                            return Task::none();
+                        };
+                        let found = find.found(&tab.editor.text());
                         let from = selection_range(&tab.editor).start;
                         if let Some(index) = step(&found, &(from..from), true) {
                             select(&mut tab.editor, found[index].clone());
@@ -1885,7 +2191,7 @@ impl App {
         Task::none()
     }
 
-    /// After undo, redo or a format replaced the editor text.
+    /// Refresh derived state after a command replaced editor text.
     fn editor_replaced(&mut self) {
         let tab = self.tab_mut();
         tab.plan = None;
@@ -2266,6 +2572,14 @@ impl App {
         }
     }
 
+    /// Stops the current tab's export, and its query: the export has read part of the cursor.
+    fn cancel_export(&mut self) {
+        let tab = self.tab();
+        if let Some(id) = tab.query.filter(|_| tab.exporting.is_some()) {
+            self.send(Request::Cancel { id });
+        }
+    }
+
     /// Sends a request to the engine; returns `false` (and shows why) if it is unavailable.
     fn send(&mut self, request: Request) -> bool {
         let sent = self.engine.as_ref().map(|engine| engine.send(request).is_ok());
@@ -2283,6 +2597,12 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        if let Some(library) = &self.snippets {
+            return library.view();
+        }
+        if self.files.open {
+            return self.files.view();
+        }
         if let Some(diagram) = &self.diagram {
             return diagram.view();
         }
@@ -2292,7 +2612,7 @@ impl App {
         let busy = matches!(self.connection, ConnectionState::Connecting);
         let connected = matches!(self.connection, ConnectionState::Connected { .. });
         let content = if self.home {
-            crate::welcome::view(busy)
+            crate::welcome::view(busy, self.session_enabled)
         } else if self.pending_close == Some(self.tab().number) {
             column![
                 self.close_prompt(),
@@ -2602,6 +2922,7 @@ pub fn file_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<Messag
     }
     // With Shift held the key may arrive as "S".
     match character.to_ascii_lowercase().as_str() {
+        "k" if modifiers.shift() && !modifiers.alt() => Some(snippets::open()),
         "o" if !modifiers.shift() => Some(Message::OpenSqlFile),
         "s" if modifiers.shift() => Some(Message::SaveFileAs),
         "s" => Some(Message::SaveFile),
@@ -2632,7 +2953,7 @@ fn sample_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", "CastorDB").map(|dirs| dirs.data_dir().join(SAMPLE_FILE_NAME))
 }
 
-/// A file dropped on the window: `.sql` opens in a tab, anything else as a SQLite database.
+/// A file dropped on the window: `.sql` opens in a tab, data files are handled by extension.
 fn dropped_file(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     match event {
         iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
@@ -2698,14 +3019,50 @@ async fn pick_sql_save_path(file_name: String) -> Option<PathBuf> {
         .map(|file| file.path().to_path_buf())
 }
 
-async fn pick_sqlite_file() -> Option<PathBuf> {
+fn local_driver(path: &std::path::Path) -> Option<castordb_core::DriverKind> {
+    use castordb_core::DriverKind;
+    if path == std::path::Path::new(":memory:") {
+        return Some(DriverKind::DuckDb);
+    }
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "duckdb" | "ddb" => Some(DriverKind::DuckDb),
+        "db" | "sqlite" | "sqlite3" | "db3" => Some(DriverKind::Sqlite),
+        _ => None,
+    }
+}
+
+fn data_reader(path: &std::path::Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "parquet" | "pq" => Some("read_parquet"),
+        "json" | "jsonl" | "ndjson" => Some("read_json_auto"),
+        _ => None,
+    }
+}
+
+async fn pick_local_file() -> Option<PathBuf> {
     rfd::AsyncFileDialog::new()
-        .set_title("Open SQLite database")
+        .set_title("Open local database")
+        .add_filter(
+            "SQLite or DuckDB",
+            &["db", "sqlite", "sqlite3", "db3", "duckdb", "ddb"],
+        )
+        .add_filter("DuckDB database", &["duckdb", "ddb"])
         .add_filter("SQLite database", &["db", "sqlite", "sqlite3", "db3"])
         .add_filter("All files", &["*"])
         .pick_file()
         .await
         .map(|file| file.path().to_path_buf())
+}
+
+async fn pick_ssh_key() -> Option<PathBuf> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Choose an SSH private key");
+    if let Some(dir) = std::env::home_dir()
+        .map(|home| home.join(".ssh"))
+        .filter(|dir| dir.is_dir())
+    {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_file().await.map(|file| file.path().to_path_buf())
 }
 
 async fn pick_export_path(format: ExportFormat) -> Option<PathBuf> {
@@ -2849,6 +3206,106 @@ mod tests {
     }
 
     #[test]
+    fn find_whole_word_in_a_reversed_selection_replaces_inside_it_only() {
+        use crate::find::Action as Find;
+        use text_editor::{Cursor, Position};
+        let sql = "select id, customer_id from a where id = 1;\n\
+                   select id, customer_id, 'café' from b\n\
+                   where id = 2 and nom = 'Café';\n\
+                   select id from c;";
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        app.tab_mut().load_file("scope.sql".into(), sql);
+        // Selected from the end of line 2 back to the start of line 1.
+        app.tab_mut().editor.move_to(Cursor {
+            position: Position { line: 1, column: 0 },
+            selection: Some(Position {
+                line: 2,
+                column: "where id = 2 and nom = 'Café';".len(),
+            }),
+        });
+        let scope = |app: &App| {
+            let find = app.tab().find.as_ref().expect("find bar");
+            app.tab().editor.text()[find.scope.clone().expect("scope")].to_owned()
+        };
+        let line = |app: &App| app.tab().editor.cursor().position.line;
+
+        let _ = app.update(Message::Find(Find::Open));
+        let _ = app.update(Message::Find(Find::ToggleWholeWord));
+        // Typing selects a match, yet In selection still takes the block the bar opened with.
+        let _ = app.update(Message::Find(Find::Query("id".into())));
+        let _ = app.update(Message::Find(Find::ToggleInSelection));
+        let block = "select id, customer_id, 'café' from b\nwhere id = 2 and nom = 'Café';";
+        assert_eq!(scope(&app), block);
+        // Jumping visits only the two whole-word matches inside, and wraps between them.
+        let mut lines = Vec::new();
+        for _ in 0..4 {
+            let _ = app.update(Message::Find(Find::Next));
+            assert_eq!(app.tab().editor.selection().as_deref(), Some("id"));
+            lines.push(line(&app));
+        }
+        assert_eq!(lines, [2, 1, 2, 1]);
+        let _ = app.update(Message::Find(Find::Previous));
+        assert_eq!(line(&app), 2);
+        assert_eq!(scope(&app), block);
+
+        // A longer replacement grows the scope, so the accented matches at its end still count.
+        let _ = app.update(Message::Find(Find::Replacement("customer_ref".into())));
+        let _ = app.update(Message::Find(Find::ReplaceAll));
+        let once = sql
+            .replacen(
+                "select id, customer_id, 'café'",
+                "select customer_ref, customer_id, 'café'",
+                1,
+            )
+            .replacen("where id = 2", "where customer_ref = 2", 1);
+        assert_eq!(app.tab().editor.text(), once);
+        let _ = app.update(Message::Find(Find::Query("CAFÉ".into())));
+        let _ = app.update(Message::Find(Find::Replacement("tea".into())));
+        let _ = app.update(Message::Find(Find::ReplaceAll));
+        let twice = once.replace("café", "tea").replace("Café", "tea");
+        assert_eq!(app.tab().editor.text(), twice);
+        assert_eq!(
+            scope(&app),
+            "select customer_ref, customer_id, 'tea' from b\nwhere customer_ref = 2 and nom = 'tea';"
+        );
+
+        // Each Replace all is one undo step, and the scope follows the text back.
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tab().editor.text(), once);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.tab().editor.text(), sql);
+        assert_eq!(scope(&app), block);
+
+        // Off again, the search reaches the whole script.
+        let _ = app.update(Message::Find(Find::ToggleInSelection));
+        let _ = app.update(Message::Find(Find::Query("id".into())));
+        let mut lines = std::collections::BTreeSet::new();
+        for _ in 0..5 {
+            let _ = app.update(Message::Find(Find::Next));
+            lines.insert(line(&app));
+        }
+        assert_eq!(lines.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn line_actions_are_local_undoable_and_ignore_home() {
+        let (mut app, _) = App::with_startup(None);
+        app.tab_mut()
+            .load_file("sample.sql".into(), "SELECT 1;\r\nSELECT 2;");
+        let _ = app.update(Message::Lines(editor::LineAction::Comment));
+        assert!(!app.tab().dirty);
+        let _ = app.update(Message::SelectTab(0));
+        let _ = app.update(Message::Lines(editor::LineAction::Comment));
+        assert_eq!(app.tab().file_contents(), "-- SELECT 1;\r\nSELECT 2;");
+        assert!(app.tab().dirty && app.tab().query.is_none());
+        let _ = app.update(Message::Undo);
+        assert!(!app.tab().dirty);
+        let _ = app.update(Message::Redo);
+        assert!(app.tab().dirty && app.tab().query.is_none());
+    }
+
+    #[test]
     fn format_is_one_undo_step_for_the_script_or_selection_and_never_runs_sql() {
         use castordb_core::format::KeywordCase;
         use text_editor::{Action::*, Edit::Insert, Motion};
@@ -2927,7 +3384,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("explain.db");
         std::fs::File::create(&path)?;
-        let (mut app, _) = App::with_startup(Some(Startup::Sqlite(path)));
+        let (mut app, _) = App::with_startup(Some(Startup::Local(path)));
         let (handle, mut events) = engine::spawn(1);
         let _ = app.update(Message::EngineReady(handle));
         let mut receive = async |app: &mut App| -> Result<(), Box<dyn std::error::Error>> {
@@ -3049,6 +3506,17 @@ mod tests {
         assert_eq!(
             app.notice.as_deref(),
             Some("Click a cell or a row number, then copy the row")
+        );
+    }
+
+    #[test]
+    fn copy_selection_as_without_a_selection_explains_what_to_do() {
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        let _ = app.update(Message::CopySelectionAs(crate::grid::CopyFormat::Csv));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Click a cell or drag over cells, then copy the selection")
         );
     }
 
@@ -3220,6 +3688,34 @@ mod tests {
     }
 
     #[test]
+    fn open_table_never_overwrites_a_dirty_preview_tab() {
+        use castordb_core::{TableInfo, TableKind, TableRef};
+        let (mut app, _) = App::with_startup(None);
+        let table = TableRef {
+            schema: None,
+            name: "items".into(),
+        };
+        let _ = app.update(Message::Engine(Event::Connected {
+            kind: castordb_core::DriverKind::Sqlite,
+            label: "sample".into(),
+            tables: vec![TableInfo {
+                table: table.clone(),
+                kind: TableKind::Table,
+            }],
+        }));
+        let tab = app.tab_mut();
+        tab.preview_of = Some(table);
+        tab.editor = text_editor::Content::with_text("SELECT custom FROM items");
+        tab.dirty = true;
+
+        let _ = app.open_table(0);
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tabs[0].editor.text(), "SELECT custom FROM items");
+        assert!(app.tabs[0].dirty);
+        assert_eq!(app.active_tab, 1);
+    }
+
+    #[test]
     fn dismissed_completion_does_not_reopen_when_metadata_arrives() {
         use castordb_core::{TableInfo, TableKind, TableRef};
         let (mut app, _) = App::with_startup(None);
@@ -3354,7 +3850,7 @@ mod startup_tests {
     fn command_line_argument_is_a_file_or_a_postgres_url() {
         assert_eq!(
             Startup::parse(OsStr::new("data/shop.db")),
-            Ok(Startup::Sqlite(PathBuf::from("data/shop.db")))
+            Ok(Startup::Local(PathBuf::from("data/shop.db")))
         );
         let Ok(Startup::Postgres(config)) =
             Startup::parse(OsStr::new("postgresql://me:pw@db.local:6543/app?sslmode=require"))
@@ -3384,7 +3880,7 @@ mod startup_tests {
         let mut form = ConnectionForm::from_mysql(MySqlConfig::default());
         form.update(FormMessage::Kind(DriverKind::SqlServer));
         assert_eq!((form.port.as_str(), form.user.as_str()), ("1433", "sa"));
-        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None) else {
+        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None, None) else {
             panic!("expected a SQL Server config");
         };
         assert_eq!(config.database, "master");
@@ -3393,11 +3889,26 @@ mod startup_tests {
         ));
         assert_eq!(form.kind, DriverKind::SqlServer);
         assert!(form.url.is_empty(), "the URL holds a password");
-        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None) else {
+        let Ok(ConnectionConfig::SqlServer(config)) = form.to_config(None, None) else {
             panic!("expected a SQL Server config");
         };
         assert_eq!((config.port, config.database.as_str()), (51433, "sales"));
         assert_eq!(config.password.as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn an_unknown_ssh_host_key_is_shown_then_trusted() {
+        let (mut app, _) = App::with_startup(None);
+        app.form_open = false;
+        let _ = app.update(Message::Engine(Event::HostKeyUnknown {
+            host: "bastion:22".into(),
+            fingerprint: "SHA256:abc".into(),
+        }));
+        assert!(app.form_open && app.form.ssh.open);
+        assert_eq!(app.form.ssh.offered_key.as_deref(), Some("SHA256:abc"));
+        let _ = app.update(Message::TrustHostKey);
+        assert_eq!(app.form.ssh.host_key.as_deref(), Some("SHA256:abc"));
+        assert_eq!(app.form.ssh.offered_key, None);
     }
 
     #[test]
@@ -3406,7 +3917,10 @@ mod startup_tests {
         let mut form = ConnectionForm::from_postgres(PostgresConfig::default());
         form.update(FormMessage::Kind(DriverKind::MySql));
         assert_eq!((form.port.as_str(), form.user.as_str()), ("3306", "root"));
-        assert_eq!(form.to_config(None), Err("Database is required for MySQL".into()));
+        assert_eq!(
+            form.to_config(None, None),
+            Err("Database is required for MySQL".into())
+        );
         form.update(FormMessage::Port("3307".into()));
         form.update(FormMessage::Kind(DriverKind::Postgres));
         assert_eq!((form.port.as_str(), form.user.as_str()), ("3307", "postgres"));
@@ -3417,7 +3931,7 @@ mod startup_tests {
         ));
         assert_eq!(form.kind, DriverKind::MySql);
         assert!(form.url.is_empty(), "the URL holds a password");
-        let Ok(ConnectionConfig::MySql(config)) = form.to_config(None) else {
+        let Ok(ConnectionConfig::MySql(config)) = form.to_config(None, None) else {
             panic!("expected a MySQL config");
         };
         assert_eq!((config.port, config.database.as_str()), (3310, "shop"));
@@ -3433,9 +3947,70 @@ mod startup_tests {
         let _ = app.update(Message::FileDropped(PathBuf::from("C:/data/shop.sqlite")));
         assert_eq!(app.form.kind, castordb_core::DriverKind::Sqlite);
         assert_eq!(
-            app.form.sqlite_path,
+            app.form.local_path,
             PathBuf::from("C:/data/shop.sqlite").display().to_string()
         );
+    }
+
+    #[test]
+    fn duckdb_file_drop_profile_and_data_preview() {
+        use castordb_core::DriverKind;
+        for path in ["test.DUCKDB", "test.ddb", ":memory:"] {
+            let (mut app, _) = App::with_startup(None);
+            let _ = app.update(Message::FileDropped(path.into()));
+            assert_eq!(app.form.kind, DriverKind::DuckDb);
+            app.form.save_password = true;
+            let profile = app.form.to_profile("local".into()).unwrap();
+            assert!(!profile.save_password);
+            let saved = toml::to_string(&profile).unwrap();
+            let form = ConnectionForm::from_profile(&toml::from_str(&saved).unwrap());
+            assert_eq!(form.local_path, path);
+            assert!(!form.needs_stored_password());
+            assert_eq!(
+                form.to_config(None, None).unwrap(),
+                castordb_core::ConnectionConfig::DuckDb { path: path.into() }
+            );
+        }
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::FileDropped("O'Brien.parquet".into()));
+        assert_eq!(
+            app.tab().editor.text(),
+            "SELECT * FROM read_parquet('O''Brien.parquet') LIMIT 1000;"
+        );
+        assert!(app.tab().file.is_none() && app.tab().query.is_none());
+        assert_eq!(app.form.local_path, ":memory:");
+    }
+
+    #[tokio::test]
+    async fn home_opens_duckdb_and_runs_a_query() -> Result<(), Box<dyn std::error::Error>> {
+        let (mut app, _) = App::with_startup(None);
+        let (handle, mut events) = engine::spawn(10);
+        let _ = app.update(Message::EngineReady(handle));
+        let _ = app.update(Message::DuckDbMemory);
+        let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await?
+            .ok_or("Engine stopped")?;
+        let _ = app.update(Message::Engine(event));
+        assert!(
+            matches!(
+                app.connection,
+                ConnectionState::Connected {
+                    kind: castordb_core::DriverKind::DuckDb,
+                    ..
+                }
+            ),
+            "{:?}",
+            app.notice
+        );
+        assert!(!app.home);
+        app.tab_mut().editor = text_editor::Content::with_text("SELECT * FROM range(3)");
+        let _ = app.update(Message::Run(RunScope::All));
+        let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv())
+            .await?
+            .ok_or("Engine stopped")?;
+        let _ = app.update(Message::Engine(event));
+        assert_eq!(app.tab().grid.visible_count(), 3);
+        Ok(())
     }
 
     fn tab_titles(app: &App) -> Vec<&str> {

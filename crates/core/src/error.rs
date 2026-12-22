@@ -6,6 +6,9 @@ pub enum DbError {
     #[error("{0}")]
     Sqlx(#[from] sqlx::Error),
 
+    #[error("{0}")]
+    DuckDb(#[from] duckdb::Error),
+
     /// A SQL Server error, with the server's own message when it sent one.
     #[error("{0}")]
     SqlServer(String),
@@ -25,6 +28,14 @@ pub enum DbError {
     #[error("{0}")]
     InvalidConfig(String),
 
+    #[error("SSH tunnel: {0}")]
+    Ssh(String),
+
+    /// The SSH server's key is in neither `known_hosts` nor the connection:
+    /// the user must compare `fingerprint` with the real one before trusting it.
+    #[error("SSH tunnel: {host} has an unknown host key {fingerprint}")]
+    UnknownHostKey { host: String, fingerprint: String },
+
     #[error("could not reach the server within {0} seconds")]
     ConnectTimeout(u64),
 
@@ -36,6 +47,10 @@ pub enum DbError {
 
     #[error("CSV error: {0}")]
     Csv(#[from] csv::Error),
+
+    /// A result the chosen export format cannot hold, or an Excel or Parquet writer error.
+    #[error("{0}")]
+    Export(String),
 
     /// A CSV value that does not fit its column, or an impossible import plan.
     #[error("{0}")]

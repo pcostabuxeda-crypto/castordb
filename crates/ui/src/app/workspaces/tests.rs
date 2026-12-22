@@ -20,6 +20,22 @@ async fn next(events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Resul
         .ok_or("Engine stopped")?)
 }
 
+#[test]
+fn starting_duckdb_keeps_the_current_connection_alive() {
+    let mut d = desktop();
+    d.active_app().connection = ConnectionState::Connected {
+        kind: castordb_core::DriverKind::Sqlite,
+        label: "shop.db".into(),
+    };
+    let _ = d.update(Action::Scoped(1, Message::DuckDbMemory));
+    assert_eq!(d.workspaces.len(), 2);
+    assert!(matches!(
+        d.workspaces[0].app.connection,
+        ConnectionState::Connected { .. }
+    ));
+    assert_eq!(d.current().app.startup, Some(Startup::Local(":memory:".into())));
+}
+
 #[tokio::test]
 async fn concurrent_queries_keep_results_local_and_share_one_history() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -119,4 +135,14 @@ fn closing_only_one_workspace_preserves_profiles_and_ignores_late_results() {
     ));
     let _ = d.update(Action::Select(2));
     assert_eq!(d.current().app.profiles, [profile]);
+}
+
+#[test]
+fn finishing_close_on_only_workspace_does_not_panic() {
+    let mut d = desktop();
+    assert_eq!(d.workspaces.len(), 1);
+    d.active_app().closing = Some(CloseTarget::Workspace);
+    let _ = d.finish(Task::none());
+    assert_eq!(d.workspaces.len(), 1);
+    assert_eq!(d.active, 0);
 }

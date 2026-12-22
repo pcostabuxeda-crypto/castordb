@@ -1,5 +1,6 @@
 //! Interactive schema map. Only metadata crosses the engine boundary.
 mod drawing;
+mod minimap;
 mod viewport;
 
 use castordb_core::schema::Schema;
@@ -26,6 +27,10 @@ pub enum Action {
     Arrange,
     Select(Option<usize>),
     Dragged(Option<usize>, Vector),
+    /// Opens or folds the minimap.
+    Minimap(bool),
+    /// Moves the view to a pan chosen on the minimap.
+    PanTo(Vector),
     Export,
     Saved(u64, Result<Option<String>, String>),
 }
@@ -55,6 +60,9 @@ struct Scene {
     cards: Vec<canvas::Cache>,
     linked: Vec<bool>,
     foreign: Vec<Vec<bool>>,
+    minimap: bool,
+    /// Table blocks of the minimap; redrawn only when tables move or the selection changes.
+    overview: canvas::Cache,
 }
 
 fn height(columns: usize) -> f32 {
@@ -81,6 +89,8 @@ impl Scene {
             linked: vec![false; schema.tables.len()],
             foreign,
             backdrop: canvas::Cache::new(),
+            minimap: true,
+            overview: canvas::Cache::new(),
             schema,
             positions: vec![],
             selected: None,
@@ -128,6 +138,7 @@ impl Scene {
             }
             y += tallest + 64.0;
         }
+        self.overview.clear();
         self.fit();
     }
 
@@ -191,6 +202,7 @@ impl Scene {
         for card in &self.cards {
             card.clear();
         }
+        self.overview.clear();
     }
 
     fn hit(&self, size: Size, cursor: Point) -> Option<usize> {
@@ -211,6 +223,7 @@ impl Scene {
     fn drag_by(&mut self, table: Option<usize>, delta: Vector) {
         if let Some(i) = table {
             self.positions[i] += delta;
+            self.overview.clear();
         } else {
             self.pan += delta;
         }
@@ -268,6 +281,8 @@ impl Diagram {
             Action::Arrange => scene.arrange(),
             Action::Select(table) => scene.select(table),
             Action::Dragged(table, delta) => scene.drag_by(table, delta),
+            Action::Minimap(open) => scene.minimap = open,
+            Action::PanTo(pan) => scene.pan = pan,
             Action::Export if !self.exporting => {
                 self.exporting = true;
                 self.notice = None;
@@ -398,7 +413,7 @@ impl Diagram {
             let note = self
                 .notice
                 .as_deref()
-                .unwrap_or("Drag a table to move it  ·  Drag the background to pan  ·  Scroll to zoom");
+                .unwrap_or("Drag a table to move it  ·  Drag the background to pan  ·  Scroll to zoom  ·  Click or drag the minimap to move around");
             body = row![
                 panel,
                 column![

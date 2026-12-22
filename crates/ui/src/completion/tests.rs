@@ -121,6 +121,14 @@ fn completing_before_a_clause_does_not_consume_the_clause() {
 }
 
 #[test]
+fn duckdb_table_functions_complete_in_from() {
+    let editor = at("SELECT * FROM read_p|");
+    let menu = Menu::build(&editor, &[], Some(DriverKind::DuckDb), false).unwrap();
+    assert_eq!(menu.items[0].insert, "READ_PARQUET");
+    assert!(Menu::build(&editor, &[], Some(DriverKind::Sqlite), false).is_none());
+}
+
+#[test]
 fn dialect_navigation_and_functions() {
     assert!(inserts("SELECT stri|", &[]).contains(&"STRING_AGG".into()));
     let mut editor = at("SELECT ifn|");

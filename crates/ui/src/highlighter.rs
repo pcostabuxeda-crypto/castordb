@@ -13,6 +13,9 @@ use iced::{color, Color, Font, Theme};
 pub struct Search {
     pub query: String,
     pub case_sensitive: bool,
+    pub whole_word: bool,
+    /// Line and byte column where In selection starts and ends.
+    pub scope: Option<((usize, usize), (usize, usize))>,
     /// Line and byte column where the selected match starts.
     pub current: Option<(usize, usize)>,
 }
@@ -69,7 +72,15 @@ impl highlighter::Highlighter for SqlHighlighter {
             .collect();
         // Later spans win, so matches are drawn over the token colours.
         let search = &self.search;
-        for found in crate::find::matches(line, &search.query, search.case_sensitive) {
+        let matches = crate::find::matches(line, &search.query, search.case_sensitive, search.whole_word);
+        let at = |column| (self.current_line, column);
+        for found in matches {
+            if search
+                .scope
+                .is_some_and(|(start, end)| at(found.start) < start || at(found.end) > end)
+            {
+                continue;
+            }
             let mark = if search.current == Some((self.current_line, found.start)) {
                 Mark::Current
             } else {
@@ -173,6 +184,7 @@ mod tests {
             query: "ID".into(),
             case_sensitive: false,
             current: Some((1, 7)),
+            ..Search::default()
         });
         assert_eq!(h.current_line(), 0);
         assert_eq!(marks(&mut h, "select id from t"), [(7..9, Mark::Match)]);
@@ -180,5 +192,14 @@ mod tests {
             marks(&mut h, "select id, id"),
             [(7..9, Mark::Current), (11..13, Mark::Match)]
         );
+        // Whole word skips `customer_id`; In selection skips what lies outside it.
+        h.update(&Search {
+            query: "id".into(),
+            whole_word: true,
+            scope: Some(((0, 0), (1, 9))),
+            ..Search::default()
+        });
+        assert_eq!(marks(&mut h, "select customer_id, id"), [(20..22, Mark::Match)]);
+        assert_eq!(marks(&mut h, "select id, id"), [(7..9, Mark::Match)]);
     }
 }

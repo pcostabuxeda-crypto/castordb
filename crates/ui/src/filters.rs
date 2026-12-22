@@ -170,15 +170,18 @@ fn matches_filter(cell: &Value, view: &Browse, lower: &str) -> bool {
         Value::Float(n) => input.parse::<f64>().ok().and_then(|m| n.partial_cmp(&m)),
         _ => Some(cell.to_text().as_ref().cmp(input)),
     };
-    order.is_some_and(|cmp| match view.operator {
-        Equal => cmp.is_eq(),
-        Different => cmp.is_ne(),
-        Less => cmp.is_lt(),
-        AtMost => cmp.is_le(),
-        Greater => cmp.is_gt(),
-        AtLeast => cmp.is_ge(),
-        _ => false,
-    })
+    match order {
+        Some(cmp) => match view.operator {
+            Equal => cmp.is_eq(),
+            Different => cmp.is_ne(),
+            Less => cmp.is_lt(),
+            AtMost => cmp.is_le(),
+            Greater => cmp.is_gt(),
+            AtLeast => cmp.is_ge(),
+            _ => false,
+        },
+        None => view.operator == Different,
+    }
 }
 
 // A direct cast to f64 can make two distinct large integers compare equal
@@ -231,5 +234,21 @@ mod tests {
         assert_eq!(project(&rows, &view), [3]);
         view.operator = Operator::IsNull;
         assert_eq!(project(&rows, &view), [1]);
+    }
+
+    #[test]
+    fn different_operator_keeps_numeric_rows_on_non_numeric_input() {
+        let rows = [vec![Value::Int(10)], vec![Value::Float(2.5)], vec![Value::Null]];
+        let mut view = Browse {
+            column: Some(0),
+            operator: Operator::Different,
+            value: "abc".into(),
+            ..Browse::default()
+        };
+        // Both non-null numeric rows differ from non-numeric input; NULL stays excluded.
+        assert_eq!(project(&rows, &view), [0, 1]);
+
+        view.operator = Operator::Equal;
+        assert!(project(&rows, &view).is_empty());
     }
 }
