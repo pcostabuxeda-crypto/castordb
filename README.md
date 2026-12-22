@@ -312,8 +312,10 @@ on row numbers to select whole rows. **Ctrl+C** copies the selection as
 tab-separated rows in the displayed column order, ready to paste into Excel,
 LibreOffice or Google Sheets. Cells between separate ranges stay empty so
 values keep their positions. Right-click and choose **Copy with headers** to
-include column names. The same menu offers **Copy row as**, **Inspect** and
-**Profile column**.
+include column names. **Copy selection as** copies one rectangular range as
+CSV, JSON or Markdown, with the visible rows and columns in their displayed
+order; separate ranges are refused so no unselected cell is copied. The same
+menu offers **Copy row as**, **Inspect** and **Profile column**.
 
 ![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
 
