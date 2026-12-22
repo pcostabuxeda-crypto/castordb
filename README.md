@@ -92,6 +92,23 @@ you scroll large results. On a large or 4K screen, choose **Use GPU rendering** 
 command palette (Ctrl/Cmd+Shift+P) and restart. The GPU renderer uses about 210 MiB of
 memory on the same machine.
 
+### Compared with other clients
+
+| | CastorDB | DBeaver CE | Beekeeper Studio | TablePlus | DataGrip |
+| --- | --- | --- | --- | --- | --- |
+| License | MIT, open source | Apache 2.0, open source | Community Edition GPLv3, paid editions | Proprietary, limited free tier | Proprietary, free for non-commercial use |
+| Built with | Rust, Iced | Java, Eclipse | Electron | Native | Java, IntelliJ Platform |
+| Startup | 0.11 s¹ | 4.44 s | 0.61 s | Not measured | Not measured |
+| Private memory | 12 MiB¹ | 501 MiB | 1,068 MiB | Not measured | Not measured |
+| Size on disk | 70 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
+| Linux | Yes | Yes | Yes | Yes | Yes |
+
+Measured as in the cards above with DBeaver 26.3.0 CE and Beekeeper Studio 6.3.5. TablePlus
+and DataGrip were not installed for the run. Licenses were checked in December 2026 and may
+change.
+
+¹ Software renderer, the default after v0.4.0. v0.4.0 draws with the GPU: 0.76 s and 211 MiB.
+
 ## Features
 
 - **Connect.** Drop a SQLite or DuckDB file onto the window or use the file picker. For PostgreSQL,
