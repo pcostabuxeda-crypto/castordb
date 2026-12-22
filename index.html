@@ -6,6 +6,14 @@
   <title>CastorDB — A desktop SQL client built in Rust</title>
   <meta name="description" content="Browse SQLite, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux — no JVM, Electron, or WebView.">
   <link rel="canonical" href="https://www.castordb.dev/">
+  <link rel="alternate" hreflang="en" href="https://www.castordb.dev/">
+  <link rel="alternate" hreflang="es" href="https://www.castordb.dev/es/">
+  <link rel="alternate" hreflang="ca" href="https://www.castordb.dev/ca/">
+  <link rel="alternate" hreflang="fr" href="https://www.castordb.dev/fr/">
+  <link rel="alternate" hreflang="de" href="https://www.castordb.dev/de/">
+  <link rel="alternate" hreflang="pt-BR" href="https://www.castordb.dev/pt/">
+  <link rel="alternate" hreflang="zh-Hans" href="https://www.castordb.dev/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://www.castordb.dev/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="CastorDB">
   <meta property="og:url" content="https://www.castordb.dev/">
@@ -68,12 +76,28 @@
       <svg class="h-8 w-8" aria-hidden="true"><use href="#logo"/></svg>
       <span>Castor<span class="text-brand">DB</span></span>
     </a>
-    <div class="flex items-center gap-1 text-sm font-medium sm:gap-2">
+    <div class="flex items-center gap-1 whitespace-nowrap text-sm font-medium sm:gap-2">
       <a href="/demo/" class="rounded-lg px-3 py-2 hover:bg-white">Demo</a>
       <a href="#download" class="hidden rounded-lg px-3 py-2 hover:bg-white sm:inline">Download</a>
       <a href="#features" class="hidden rounded-lg px-3 py-2 hover:bg-white sm:inline">Features</a>
       <a href="#shortcuts" class="hidden rounded-lg px-3 py-2 hover:bg-white md:inline">Shortcuts</a>
       <a href="#donate" class="hidden rounded-lg px-3 py-2 hover:bg-white md:inline">Donate</a>
+      <!-- Language names stay as they are on every page. -->
+      <details id="languages" class="relative">
+        <summary aria-label="Language" class="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-2 py-2 hover:bg-white sm:px-3 [&::-webkit-details-marker]:hidden">
+          <svg class="hidden h-4 w-4 sm:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>
+          <span id="language">EN</span>
+        </summary>
+        <div class="absolute right-0 mt-2 w-48 rounded-xl border border-line bg-white p-1.5 shadow-lg shadow-brand/10">
+          <a href="/" aria-current="page" hreflang="en" lang="en" class="block rounded-lg px-3 py-2 hover:bg-page aria-[current=page]:font-semibold aria-[current=page]:text-brand">English</a>
+          <a href="/es/" hreflang="es" lang="es" class="block rounded-lg px-3 py-2 hover:bg-page aria-[current=page]:font-semibold aria-[current=page]:text-brand">Español</a>
+          <a href="/ca/" hreflang="ca" lang="ca" class="block rounded-lg px-3 py-2 hover:bg-page aria-[current=page]:font-semibold aria-[current=page]:text-brand">Català</a>
+          <a href="/fr/" hreflang="fr" lang="fr" class="block rounded-lg px-3 py-2 hover:bg-page aria-[current=page]:font-semibold aria-[current=page]:text-brand">Français</a>
+          <a href="/de/" hreflang="de" lang="de" class="block rounded-lg px-3 py-2 hover:bg-page aria-[current=page]:font-semibold aria-[current=page]:text-brand">Deutsch</a>
+          <a href="/pt/" hreflang="pt-BR" lang="pt-BR" class="block rounded-lg px-3 py-2 hover:bg-page aria-[current=page]:font-semibold aria-[current=page]:text-brand">Português (Brasil)</a>
+          <a href="/zh/" hreflang="zh-Hans" lang="zh-Hans" class="block rounded-lg px-3 py-2 hover:bg-page aria-[current=page]:font-semibold aria-[current=page]:text-brand">简体中文</a>
+        </div>
+      </details>
       <a href="https://github.com/pcostabuxeda-crypto/castordb" class="ml-1 inline-flex items-center gap-2 rounded-lg bg-ink px-3 py-2 text-white hover:bg-black">
         <svg class="h-4 w-4" aria-hidden="true"><use href="#gh"/></svg> GitHub
       </a>
@@ -515,6 +539,10 @@
     }
   }
   setupHero();
+
+  const languages = document.getElementById('languages');
+  document.addEventListener('click', (e) => { if (!languages.contains(e.target)) languages.open = false; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') languages.open = false; });
 
   document.getElementById('copy-btn').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
