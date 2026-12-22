@@ -25,6 +25,8 @@ pub enum Action {
     Query(String),
     Replacement(String),
     ToggleCase,
+    ToggleWholeWord,
+    ToggleInSelection,
     Next,
     Previous,
     Replace,
@@ -41,6 +43,65 @@ pub struct Find {
     pub query: String,
     pub replacement: String,
     pub case_sensitive: bool,
+    pub whole_word: bool,
+    /// Byte range of the editor text that In selection limits the search to.
+    /// It moves with edits, not with the cursor, so jumping between matches
+    /// (which selects them) keeps the original block.
+    pub scope: Option<Range<usize>>,
+    /// The multi-line selection the bar opened with, for turning In selection
+    /// back on after the search has moved the selection to a match.
+    pub opened_with: Option<Range<usize>>,
+}
+
+impl Find {
+    /// Matches of the query in `text` that the options allow.
+    pub fn found(&self, text: &str) -> Vec<Range<usize>> {
+        let mut found = matches(text, &self.query, self.case_sensitive, self.whole_word);
+        if let Some(scope) = &self.scope {
+            found.retain(|range| range.start >= scope.start && range.end <= scope.end);
+        }
+        found
+    }
+
+    /// Keeps the scope on the same text after an edit turned `before` into
+    /// `after` (a replacement, undo, redo or typing).
+    pub fn follow_edit(&mut self, before: &str, after: &str) {
+        if let Some(scope) = &mut self.scope {
+            *scope = shift(scope.clone(), before, after);
+        }
+    }
+}
+
+/// `scope` moved through the one changed region between `before` and `after`:
+/// text before the change keeps its offsets, text after it shifts, and a
+/// scope that holds the change grows or shrinks with it.
+fn shift(scope: Range<usize>, before: &str, after: &str) -> Range<usize> {
+    let prefix: usize = before
+        .chars()
+        .zip(after.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum();
+    let room = before.len().min(after.len()) - prefix;
+    let mut suffix = 0;
+    for (a, b) in before.chars().rev().zip(after.chars().rev()) {
+        if a != b || suffix + a.len_utf8() > room {
+            break;
+        }
+        suffix += a.len_utf8();
+    }
+    let (old_end, new_end) = (before.len() - suffix, after.len() - suffix);
+    let start = if scope.start >= old_end {
+        scope.start - old_end + new_end
+    } else {
+        scope.start.min(prefix)
+    };
+    let end = if scope.end <= prefix {
+        scope.end
+    } else {
+        scope.end.max(old_end) - old_end + new_end
+    };
+    start..end.max(start)
 }
 
 /// Ctrl+H, or Cmd+Option+F on macOS, whatever character the layout types.
@@ -61,15 +122,19 @@ pub fn shortcut(
     }
 }
 
-/// Byte ranges of every non-overlapping match of `query` in `text`.
-pub fn matches(text: &str, query: &str, case_sensitive: bool) -> Vec<Range<usize>> {
+/// Byte ranges of every non-overlapping match of `query` in `text`. A whole
+/// word match has no letter, digit or `_` right before or after it, so `id`
+/// does not match inside `customer_id` or `idé`.
+pub fn matches(text: &str, query: &str, case_sensitive: bool, whole_word: bool) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     if query.is_empty() {
         return found;
     }
     let mut start = 0;
     while start < text.len() {
-        match match_at(text, start, query, case_sensitive) {
+        let end = match_at(text, start, query, case_sensitive)
+            .filter(|&end| !whole_word || (!word_before(text, start) && !word_after(text, end)));
+        match end {
             Some(end) => {
                 found.push(start..end);
                 start = end;
@@ -78,6 +143,18 @@ pub fn matches(text: &str, query: &str, case_sensitive: bool) -> Vec<Range<usize
         }
     }
     found
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn word_before(text: &str, at: usize) -> bool {
+    text[..at].chars().next_back().is_some_and(is_word)
+}
+
+fn word_after(text: &str, at: usize) -> bool {
+    text[at..].chars().next().is_some_and(is_word)
 }
 
 /// End of the match of `query` that starts at `start`, if there is one.
@@ -155,14 +232,28 @@ pub fn view<'a>(find: &'a Find, current: Option<usize>, total: usize) -> Element
         (None, 1) => "1 match".to_owned(),
         (None, _) => format!("{total} matches"),
     };
-    let case = button(text("Aa").size(13).font(ui::BOLD))
-        .padding([5, 8])
-        .style(if find.case_sensitive {
-            ui::selected
-        } else {
-            ui::quiet
-        })
-        .on_press(msg(Action::ToggleCase));
+    let toggle = |label, hint, on: bool, action| {
+        let button = button(text(label).size(13).font(ui::BOLD))
+            .padding([5, 8])
+            .style(if on { ui::selected } else { ui::quiet })
+            .on_press(msg(action));
+        iced::widget::tooltip(
+            button,
+            text(hint).size(12),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .style(ui::frame(ui::RAISED, ui::LINE))
+        .padding(7)
+        .gap(4)
+    };
+    let case = toggle("Aa", "Match case", find.case_sensitive, Action::ToggleCase);
+    let word = toggle("ab", "Whole word", find.whole_word, Action::ToggleWholeWord);
+    let scope = toggle(
+        "In selection",
+        "Search only the selected text",
+        find.scope.is_some(),
+        Action::ToggleInSelection,
+    );
     let found = total > 0;
     let small = |label| button(text(label).size(13)).padding([6, 9]).style(ui::quiet);
     container(
@@ -170,6 +261,8 @@ pub fn view<'a>(find: &'a Find, current: Option<usize>, total: usize) -> Element
             Icon::Search.draw(15.0, ui::SOFT),
             query.width(Fill),
             case,
+            word,
+            scope,
             text(count).size(12).color(ui::SOFT).width(84),
             small("Previous").on_press_maybe(found.then_some(msg(Action::Previous))),
             small("Next").on_press_maybe(found.then_some(msg(Action::Next))),
@@ -194,15 +287,55 @@ mod tests {
     #[test]
     fn matches_ignore_case_unless_asked_and_never_overlap() {
         let sql = "select Name from users where name = 'ÉTÉ' -- name";
-        let names: Vec<_> = matches(sql, "name", false).into_iter().map(|r| &sql[r]).collect();
+        let names: Vec<_> = matches(sql, "name", false, false)
+            .into_iter()
+            .map(|r| &sql[r])
+            .collect();
         assert_eq!(names, ["Name", "name", "name"]);
-        assert_eq!(matches(sql, "name", true).len(), 2);
-        let accented = matches(sql, "été", false);
+        assert_eq!(matches(sql, "name", true, false).len(), 2);
+        let accented = matches(sql, "été", false, false);
         assert_eq!(accented.len(), 1);
         assert_eq!(&sql[accented[0].clone()], "ÉTÉ");
-        assert_eq!(matches("aaaa", "aa", true), [0..2, 2..4]);
-        assert!(matches(sql, "", false).is_empty());
-        assert!(matches(sql, "missing", false).is_empty());
+        assert_eq!(matches("aaaa", "aa", true, false), [0..2, 2..4]);
+        assert!(matches(sql, "", false, false).is_empty());
+        assert!(matches(sql, "missing", false, false).is_empty());
+    }
+
+    #[test]
+    fn whole_word_needs_a_boundary_on_both_sides() {
+        let sql = "select id, customer_id, id_x, \"id\", t.id, idé, éid, ID from t where id=1";
+        let words: Vec<_> = matches(sql, "id", false, true)
+            .into_iter()
+            .map(|r| &sql[r])
+            .collect();
+        assert_eq!(words, ["id", "id", "id", "ID", "id"]);
+        assert_eq!(matches(sql, "id", true, true).len(), 4);
+        // Accents count as letters, case folding still applies.
+        let sql = "été, Été, étés";
+        assert_eq!(matches(sql, "ÉTÉ", false, true), [0..5, 7..12]);
+    }
+
+    #[test]
+    fn scope_limits_matches_and_follows_edits() {
+        let sql = "select id from a;\nselect id from b;\nselect id from c;";
+        let second = sql.find("select id from b").unwrap();
+        let mut find = Find {
+            query: "id".into(),
+            scope: Some(second..second + "select id from b;".len()),
+            ..Find::default()
+        };
+        assert_eq!(find.found(sql), vec![(second + 7)..(second + 9)]);
+        // A change before the scope moves it; one inside resizes it; one after leaves it.
+        let edited = format!("-- é\n{sql}");
+        find.follow_edit(sql, &edited);
+        assert_eq!(find.found(&edited).len(), 1);
+        assert_eq!(&edited[find.scope.clone().unwrap()], "select id from b;");
+        let longer = edited.replacen("from b", "from bigger", 1);
+        find.follow_edit(&edited, &longer);
+        assert_eq!(&longer[find.scope.clone().unwrap()], "select id from bigger;");
+        let tail = format!("{longer}\nselect id;");
+        find.follow_edit(&longer, &tail);
+        assert_eq!(&tail[find.scope.clone().unwrap()], "select id from bigger;");
     }
 
     #[test]
@@ -222,7 +355,7 @@ mod tests {
     #[test]
     fn replace_all_keeps_the_text_between_matches() {
         let sql = "select a, A from t";
-        let found = matches(sql, "a", false);
+        let found = matches(sql, "a", false, false);
         assert_eq!(replace_all(sql, &found, "amount"), "select amount, amount from t");
         assert_eq!(replace_all(sql, &found, ""), "select ,  from t");
     }
