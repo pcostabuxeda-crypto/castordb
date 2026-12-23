@@ -19,6 +19,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   after `FROM` or `JOIN`, or type its alias and a dot to see declared columns,
   simple column references and `AS` aliases without executing the query.
 
+### Fixed
+
+- The Windows app starts on PCs without the Microsoft Visual C++ Redistributable.
+  Its runtime is now part of `castordb.exe`.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

@@ -28,6 +28,10 @@ mod welcome;
 
 use app::Desktop;
 
+// CI machines have the Visual C++ runtime installed, so a startup check cannot catch this.
+#[cfg(all(test, windows, target_env = "msvc", not(target_feature = "crt-static")))]
+compile_error!("keep `+crt-static` from .cargo/config.toml when setting RUSTFLAGS");
+
 fn main() -> iced::Result {
     rendering::apply();
     iced::application(Desktop::new, Desktop::update, Desktop::view)
