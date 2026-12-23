@@ -686,3 +686,8 @@ async fn large_excel_and_parquet_exports_hold_every_row() {
         }
     }
 }
+
+#[tokio::test]
+async fn query_parameters_keep_their_values() {
+    common::parameters_keep_values(fixture().await.driver.as_ref()).await;
+}

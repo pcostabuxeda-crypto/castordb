@@ -498,3 +498,9 @@ async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
     let driver = fixture(&require_mssql!(), "castor_export").await;
     common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, N'Café ☕ 東京' AS name, CAST(2.5 AS FLOAT) AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, N'second', -1.25, NULL, '@sum' ORDER BY id").await;
 }
+
+#[tokio::test]
+async fn query_parameters_keep_their_values() {
+    let driver = fixture(&require_mssql!(), "castor_params").await;
+    common::parameters_keep_values(driver.as_ref()).await;
+}
