@@ -208,14 +208,8 @@ pub fn view(grid: &ResultGrid, target: MenuTarget, at: Point, bounds: Size) -> E
     let menu = container(list)
         .width(WIDTH)
         .padding(PADDING)
-        .style(|theme| container::Style {
-            shadow: iced::Shadow {
-                color: iced::Color::BLACK.scale_alpha(0.45),
-                offset: iced::Vector::new(0.0, 8.0),
-                blur_radius: 24.0,
-            },
-            ..ui::frame(ui::RAISED, ui::LINE)(theme)
-        });
+        // No shadow: tiny-skia redraws all of it on every hover, so it turns black.
+        .style(ui::frame(ui::RAISED, ui::LINE));
     let close = || Message::Grid(GridAction::CloseMenu);
     mouse_area(
         container(column![space().height(at.y), row![space().width(at.x), menu]])

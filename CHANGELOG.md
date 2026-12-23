@@ -24,6 +24,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The grid menu no longer turns black when the pointer moves over the **JSON**,
+  **CSV** and **Markdown** buttons.
 - The Windows app starts on PCs without the Microsoft Visual C++ Redistributable.
   Its runtime is now part of `castordb.exe`.
 
