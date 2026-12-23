@@ -10,6 +10,7 @@ mod grip;
 mod layout;
 mod menu;
 mod pointer;
+mod stats;
 
 use std::sync::Arc;
 
@@ -200,6 +201,8 @@ pub enum MenuTarget {
 
 #[derive(Debug, Clone)]
 pub enum GridAction {
+    /// A background calculation published its result. Only a redraw is needed.
+    StatsReady,
     /// Keyboard modifiers held when a mouse button went down over the grid.
     Pressed(keyboard::Modifiers),
     /// A click on a cell, or on a row number when `column` is `None`.
@@ -243,7 +246,7 @@ pub struct ResultGrid {
     inspector: Option<Inspector>,
     /// Shared so that a CSV export can read the loaded rows without copying.
     rows: Arc<Vec<DataRow>>,
-    local: Option<(Browse, Vec<usize>)>,
+    local: Option<(Browse, Arc<Vec<usize>>)>,
     has_more: bool,
     /// False until the grid itself receives the last page. An export can
     /// drain the cursor without loading the remaining rows into the grid.
@@ -259,6 +262,7 @@ pub struct ResultGrid {
     layout_columns: Arc<[ColumnMeta]>,
     /// Shift/Ctrl selections. Empty when only `selected` is selected.
     blocks: Vec<Block>,
+    stats: Option<stats::SelectionStats>,
     /// Display position and column of the last plain or Ctrl click.
     anchor: Option<(usize, usize)>,
     modifiers: keyboard::Modifiers,
@@ -298,6 +302,7 @@ impl Default for ResultGrid {
             layout: ColumnLayout::new(0),
             layout_columns: Arc::from(Vec::new()),
             blocks: Vec::new(),
+            stats: None,
             anchor: None,
             modifiers: keyboard::Modifiers::default(),
             drag: None,
@@ -342,13 +347,14 @@ impl ResultGrid {
             self.columns = page.columns;
         }
         if !page.rows.is_empty() {
-            // Only clones if an export is still reading the previous rows.
+            // Only clones while a background reader still holds the previous rows.
             Arc::make_mut(&mut self.rows).extend(page.rows);
             if let Some((view, indices)) = &mut self.local {
-                *indices = filters::project(&self.rows, view);
+                *indices = Arc::new(filters::project(&self.rows, view));
                 // New rows can land between selected ones in a sorted view.
                 self.blocks.clear();
                 self.anchor = None;
+                self.refresh_single_stats();
             }
         }
         self.has_more = !page.done;
@@ -365,8 +371,9 @@ impl ResultGrid {
 
     pub fn apply_local(&mut self, view: &Browse) -> Task<Message> {
         self.local = (view.filtered() || view.sort.is_some())
-            .then(|| (view.clone(), filters::project(&self.rows, view)));
+            .then(|| (view.clone(), Arc::new(filters::project(&self.rows, view))));
         self.selected = None;
+        self.stats = None;
         self.blocks.clear();
         self.anchor = None;
         self.menu = None;
@@ -508,6 +515,7 @@ impl ResultGrid {
         self.blocks.clear();
         self.anchor = None;
         self.focus(selection);
+        self.refresh_single_stats();
     }
 
     /// Makes `selection` the active one, keeping other selected blocks.
@@ -609,7 +617,7 @@ impl ResultGrid {
     pub fn apply(&mut self, action: GridAction) -> Task<Message> {
         match action {
             GridAction::Pressed(modifiers) => self.modifiers = modifiers,
-            GridAction::Click { position, column } => self.click(position, column),
+            GridAction::Click { position, column } => return self.click(position, column),
             GridAction::Target(target) => self.target(target),
             GridAction::Menu(point) => self.menu = self.target.take().map(|target| (target, point)),
             GridAction::CloseMenu => self.menu = None,
@@ -642,7 +650,8 @@ impl ResultGrid {
                 self.layout_changed();
                 return self.auto_fit();
             }
-            GridAction::Choose(_)
+            GridAction::StatsReady
+            | GridAction::Choose(_)
             | GridAction::Copy { .. }
             | GridAction::HeaderRelease
             | GridAction::Profile => {}
@@ -654,6 +663,7 @@ impl ResultGrid {
     fn layout_changed(&mut self) {
         self.blocks.clear();
         self.anchor = None;
+        self.refresh_single_stats();
         self.menu = None;
     }
 
@@ -689,16 +699,16 @@ impl ResultGrid {
 
     /// Plain click selects one cell or row, Ctrl/Cmd adds it to the
     /// selection and Shift extends the newest block from the anchor.
-    fn click(&mut self, position: usize, column: Option<usize>) {
+    fn click(&mut self, position: usize, column: Option<usize>) -> Task<Message> {
         if position >= self.visible_count() {
-            return;
+            return Task::none();
         }
         let row = self.source_index(position);
         let last = self.layout.display().len().saturating_sub(1);
         let (display, selection) = match column {
             Some(column) => match self.layout.display_index(column) {
                 Some(display) => (display, Selection::Cell { row, column }),
-                None => return,
+                None => return Task::none(),
             },
             None => (0, Selection::Row(row)),
         };
@@ -709,7 +719,7 @@ impl ResultGrid {
         if let Some(anchor) = self.anchor.filter(|_| self.modifiers.shift()) {
             self.blocks.pop();
             self.blocks.push(block(anchor));
-            return;
+            return self.refresh_range_stats();
         }
         if self.modifiers.command() && self.selected.is_some() {
             if self.blocks.is_empty() {
@@ -718,10 +728,11 @@ impl ResultGrid {
             self.blocks.push(block((position, display)));
             self.anchor = Some((position, display));
             self.focus(selection);
-            return;
+            return self.refresh_range_stats();
         }
         self.select(selection);
         self.anchor = Some((position, display));
+        Task::none()
     }
 
     /// Right-click: remembers the target and selects it unless it is already
@@ -731,9 +742,11 @@ impl ResultGrid {
         self.modifiers = keyboard::Modifiers::default();
         match target {
             MenuTarget::Cell { position, column } if !self.is_cell_selected(position, column) => {
-                self.click(position, Some(column));
+                let _ = self.click(position, Some(column));
             }
-            MenuTarget::Row(position) if !self.is_row_selected(position) => self.click(position, None),
+            MenuTarget::Row(position) if !self.is_row_selected(position) => {
+                let _ = self.click(position, None);
+            }
             _ => {}
         }
     }
@@ -845,30 +858,10 @@ impl ResultGrid {
 
     /// How many cells Ctrl/Cmd+C would copy.
     pub fn selected_cell_count(&self) -> usize {
-        match (self.blocks.is_empty(), self.selected) {
-            (_, None) => 0,
-            (true, Some(Selection::Cell { .. })) => 1,
-            _ => {
-                // Counted without building the text: the menu asks on every redraw.
-                let blocks = self.current_blocks();
-                let (Some(last_row), Some(last_column)) = (
-                    self.visible_count().checked_sub(1),
-                    self.layout.display().len().checked_sub(1),
-                ) else {
-                    return 0;
-                };
-                let columns = cells::span(blocks.iter().map(|b| (b.left, b.right.min(last_column))));
-                cells::span(blocks.iter().map(|b| (b.top, b.bottom.min(last_row))))
-                    .into_iter()
-                    .map(|row| {
-                        columns
-                            .iter()
-                            .filter(|&&column| blocks.iter().any(|b| b.contains(row, column)))
-                            .count()
-                    })
-                    .sum()
-            }
-        }
+        self.stats.as_ref().map_or_else(
+            || usize::from(self.selected_block().is_some()),
+            |stats| stats.cells,
+        )
     }
 
     /// Text for the clipboard, plus what was copied: a single cell's full
@@ -974,7 +967,7 @@ impl ResultGrid {
     }
 
     pub fn view(&self, sort: Option<Sort>) -> Element<'_, Message> {
-        iced::widget::responsive(move |size| {
+        let body = iced::widget::responsive(move |size| {
             // Keep the grid at the same widget-tree position when toggling
             // the inspector, preserving the virtual viewport and sticky header.
             let detail = if self.inspecting() {
@@ -1006,8 +999,13 @@ impl ResultGrid {
                     );
             }
             layout.into()
-        })
-        .into()
+        });
+        // Keep the viewport mounted when the selection bar appears or disappears.
+        let mut grid = column![container(body).width(Fill).height(Fill)];
+        if let Some(stats) = &self.stats {
+            grid = grid.push(ui::divider()).push(stats.view());
+        }
+        grid.into()
     }
 
     /// The grid in table-edit mode: no inspector, double-click edits.
@@ -1582,7 +1580,7 @@ mod tests {
         };
         view.cycle_sort(0);
         let _ = grid.apply_local(&view);
-        assert_eq!(grid.local.as_ref().unwrap().1, [1, 0]);
+        assert_eq!(grid.local.as_ref().unwrap().1.as_slice(), [1, 0]);
         grid.select(Selection::Cell { row: 1, column: 0 });
         grid.append(Page {
             columns: grid.columns.clone(),
@@ -1590,7 +1588,7 @@ mod tests {
             done: true,
             rows_affected: None,
         });
-        assert_eq!(grid.local.as_ref().unwrap().1, [3, 1, 0]);
+        assert_eq!(grid.local.as_ref().unwrap().1.as_slice(), [3, 1, 0]);
         assert_eq!(grid.selected_text().unwrap().0, "2");
         assert_eq!(grid.rows()[0][0], Value::Int(10));
         let _ = grid.apply_local(&Browse::default());
