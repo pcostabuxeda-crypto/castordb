@@ -335,6 +335,14 @@ CSV, JSON or Markdown, with the visible rows and columns in their displayed
 order; separate ranges are refused so no unselected cell is copied. The same
 menu offers **Copy row as**, **Inspect** and **Profile column**.
 
+In the next release, select two or more cells to see the
+[selection bar](docs/assets/workspace-selection-stats.png). **Count** shows
+non-NULL values and **NULL** shows missing values. **Sum**, **Average**, **Min**
+and **Max** use finite numbers only. For mixed selections, **Numbers** tells
+you how many values went into the calculation. Decimal and floating-point
+results are approximate. CastorDB uses the filtered rows and visible columns
+in their displayed order, counts overlaps once and runs no extra query.
+
 ![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
 
 ### Visual query plans
