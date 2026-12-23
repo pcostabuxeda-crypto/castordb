@@ -298,3 +298,9 @@ async fn parquet_export_reads_back_in_duckdb() -> Result<(), DbError> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn query_parameters_keep_their_values() -> Result<(), DbError> {
+    common::parameters_keep_values(connect(&config(":memory:")).await?.as_ref()).await;
+    Ok(())
+}

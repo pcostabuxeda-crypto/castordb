@@ -11,6 +11,7 @@ pub mod error;
 pub mod export;
 pub mod format;
 pub mod import;
+pub mod params;
 pub mod plan;
 pub mod query;
 pub mod sample;

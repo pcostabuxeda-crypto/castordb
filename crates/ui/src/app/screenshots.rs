@@ -649,6 +649,107 @@ ORDER BY i.units DESC;";
 
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
+async fn render_parameters() -> Result<()> {
+    use super::params::{Action, Kind};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(
+        &mut app,
+        "SELECT c.name, o.status, o.ordered_at
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+WHERE c.country = :country
+  AND o.id > :after_order
+  AND (:status IS NULL OR o.status = :status)
+ORDER BY o.id
+LIMIT 50;",
+    );
+    let _ = app.update(Message::Params(Action::Value(0, "Ireland".into())));
+    let _ = app.update(Message::Params(Action::Value(1, "100".into())));
+    let _ = app.update(Message::Params(Action::Kind(2, Kind::Null)));
+    let _ = app.update(Message::Params(Action::Submit));
+    receive(&mut app, &mut events).await?;
+    assert!(!app.tab().grid.rows().is_empty());
+    let _ = app.update(Message::Run(RunScope::All));
+    capture(&app, &mut renderer, "parameters")
+}
+
+#[tokio::test]
+async fn tab_moves_between_parameters_and_never_reaches_the_editor() -> Result<()> {
+    use super::params::{tab, Action};
+    use iced::advanced::widget::operation::Outcome;
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::Engine(Event::Connected {
+        kind: castordb_core::DriverKind::Postgres,
+        label: "sample".into(),
+        tables: vec![],
+    }));
+    let _ = app.update(Message::SelectTab(0));
+    let mut driver = Driver::new(&app, renderer);
+    query(&mut app, "SELECT :a, :b");
+    let size = Size::new(1280.0, 820.0);
+    // The field that receives a typed character after each Tab.
+    let mut typed = |app: &mut App, backwards| {
+        let mut next = Some(tab::<()>(backwards));
+        while let Some(mut operation) = next.take() {
+            let mut view = app.view();
+            driver.tree.diff(view.as_widget());
+            let root = view.as_widget_mut();
+            let limits = layout::Limits::new(Size::ZERO, size);
+            let node = root.layout(&mut driver.tree, &driver.renderer, &limits);
+            root.operate(
+                &mut driver.tree,
+                Layout::new(&node),
+                &driver.renderer,
+                operation.as_mut(),
+            );
+            if let Outcome::Chain(chained) = operation.finish() {
+                next = Some(chained);
+            }
+        }
+        let key = keyboard::Key::Character("x".into());
+        let sent = driver.send(
+            app,
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyX),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::empty(),
+                text: Some("x".into()),
+                repeat: false,
+            }),
+        );
+        match sent.as_slice() {
+            [] => None,
+            [Message::Params(Action::Value(index, _))] => Some(*index),
+            other => panic!("{other:?}"),
+        }
+    };
+    // Past the last field nothing has focus, and the next Tab starts again.
+    let forward: Vec<_> = (0..4).map(|_| typed(&mut app, false)).collect();
+    assert_eq!(forward, [Some(0), Some(1), None, Some(0)]);
+    typed(&mut app, false);
+    assert_eq!(typed(&mut app, true), Some(0));
+    assert_eq!(app.tab().editor.text().trim(), "SELECT :a, :b");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
 async fn render_formatter() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await

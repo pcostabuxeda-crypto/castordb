@@ -7,6 +7,7 @@
 
 pub(crate) mod data_files;
 mod palette;
+mod params;
 #[cfg(test)]
 mod screenshots;
 pub(crate) mod snippets;
@@ -148,6 +149,7 @@ pub enum Message {
     Complete(Completion),
     Run(RunScope),
     ConfirmRun,
+    Params(params::Action),
     Plan(plan::Action),
     Cancel,
 
@@ -186,6 +188,8 @@ enum CloseTarget {
 
 struct PendingRun {
     sql: String,
+    /// `sql` with its parameters filled in.
+    bound: String,
     operation: &'static str,
     scope: RunScope,
 }
@@ -193,6 +197,9 @@ struct PendingRun {
 pub struct App {
     safety: crate::safety::Safety,
     pending_run: Option<PendingRun>,
+    prompt: Option<params::Prompt>,
+    /// Last value of each query parameter, by name.
+    params: std::collections::BTreeMap<String, params::Field>,
     palette: Option<palette::Palette>,
     snippets: Option<snippets::Library>,
     diagram: Option<Diagram>,
@@ -341,6 +348,8 @@ impl App {
             pending_edit: None,
             safety: Default::default(),
             pending_run: None,
+            prompt: None,
+            params: Default::default(),
             engine: None,
             store,
             profiles: Vec::new(),
@@ -391,6 +400,8 @@ impl App {
                 event::listen_with(palette::navigation)
             } else if self.snippets.is_some() {
                 event::listen_with(snippets::navigation)
+            } else if self.prompt.is_some() {
+                event::listen_with(params::navigation)
             } else {
                 keyboard::listen().filter_map(global_shortcut)
             },
@@ -490,20 +501,24 @@ impl App {
         {
             return Task::none();
         }
-        if self.pending_run.is_some() {
+        if self.pending_run.is_some() || self.prompt.is_some() {
             match &message {
                 Message::Cancel => {
                     self.pending_run = None;
-                    return Task::none();
+                    self.prompt = None;
+                    return iced::widget::operation::focus("sql-editor");
                 }
-                Message::ConfirmRun => {}
+                Message::ConfirmRun | Message::Params(_) => {}
                 Message::Engine(Event::Connected { .. } | Event::ConnectFailed(_) | Event::Disconnected)
                 | Message::CloseWindow(_)
                 | Message::SqlFileLoaded(..)
                 | Message::FilePicked(_)
                 | Message::SqlFilePicked(_)
                 | Message::LocalFilePicked(_)
-                | Message::Import(_) => self.pending_run = None,
+                | Message::Import(_) => {
+                    self.pending_run = None;
+                    self.prompt = None;
+                }
                 Message::Engine(_)
                 | Message::ChartSaved(_)
                 | Message::FileSaved { .. }
@@ -1129,11 +1144,12 @@ impl App {
                 if let Some(run) = self.pending_run.take() {
                     if matches!(self.connection, ConnectionState::Connected { .. }) && !self.safety.read_only
                     {
-                        return self.execute_sql(run.sql);
+                        return self.execute_sql(run.sql, run.bound);
                     }
                 }
                 Task::none()
             }
+            Message::Params(action) => self.param_action(action),
             Message::Run(scope) => {
                 self.editor_expanded = false;
                 self.execute(scope)
@@ -2442,6 +2458,10 @@ impl App {
             self.notice = Some("Select a statement or place the cursor in a query to explain.".into());
             return Task::none();
         };
+        self.with_params(sql, None)
+    }
+
+    fn request_plan(&mut self, sql: String) -> Task<Message> {
         let id = self.next_query_id;
         self.next_query_id += 1;
         if self.send(Request::Explain { id, sql }) {
@@ -2463,20 +2483,26 @@ impl App {
         if self.import.is_some() || self.pending_close.is_some() || self.pending_edit.is_some() {
             return Task::none();
         }
+        self.with_params(sql, Some(scope))
+    }
+
+    /// Runs `bound`, asking first if it may destroy data. History keeps `sql`.
+    fn confirm(&mut self, sql: String, bound: String, scope: RunScope) -> Task<Message> {
         if !self.safety.read_only {
             if let Some(operation) = castordb_core::sql::destructive_operation(&sql) {
                 self.pending_run = Some(PendingRun {
                     sql,
+                    bound,
                     operation,
                     scope,
                 });
                 return Task::none();
             }
         }
-        self.execute_sql(sql)
+        self.execute_sql(sql, bound)
     }
 
-    fn execute_sql(&mut self, sql: String) -> Task<Message> {
+    fn execute_sql(&mut self, sql: String, bound: String) -> Task<Message> {
         let tab = self.tab();
         if tab.preview_of.is_none() || sql.trim() != tab.editor.text().trim() {
             let tab = self.tab_mut();
@@ -2484,7 +2510,7 @@ impl App {
             tab.filters = Filters::default();
         }
         let id = self.next_query_id;
-        let task = self.dispatch(sql.clone());
+        let task = self.dispatch(bound);
         if self.tab().query == Some(id) {
             if let ConnectionState::Connected { label, .. } = &self.connection {
                 self.history.start(id, &sql, label);
@@ -2842,6 +2868,9 @@ impl App {
                         .style(ui::surface(ui::BASE.scale_alpha(0.78))),
                 ))
                 .into();
+        }
+        if let Some(prompt) = &self.prompt {
+            return layers.push(self.prompt_view(prompt)).into();
         }
         if let Some(palette) = &self.palette {
             layers = layers.push(palette.view());
