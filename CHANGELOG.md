@@ -9,12 +9,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Combine CSV, Parquet or JSON files of one format in the DuckDB data file
+  explorer. Tick the files and choose **Combine** to line up their columns by
+  name with `union_by_name`, preview rows from several of them and open the SQL in
+  a new tab. An optional column holds the source file name. The explorer lists
+  columns that are missing or have another type in some files, and explains why
+  files cannot be combined.
 - Complete common table expressions (CTEs) in the SQL editor. Type a CTE name
   after `FROM` or `JOIN`, or type its alias and a dot to see declared columns,
   simple column references and `AS` aliases without executing the query.
 - Select multiple result cells to see counts, NULLs, sum, average, minimum
   and maximum without running another query. Overlapping ranges count each
   cell once, and large selections are summarized in the background.
+
+### Fixed
+
+- The Windows app starts on PCs without the Microsoft Visual C++ Redistributable.
+  Its runtime is now part of `castordb.exe`.
 
 ## [0.5.0] - 2026-12-22
 

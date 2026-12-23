@@ -126,7 +126,17 @@ async fn render_data_files() -> Result<()> {
     for index in [1, 2, 4, 5] {
         let _ = app.update(message(Action::Toggle(index, true)));
     }
-    capture(&app, &mut renderer, "files")
+    capture(&app, &mut renderer, "files")?;
+
+    let _ = app.update(message(Action::Add(vec!["tests/data/orders-april.csv".into()])));
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(message(Action::MarkAll(true)));
+    let _ = app.update(message(Action::Combine));
+    receive(&mut app, &mut events).await?; // Columns of each file
+    receive(&mut app, &mut events).await?; // Combined preview
+    let _ = app.update(message(Action::Origin(true)));
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "files-combined")
 }
 
 #[tokio::test]
