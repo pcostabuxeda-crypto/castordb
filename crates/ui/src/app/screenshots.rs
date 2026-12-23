@@ -53,7 +53,18 @@ fn draw<M>(mut view: Element<'_, M>, renderer: &mut Renderer, name: &str) -> Res
     Ok(())
 }
 
+/// Delivers the next event. Foreign keys load in the background after a table
+/// preview, so their event does not count as the one a capture waits for.
 async fn receive(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Result<()> {
+    while receive_any(app, events).await? {}
+    Ok(())
+}
+
+/// Returns whether the event was the foreign keys.
+async fn receive_any(
+    app: &mut App,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+) -> Result<bool> {
     let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
         .await?
         .ok_or("Sample engine closed")?;
@@ -69,8 +80,9 @@ async fn receive(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceive
         } => return Err(error.clone().into()),
         _ => {}
     }
+    let keys = matches!((&event, &app.keys), (Event::SchemaLoaded { id, .. }, Keys::Loading(k)) if id == k);
     let _ = app.update(Message::Engine(event));
-    Ok(())
+    Ok(keys)
 }
 
 #[tokio::test]
@@ -543,6 +555,51 @@ ORDER BY o.id;",
     assert!(app.tab().grid.menu_open());
     app.notice = None;
     capture(&app, &mut renderer, "grid")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_foreign_key() -> Result<()> {
+    use crate::grid::{GridAction, MenuTarget};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    let items = app
+        .tables
+        .iter()
+        .position(|node| node.info.table.name == "order_items")
+        .ok_or("Missing order_items table")?;
+    let _ = app.update(Message::OpenTable(items));
+    receive(&mut app, &mut events).await?;
+    assert!(receive_any(&mut app, &mut events).await?);
+    let target = MenuTarget::Cell {
+        position: 3,
+        column: 2,
+    };
+    let _ = app.update(Message::Grid(GridAction::Target(target)));
+    let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::new(330.0, 60.0))));
+    let [reference] = app.tab().grid.references() else {
+        return Err("Expected one foreign key".into());
+    };
+    let reference = reference.clone();
+    app.notice = None;
+    capture(&app, &mut renderer, "foreign-key")?;
+    let _ = app.update(Message::Grid(GridAction::Choose(Box::new(Message::Grid(
+        GridAction::Follow(reference),
+    )))));
+    receive(&mut app, &mut events).await?;
+    assert_eq!(app.tab().title, "products");
+    assert_eq!(app.tab().grid.row_count(), 1);
+    capture(&app, &mut renderer, "foreign-key-row")
 }
 
 #[tokio::test]

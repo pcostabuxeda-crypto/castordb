@@ -182,7 +182,7 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
     Ok(clauses.join("\n  AND "))
 }
 
-fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
+pub(crate) fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
     Ok(match value {
         Value::Null => "NULL".into(),
         Value::Text(s) => literal(kind, s).map_err(|_| DbError::Edit("Cell values cannot contain NUL."))?,

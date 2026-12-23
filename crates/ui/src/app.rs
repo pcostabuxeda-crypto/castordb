@@ -18,9 +18,11 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use castordb_core::browse::Browse;
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
 use castordb_core::sample::SAMPLE_FILE_NAME;
-use castordb_core::{ExportFormat, MySqlConfig, PostgresConfig, SqlServerConfig};
+use castordb_core::schema::{Reference, Schema};
+use castordb_core::{ExportFormat, MySqlConfig, PostgresConfig, SqlServerConfig, TableRef};
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
@@ -212,6 +214,7 @@ pub struct App {
     filter: String,
     connection: ConnectionState,
     tables: Vec<TableNode>,
+    keys: Keys,
     /// Never empty: closing the last tab opens a fresh one.
     tabs: Vec<QueryTab>,
     active_tab: usize,
@@ -230,6 +233,17 @@ pub struct App {
     import: Option<ImportWizard>,
     /// What to open once the engine is ready (from the command line).
     startup: Option<Startup>,
+}
+
+/// The connection's foreign keys, loaded once a table preview shows rows.
+#[derive(Default)]
+enum Keys {
+    #[default]
+    Unknown,
+    Loading(QueryId),
+    Ready(Arc<Schema>),
+    /// Not asked again until the tables are refreshed.
+    Failed,
 }
 
 /// A database given on the command line: `castordb file.db` or
@@ -342,6 +356,7 @@ impl App {
             filter: String::new(),
             connection: ConnectionState::Disconnected,
             tables: Vec::new(),
+            keys: Keys::default(),
             tabs: vec![QueryTab::new(1)],
             active_tab: 0,
             pending_close: None,
@@ -1424,6 +1439,7 @@ impl App {
         ) {
             self.files = Default::default();
             self.diagram = None;
+            self.keys = Keys::default();
             for tab in &mut self.tabs {
                 tab.plan = None;
             }
@@ -1440,6 +1456,19 @@ impl App {
                 }
             }
             Event::SchemaLoaded { id, result } => {
+                let requested = matches!(self.keys, Keys::Loading(request) if request == id);
+                if requested || self.diagram.as_ref().is_some_and(|d| d.id == id) {
+                    match &result {
+                        Ok(schema) => self.keys = Keys::Ready(Arc::clone(schema)),
+                        Err(error) if requested => {
+                            self.keys = Keys::Failed;
+                            self.notice = Some(format!(
+                                "Foreign keys unavailable. Refresh the tables to try again. {error}"
+                            ));
+                        }
+                        Err(_) => {}
+                    }
+                }
                 if let Some(diagram) = self.diagram.as_mut().filter(|d| d.id == id) {
                     diagram.loaded(result);
                 }
@@ -1507,6 +1536,10 @@ impl App {
                 // Columns may have changed too, so nodes start collapsed again.
                 self.notice = Some(format!("{} objects", tables.len()));
                 self.tables = tables.into_iter().map(TableNode::new).collect();
+                self.keys = Keys::default();
+                if self.tabs.iter().any(|tab| tab.preview_of.is_some()) {
+                    self.load_keys();
+                }
             }
             Event::TablesFailed(error) => {
                 self.notice = Some(format!("Could not list tables: {error}"));
@@ -1546,6 +1579,9 @@ impl App {
             Event::Page { id, page } => {
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.on_page(page);
+                    if tab.preview_of.is_some() {
+                        self.load_keys();
+                    }
                 }
             }
             Event::QueryFailed { id, error } => {
@@ -1701,19 +1737,67 @@ impl App {
                 self.tabs.len() - 1
             }
         };
-        let select = self.select_tab(target);
         let kind = match self.connection {
             ConnectionState::Connected { kind, .. } => kind,
             _ => castordb_core::DriverKind::Sqlite,
         };
+        let sql = table.preview_sql_for(kind);
+        self.show_preview(target, table, sql, Filters::default())
+    }
+
+    /// Opens the table a foreign key points to in a new tab, showing only that row.
+    fn open_reference(&mut self, reference: Reference) -> Task<Message> {
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            return Task::none();
+        };
+        let view = Browse {
+            key: reference.key,
+            ..Browse::default()
+        };
+        let sql = match view.sql(&reference.table, kind, &[]) {
+            Ok(sql) => sql,
+            Err(error) => {
+                self.notice = Some(error.into());
+                return Task::none();
+            }
+        };
+        self.tabs.push(QueryTab::new(self.next_tab_number));
+        self.next_tab_number += 1;
+        let filters = Filters {
+            open: true,
+            draft: view.clone(),
+            active: view,
+            ..Filters::default()
+        };
+        self.show_preview(self.tabs.len() - 1, reference.table, sql, filters)
+    }
+
+    fn show_preview(
+        &mut self,
+        target: usize,
+        table: TableRef,
+        sql: String,
+        filters: Filters,
+    ) -> Task<Message> {
+        let select = self.select_tab(target);
         let tab = self.tab_mut();
         tab.title = table.display_name();
-        let table_sql = table.preview_sql_for(kind);
-        tab.editor = text_editor::Content::with_text(&table_sql);
+        tab.editor = text_editor::Content::with_text(&sql);
         tab.preview_of = Some(table);
-        tab.filters = Filters::default();
-        let run = self.dispatch(table_sql);
+        tab.filters = filters;
+        let run = self.dispatch(sql);
         Task::batch([select, run])
+    }
+
+    /// Asks for the foreign keys in the background, once per connection.
+    fn load_keys(&mut self) {
+        if matches!(self.keys, Keys::Unknown) {
+            let id = self.next_query_id;
+            self.next_query_id += 1;
+            if self.send(Request::LoadSchema { id }) {
+                self.keys = Keys::Loading(id);
+            }
+        }
     }
 
     fn select_tab(&mut self, index: usize) -> Task<Message> {
@@ -2506,8 +2590,19 @@ impl App {
 
     fn grid_action(&mut self, action: crate::grid::GridAction) -> Task<Message> {
         use crate::grid::GridAction;
-        let grid = &mut self.tab_mut().grid;
+        // `active_tab` is kept in range by every tab operation.
+        let tab = &mut self.tabs[self.active_tab];
+        let grid = &mut tab.grid;
         match action {
+            GridAction::Menu(_) => {
+                let task = grid.apply(action);
+                grid.find_references(match (&self.keys, &tab.preview_of) {
+                    (Keys::Ready(schema), Some(table)) => Some((schema, table)),
+                    _ => None,
+                });
+                task
+            }
+            GridAction::Follow(reference) => self.open_reference(reference),
             GridAction::Choose(message) => {
                 grid.close_menu();
                 self.update(*message)
@@ -3501,6 +3596,129 @@ mod tests {
             app.tab().grid.column_profile().map(|profile| profile.name),
             Some("name".to_owned())
         );
+    }
+
+    /// `sales.orders` (id, shop, region) with a composite key to `crm.shops` (id, region).
+    fn orders_preview() -> App {
+        use castordb_core::schema::{Endpoint, Entity, Link};
+        use castordb_core::{ColumnInfo, ColumnMeta, DriverKind, Page, Value};
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::Engine(Event::Connected {
+            kind: DriverKind::Postgres,
+            label: "shop".into(),
+            tables: vec![],
+        }));
+        let table = |schema: &str, name: &str| TableRef {
+            schema: Some(schema.into()),
+            name: name.into(),
+        };
+        let entity = |table, names: &[&str]| Entity {
+            table,
+            columns: names
+                .iter()
+                .map(|&name| ColumnInfo {
+                    name: name.into(),
+                    data_type: "integer".into(),
+                    nullable: true,
+                    primary_key: false,
+                })
+                .collect(),
+        };
+        let link = |from, to| Link {
+            from: Endpoint {
+                table: 0,
+                column: from,
+            },
+            to: Endpoint { table: 1, column: to },
+        };
+        let tab = app.tab_mut();
+        tab.preview_of = Some(table("sales", "orders"));
+        let _ = tab.start(7);
+        tab.on_page(Arc::new(Page {
+            columns: ["id", "shop", "region"]
+                .map(|name| ColumnMeta {
+                    name: name.into(),
+                    type_name: "integer".into(),
+                })
+                .to_vec()
+                .into(),
+            rows: vec![
+                vec![Value::Int(1), Value::Int(4), Value::Int(9)],
+                vec![Value::Int(2), Value::Int(4), Value::Null],
+            ],
+            done: true,
+            rows_affected: None,
+        }));
+        app.keys = Keys::Loading(8);
+        assert!(menu_references(&mut app, 0, 1).is_empty());
+        let schema = Arc::new(Schema {
+            tables: vec![
+                entity(table("sales", "orders"), &["id", "shop", "region"]),
+                entity(table("crm", "shops"), &["id", "region"]),
+            ],
+            links: vec![link(1, 0), link(2, 1)],
+            keys: vec![vec![link(1, 0), link(2, 1)]],
+        });
+        for id in [6, 8] {
+            // An answer to another request is ignored.
+            assert!(matches!(app.keys, Keys::Loading(8)));
+            let _ = app.update(Message::Engine(Event::SchemaLoaded {
+                id,
+                result: Ok(Arc::clone(&schema)),
+            }));
+        }
+        app
+    }
+
+    fn menu_references(app: &mut App, position: usize, column: usize) -> Vec<Reference> {
+        use crate::grid::{GridAction, MenuTarget};
+        let target = MenuTarget::Cell { position, column };
+        let _ = app.update(Message::Grid(GridAction::Target(target)));
+        let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::ORIGIN)));
+        app.tab().grid.references().to_vec()
+    }
+
+    #[test]
+    fn a_foreign_key_opens_its_row_in_a_new_filtered_tab() {
+        use crate::grid::GridAction;
+        let mut app = orders_preview();
+        assert!(menu_references(&mut app, 0, 0).is_empty());
+        let found = menu_references(&mut app, 0, 2);
+        assert_eq!(found.len(), 1);
+        let follow = Message::Grid(GridAction::Follow(found[0].clone()));
+        let _ = app.update(Message::Grid(GridAction::Choose(Box::new(follow))));
+        assert!(!app.tabs[0].grid.menu_open());
+        assert_eq!(app.active_tab, 1);
+        let tab = app.tab_mut();
+        assert_eq!(tab.title, "crm.shops");
+        assert!(tab.filters.open);
+        let filtered = "SELECT * FROM \"crm\".\"shops\"\nWHERE \"id\" = 4\n  AND \"region\" = 9";
+        assert!(tab.editor.text().starts_with(filtered), "{}", tab.editor.text());
+        // Sorting keeps the row filter; Clear goes back to the whole table.
+        let columns = app.tabs[0].grid.columns().clone();
+        app.tab_mut().filters.columns = columns;
+        let _ = app.update(Message::Filter(Action::Sort(0)));
+        let text = app.tab().editor.text();
+        assert!(text.starts_with(filtered) && text.contains("ORDER BY"), "{text}");
+        let _ = app.update(Message::Filter(Action::Clear));
+        assert!(!app.tab().editor.text().contains("WHERE"));
+    }
+
+    #[test]
+    fn null_keys_free_queries_and_closed_connections_open_nothing() {
+        let mut app = orders_preview();
+        // One NULL part disables the entry, whichever part was clicked.
+        for column in [1, 2] {
+            let found = menu_references(&mut app, 1, column);
+            assert!(found.len() == 1 && found[0].is_null());
+        }
+        // The same rows from a free query are not known to belong to the table.
+        let table = app.tab_mut().preview_of.take();
+        assert!(menu_references(&mut app, 0, 1).is_empty());
+        app.tab_mut().preview_of = table;
+        assert_eq!(menu_references(&mut app, 0, 1).len(), 1);
+        let _ = app.update(Message::Engine(Event::Disconnected));
+        assert!(menu_references(&mut app, 0, 1).is_empty());
     }
 
     #[test]

@@ -67,7 +67,7 @@ async fn memory_catalog_plans_and_edits() -> Result<(), DbError> {
     let schema = db.schema().await?;
     assert_eq!(schema.tables.len(), 2);
     assert_eq!(schema.links.len(), 1);
-    Ok(())
+    common::exercise_references(db, Some("main".into()), Some("main".into())).await
 }
 
 #[tokio::test]

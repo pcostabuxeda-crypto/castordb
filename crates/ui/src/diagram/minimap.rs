@@ -212,6 +212,7 @@ mod tests {
                     },
                 })
                 .collect(),
+            keys: vec![],
         })
     }
 

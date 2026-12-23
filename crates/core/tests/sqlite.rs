@@ -93,6 +93,25 @@ async fn diagram_pairs_implicit_composite_keys_and_skips_views() {
 }
 
 #[tokio::test]
+async fn foreign_keys_lead_to_their_rows() -> Result<(), DbError> {
+    let fx = fixture().await;
+    common::exercise_references(fx.driver.as_ref(), None, None).await?;
+    // A key with more columns than its parent's primary key is broken, so it is not followed.
+    let sql = "CREATE TABLE broken (a INT, b INT, FOREIGN KEY (a, b) REFERENCES people);";
+    let mut cursor = fx.driver.execute(sql.into(), QueryOptions::new(100));
+    cursor.next_page().await?;
+    let schema = fx.driver.schema().await?;
+    let broken = TableRef {
+        schema: None,
+        name: "broken".into(),
+    };
+    assert!(schema
+        .references(&broken, "a", |_| Some(Value::Int(1)))
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn transactional_grid_edits() {
     let fx = fixture().await;
     common::exercise_edits(fx.driver.as_ref(), None).await;
@@ -209,6 +228,7 @@ async fn browse_filters_the_whole_table_before_paging() {
             column: 0,
             descending: true,
         }),
+        ..Browse::default()
     };
     let query = |v: &Browse| {
         fx.driver.execute(

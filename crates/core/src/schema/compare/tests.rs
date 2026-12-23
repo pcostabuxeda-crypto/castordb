@@ -58,7 +58,7 @@ fn changes_to_type_nullability_and_key_membership_are_independent() {
             table: table("orders"),
             columns: cols,
         }],
-        links: vec![],
+        ..Schema::default()
     };
     let a = schema(vec![field("id"), field("count"), field("number")]);
     let b = schema(vec![
@@ -96,8 +96,15 @@ fn reference_pairs_are_resolved_by_name_across_snapshots() {
             b.column(table(name), field("id"));
             b.column(table(name), field("region"));
         }
-        b.link(table("orders"), "id".into(), table(target), "id".into());
         b.link(
+            "id".into(),
+            table("orders"),
+            "id".into(),
+            table(target),
+            "id".into(),
+        );
+        b.link(
+            "region".into(),
             table("orders"),
             "region".into(),
             table("customers"),

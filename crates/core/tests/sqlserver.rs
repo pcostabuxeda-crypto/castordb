@@ -258,6 +258,7 @@ async fn browse_uses_typed_predicates_and_literal_search() {
             column: 0,
             descending: true,
         }),
+        ..Browse::default()
     };
     let sql = |v: &Browse| v.sql(&people(), DriverKind::SqlServer, &page[0].columns).unwrap();
     let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
@@ -292,6 +293,14 @@ async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbEr
     let pages = run_all(&driver, "SELECT COUNT(*) FROM people", 10).await?;
     assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
     Ok(())
+}
+
+#[tokio::test]
+async fn foreign_keys_lead_to_their_rows() -> Result<(), DbError> {
+    let Some(url) = mssql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_references").await;
+    run_all(&driver, "CREATE SCHEMA geo", 10).await?;
+    common::exercise_references(driver.as_ref(), Some("dbo".into()), Some("geo".into())).await
 }
 
 #[tokio::test]

@@ -15,7 +15,8 @@ mod stats;
 use std::sync::Arc;
 
 use castordb_core::browse::{Browse, Sort};
-use castordb_core::{ColumnMeta, Page, Row as DataRow};
+use castordb_core::schema::{Reference, Schema};
+use castordb_core::{ColumnMeta, Page, Row as DataRow, TableRef};
 use iced::alignment::Vertical;
 use iced::font::{Style, Weight};
 use iced::widget::operation::scroll_to;
@@ -230,6 +231,8 @@ pub enum GridAction {
         headers: bool,
     },
     Profile,
+    /// Opens the row a foreign key value points to.
+    Follow(Reference),
 }
 
 impl From<GridAction> for Message {
@@ -270,6 +273,8 @@ pub struct ResultGrid {
     drag: Option<(usize, usize)>,
     target: Option<MenuTarget>,
     menu: Option<(MenuTarget, Point)>,
+    /// Where the foreign keys of the cell under the open menu lead.
+    references: Vec<Reference>,
 }
 
 /// What Ctrl/Cmd+C copies.
@@ -308,6 +313,7 @@ impl Default for ResultGrid {
             drag: None,
             target: None,
             menu: None,
+            references: Vec::new(),
         }
     }
 }
@@ -613,7 +619,7 @@ impl ResultGrid {
     }
 
     /// Grid interactions that need nothing from the rest of the app. The app
-    /// handles `Choose`, `Copy`, `HeaderRelease` and `Profile` itself.
+    /// handles `Choose`, `Copy`, `HeaderRelease`, `Follow` and `Profile` itself.
     pub fn apply(&mut self, action: GridAction) -> Task<Message> {
         match action {
             GridAction::Pressed(modifiers) => self.modifiers = modifiers,
@@ -654,6 +660,7 @@ impl ResultGrid {
             | GridAction::Choose(_)
             | GridAction::Copy { .. }
             | GridAction::HeaderRelease
+            | GridAction::Follow(_)
             | GridAction::Profile => {}
         }
         Task::none()
@@ -665,6 +672,27 @@ impl ResultGrid {
         self.anchor = None;
         self.refresh_single_stats();
         self.menu = None;
+    }
+
+    /// Looks up the foreign keys of the cell under the open menu. `source` is the
+    /// table whose rows the grid shows, or `None` for the result of a free query.
+    pub fn find_references(&mut self, source: Option<(&Schema, &TableRef)>) {
+        self.references = match (source, self.menu) {
+            (Some((schema, table)), Some((MenuTarget::Cell { position, column }, _)))
+                if position < self.visible_count() && column < self.columns.len() =>
+            {
+                let row = &self.rows[self.source_index(position)];
+                schema.references(table, &self.columns[column].name, |name| {
+                    let index = self.columns.iter().position(|meta| meta.name == name)?;
+                    row.get(index).cloned()
+                })
+            }
+            _ => Vec::new(),
+        };
+    }
+
+    pub fn references(&self) -> &[Reference] {
+        &self.references
     }
 
     pub fn menu_open(&self) -> bool {
