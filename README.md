@@ -477,6 +477,7 @@ Press **Ctrl+Space** to request suggestions, use **↑** and **↓** to navigate
 **Tab** or **Enter** to insert, and **Esc** to dismiss. Suggestions use schema
 metadata without executing the SQL in the editor.
 
+The next release also completes CTEs; to try it now, build the `develop` branch.
 In a `WITH` query, try typing `i.` after `SELECT` in the last line below to see
 [the columns of a common table expression](docs/assets/workspace-cte-completion.png).
 The editor suggests CTE names after `FROM` and `JOIN`. It reads declared column
