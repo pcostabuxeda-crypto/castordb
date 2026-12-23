@@ -184,6 +184,17 @@ Version 0.5.0 does not support SSH agents or jump chains, advanced SSL certifica
 4. Choose **Open in SQL editor** to review the generated query in a new tab. It starts with
    a 1,000-row limit. Edit the SQL or click **Run** when ready.
 
+**Combine files.** Tick two or more files of the same format and choose **Combine**.
+CastorDB lines up their columns by name with DuckDB's `union_by_name`, so column order can
+differ and a column missing from a file shows NULL for its rows. **Differences between files**
+lists those columns and the ones with different types, with the type DuckDB reads them as.
+Types that cannot be mixed, such as a number and a nested Parquet struct, stop the preview and
+name the column. Tick **Add a column with the source file name** to add `source_file`: it holds
+the full path when two files share a name, and becomes `source_file_2` if the data already has
+that column. The preview takes rows from the first 10 files.
+
+![Two CSV files combined by column name, with their differences and source file column](docs/assets/workspace-files-combined.png)
+
 The file list stays in the current workspace until disconnect. Removing a file from the list
 leaves it on disk. Preview and analysis queries stay out of query history. Queries you run in
 the editor follow your normal history settings and may include local paths.
