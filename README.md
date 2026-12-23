@@ -477,6 +477,21 @@ Press **Ctrl+Space** to request suggestions, use **↑** and **↓** to navigate
 **Tab** or **Enter** to insert, and **Esc** to dismiss. Suggestions use schema
 metadata without executing the SQL in the editor.
 
+In a `WITH` query, try typing `i.` after `SELECT` in the last line below to see
+[the columns of a common table expression](docs/assets/workspace-cte-completion.png).
+The editor suggests CTE names after `FROM` and `JOIN`. It reads declared column
+lists, simple column references and `AS` aliases. Give expressions an alias to
+include them in suggestions. The editor does not expand `SELECT *` inside a CTE.
+
+```sql
+WITH inventory AS (
+    SELECT category, SUM(stock) AS units
+    FROM products
+    GROUP BY category
+)
+SELECT i.units FROM inventory AS i;
+```
+
 To edit a block of SQL, select any part of the lines or leave the cursor on a single
 line. Search for [line commands](docs/assets/workspace-line-actions.png) in the palette
 to comment, move or duplicate them. Each command is one undo step. A selection that

@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- Complete common table expressions (CTEs) in the SQL editor. Type a CTE name
+  after `FROM` or `JOIN`, or type its alias and a dot to see declared columns,
+  simple column references and `AS` aliases without executing the query.
 
 ## [0.5.0] - 2026-12-22
 
