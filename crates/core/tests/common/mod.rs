@@ -249,3 +249,31 @@ fn check_parquet(path: &std::path::Path) {
         .as_string::<i32>();
     assert_eq!(formula.value(1), "@sum");
 }
+
+/// Runs a query with parameters of each type and checks that the values come
+/// back intact, whatever they contain.
+pub async fn parameters_keep_values(driver: &dyn DatabaseDriver) {
+    use castordb_core::params::{bind, Param};
+    let hostile = r#"O'Neil\'; DROP TABLE t; -- "☕" :id"#;
+    let params = [
+        ("text", Param::Text(hostile.into())),
+        ("id", Param::Number("-7".into())),
+        ("digits", Param::Text("42".into())),
+        ("none", Param::Null),
+    ]
+    .map(|(name, value)| (name.to_owned(), value))
+    .into();
+    // Text converts to the type it is compared with, as in the grid's filters.
+    let sql = "SELECT CASE WHEN x.id = :digits THEN 1 ELSE 0 END AS same, 1-:id AS n, :text AS body, \
+               ':text' AS kept, CASE WHEN :none IS NULL THEN 1 ELSE 0 END AS missing -- :other\n\
+               FROM (SELECT CAST(42 AS DECIMAL(9, 0)) AS id) AS x";
+    let sql = bind(driver.kind(), sql, &params).unwrap();
+    let mut cursor = driver.execute(sql.clone(), QueryOptions::new(10));
+    let page = cursor
+        .next_page()
+        .await
+        .unwrap_or_else(|error| panic!("{error}\n{sql}"))
+        .unwrap();
+    let row: Vec<_> = page.rows[0].iter().map(|value| value.to_text()).collect();
+    assert_eq!(row, ["1", "8", hostile, ":text", "1"], "{sql}");
+}
