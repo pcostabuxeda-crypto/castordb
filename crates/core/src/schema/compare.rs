@@ -30,6 +30,47 @@ impl Difference {
     }
 }
 
+/// How many tables or columns were added, removed or changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub added: usize,
+    pub removed: usize,
+    pub changed: usize,
+}
+
+impl Counts {
+    fn count(&mut self, kind: Kind) {
+        match kind {
+            Kind::Added => self.added += 1,
+            Kind::Removed => self.removed += 1,
+            Kind::Changed => self.changed += 1,
+        }
+    }
+}
+
+/// A changed table exists on both sides and has at least one column difference.
+/// Columns inside added or removed tables are not counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub tables: Counts,
+    pub columns: Counts,
+}
+
+pub fn summarize<'a>(differences: impl IntoIterator<Item = &'a Difference>) -> Summary {
+    let mut summary = Summary::default();
+    let mut changed = BTreeSet::new();
+    for d in differences {
+        if d.column.is_none() {
+            summary.tables.count(d.kind());
+        } else {
+            summary.columns.count(d.kind());
+            changed.insert(&d.table);
+        }
+    }
+    summary.tables.changed = changed.len();
+    summary
+}
+
 struct Field<'a> {
     info: &'a ColumnInfo,
     references: BTreeSet<String>,

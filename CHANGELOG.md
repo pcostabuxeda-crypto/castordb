@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Summarize a schema comparison with counts of added, removed and changed tables
+  and columns. **Export Markdown** saves all differences as a readable report, and
+  **Export filtered** saves only those that match the search and category. The JSON
+  export is unchanged.
+- The core API adds `Counts`, `Summary` and `summarize` to `schema::compare`.
 - Complete common table expressions (CTEs) in the SQL editor. Type a CTE name
   after `FROM` or `JOIN`, or type its alias and a dot to see declared columns,
   simple column references and `AS` aliases without executing the query.

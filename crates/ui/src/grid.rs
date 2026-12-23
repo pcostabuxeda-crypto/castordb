@@ -162,7 +162,7 @@ fn csv_text(value: &str) -> String {
 
 /// Escapes a table cell: pipes and Markdown markup get a backslash (so text
 /// can never look like the `*NULL*` marker) and line breaks become `<br>`.
-fn markdown_text(value: &str) -> String {
+pub(crate) fn markdown_text(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.replace("\r\n", "\n").chars() {
         match c {

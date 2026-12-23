@@ -44,6 +44,20 @@ fn directional_changes_are_stable_across_order_and_sqlite_case() {
         [Kind::Added, Kind::Removed, Kind::Removed, Kind::Added]
     );
     assert_eq!(changes[0].table, "New");
+    // The whole tables do not add their columns; `things` counts once for two columns.
+    let one = Counts {
+        added: 1,
+        removed: 1,
+        changed: 0,
+    };
+    assert_eq!(
+        summarize(&changes),
+        Summary {
+            tables: Counts { changed: 1, ..one },
+            columns: one,
+        }
+    );
+    assert_eq!(summarize(&[]), Summary::default());
     assert_eq!(changes[2].column.as_deref(), Some("color"));
     for (x, y) in changes.iter().zip(diff(&b, &a)) {
         assert_eq!(x.before, y.after);
