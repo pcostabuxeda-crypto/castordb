@@ -14,6 +14,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   **Export filtered** saves only those that match the search and category. The JSON
   export is unchanged.
 - The core API adds `Counts`, `Summary` and `summarize` to `schema::compare`.
+- Combine CSV, Parquet or JSON files of one format in the DuckDB data file
+  explorer. Tick the files and choose **Combine** to line up their columns by
+  name with `union_by_name`, preview rows from several of them and open the SQL in
+  a new tab. An optional column holds the source file name. The explorer lists
+  columns that are missing or have another type in some files, and explains why
+  files cannot be combined.
 - Complete common table expressions (CTEs) in the SQL editor. Type a CTE name
   after `FROM` or `JOIN`, or type its alias and a dot to see declared columns,
   simple column references and `AS` aliases without executing the query.
