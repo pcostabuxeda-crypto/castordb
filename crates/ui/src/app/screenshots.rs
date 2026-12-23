@@ -6,7 +6,7 @@ use iced::advanced::{
     clipboard, layout, renderer, renderer::Headless, widget::Tree, Layout, Renderer as _, Shell,
 };
 use iced::{mouse, Font, Pixels, Rectangle, Renderer, Size};
-use resvg::tiny_skia::{IntSize, Pixmap};
+use resvg::tiny_skia::{IntSize, Mask, Pixmap};
 use std::time::Duration;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -411,6 +411,67 @@ ORDER BY o.id;",
     assert_eq!((profile.rows, profile.nulls), (PAGE_SIZE, PAGE_SIZE / 5));
     app.notice = None;
     capture(&app, &mut renderer, "profile")
+}
+
+/// Hovering a menu button repaints only that button. tiny-skia ignores the repainted
+/// region when it draws a shadow, so shadows pile up until the window turns black.
+#[tokio::test]
+async fn partial_repaints_leave_the_rest_of_the_grid_menu_alone() -> Result<()> {
+    use crate::grid::{GridAction, MenuTarget};
+    use iced::advanced::graphics::Viewport;
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(&mut app, "SELECT * FROM products;");
+    receive(&mut app, &mut events).await?;
+    let target = MenuTarget::Cell {
+        position: 0,
+        column: 1,
+    };
+    let _ = app.update(Message::Grid(GridAction::Target(target)));
+    let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::new(300.0, 20.0))));
+    assert!(app.tab().grid.menu_open());
+
+    draw(app.view(), &mut renderer, "grid-menu")?;
+    let Renderer::Secondary(renderer) = &mut renderer else {
+        return Err("Expected the software renderer".into());
+    };
+    let (width, height) = (1280, 820);
+    let viewport = Viewport::with_physical_size(Size::new(width, height), 1.0);
+    let mut pixels = Pixmap::new(width, height).ok_or("Invalid size")?;
+    let mut mask = Mask::new(width, height).ok_or("Invalid size")?;
+    let mut paint = |pixels: &mut Pixmap, region| {
+        renderer.draw(&mut pixels.as_mut(), &mut mask, &viewport, &[region], ui::BASE);
+    };
+    paint(&mut pixels, Rectangle::with_size(Size::new(1280.0, 820.0)));
+    for tile in 0..8 {
+        let (x, y) = (tile % 4 * 320, tile / 4 * 410);
+        let before = pixels.clone();
+        let region = Rectangle::new(iced::Point::new(x as f32, y as f32), Size::new(320.0, 410.0));
+        paint(&mut pixels, region);
+        let changed = before
+            .pixels()
+            .iter()
+            .zip(pixels.pixels())
+            .enumerate()
+            .filter(|(i, (a, b))| {
+                let (px, py) = (*i as u32 % width, *i as u32 / width);
+                let inside = (x..x + 320).contains(&px) && (y..y + 410).contains(&py);
+                a != b && !inside
+            })
+            .count();
+        assert_eq!(changed, 0, "pixels changed outside the region at {x}, {y}");
+    }
+    Ok(())
 }
 
 #[tokio::test]
