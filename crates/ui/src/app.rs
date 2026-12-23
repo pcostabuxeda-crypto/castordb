@@ -397,6 +397,11 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // The result belongs to the original selection, even after a tab switch.
+        // A redraw must not dismiss a popup or disturb the current tab.
+        if matches!(message, Message::Grid(crate::grid::GridAction::StatsReady)) {
+            return Task::none();
+        }
         // In selection keeps its block on the same text through edits made
         // outside the find bar (typing, undo, redo, line actions, formatting).
         let edits = matches!(
@@ -2526,11 +2531,11 @@ impl App {
                 Task::batch([open, grid.profile(true)])
             }
             GridAction::Click { .. } => {
-                let _ = grid.apply(action);
+                let task = grid.apply(action);
                 if grid.inspecting() {
-                    crate::inspector::Inspector::scroll_top()
+                    Task::batch([task, crate::inspector::Inspector::scroll_top()])
                 } else {
-                    Task::none()
+                    task
                 }
             }
             GridAction::PinnedScrolled(_) => {

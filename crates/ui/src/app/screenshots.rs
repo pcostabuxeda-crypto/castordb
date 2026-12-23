@@ -461,6 +461,8 @@ ORDER BY o.id;",
     click(&mut app, keyboard::Modifiers::SHIFT, 4, 7);
     click(&mut app, keyboard::Modifiers::COMMAND, 6, 2);
     assert_eq!(app.tab().grid.selected_cell_count(), 13);
+    app.notice = None;
+    capture(&app, &mut renderer, "selection-stats")?;
     let target = MenuTarget::Cell {
         position: 3,
         column: 4,
