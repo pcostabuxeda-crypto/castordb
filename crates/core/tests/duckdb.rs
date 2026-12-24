@@ -304,3 +304,14 @@ async fn query_parameters_keep_their_values() -> Result<(), DbError> {
     common::parameters_keep_values(connect(&config(":memory:")).await?.as_ref()).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn structure_can_be_run_again() -> Result<(), DbError> {
+    let config = ConnectionConfig::DuckDb {
+        path: ":memory:".into(),
+    };
+    let driver = connect(&config).await?;
+    let structure = common::exercise_structure(driver.as_ref(), Some("main".into()), "", None).await?;
+    assert!(!structure.rebuilt);
+    Ok(())
+}

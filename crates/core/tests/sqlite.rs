@@ -711,3 +711,21 @@ async fn large_excel_and_parquet_exports_hold_every_row() {
 async fn query_parameters_keep_their_values() {
     common::parameters_keep_values(fixture().await.driver.as_ref()).await;
 }
+
+#[tokio::test]
+async fn structure_can_be_run_again() -> Result<(), DbError> {
+    let fx = fixture().await;
+    let structure = common::exercise_structure(
+        fx.driver.as_ref(),
+        None,
+        "",
+        Some((
+            "CREATE TRIGGER st_log AFTER UPDATE OF name ON {s} BEGIN SELECT 1; SELECT 2; END",
+            "AFTER UPDATE OF name",
+        )),
+    )
+    .await?;
+    assert!(!structure.rebuilt);
+    assert!(structure.sql.contains("DEFAULT 'it''s'"), "{}", structure.sql);
+    Ok(())
+}

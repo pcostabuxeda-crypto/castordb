@@ -48,6 +48,7 @@ use crate::profiles::{self, Profile, ProfileStore, Secret};
 use crate::query_tab::QueryTab;
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
+use crate::structure;
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
@@ -59,6 +60,7 @@ pub enum Message {
     DataFiles(data_files::Action),
     Palette(palette::Action),
     Diagram(diagram::Action),
+    Structure(structure::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
     EngineReady(EngineHandle),
@@ -203,6 +205,7 @@ pub struct App {
     palette: Option<palette::Palette>,
     snippets: Option<snippets::Library>,
     diagram: Option<Diagram>,
+    structure: Option<structure::View>,
     files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
@@ -343,6 +346,7 @@ impl App {
             palette: None,
             snippets: None,
             diagram: None,
+            structure: None,
             files: Default::default(),
             editing: None,
             pending_edit: None,
@@ -579,17 +583,22 @@ impl App {
                 _ => return Task::none(),
             }
         }
-        if self.diagram.is_some() {
+        if self.diagram.is_some() || self.structure.is_some() {
             match message {
-                Message::Cancel | Message::Diagram(diagram::Action::Close) => {
+                Message::Cancel
+                | Message::Diagram(diagram::Action::Close)
+                | Message::Structure(structure::Action::Close) => {
                     self.diagram = None;
+                    self.structure = None;
                     return self.tab().grid.restore_scroll();
                 }
                 Message::CloseWindow(id) => {
                     self.diagram = None;
+                    self.structure = None;
                     return self.request_close_all(CloseTarget::Window(id));
                 }
                 Message::Diagram(_)
+                | Message::Structure(_)
                 | Message::ChartSaved(_)
                 | Message::Engine(_)
                 | Message::FileSaved { .. }
@@ -665,6 +674,22 @@ impl App {
                 }
                 Task::none()
             }
+            Message::Structure(structure::Action::Open(table)) => {
+                if matches!(self.connection, ConnectionState::Connected { .. }) && self.import.is_none() {
+                    let id = self.next_query_id;
+                    self.next_query_id += 1;
+                    let view = structure::View::loading(id, &table);
+                    if self.send(Request::LoadStructure { id, table }) {
+                        self.pending_edit = None;
+                        self.structure = Some(view);
+                    }
+                }
+                Task::none()
+            }
+            Message::Structure(action) => self
+                .structure
+                .as_mut()
+                .map_or_else(Task::none, |view| view.update(action)),
             Message::Diagram(action) => self
                 .diagram
                 .as_mut()
@@ -1455,6 +1480,7 @@ impl App {
         ) {
             self.files = Default::default();
             self.diagram = None;
+            self.structure = None;
             self.keys = Keys::default();
             for tab in &mut self.tabs {
                 tab.plan = None;
@@ -1487,6 +1513,11 @@ impl App {
                 }
                 if let Some(diagram) = self.diagram.as_mut().filter(|d| d.id == id) {
                     diagram.loaded(result);
+                }
+            }
+            Event::StructureLoaded { id, result } => {
+                if let Some(view) = self.structure.as_mut().filter(|view| view.id == id) {
+                    view.loaded(result);
                 }
             }
             Event::EditsApplied { id, result } => {
@@ -2731,6 +2762,9 @@ impl App {
         }
         if let Some(diagram) = &self.diagram {
             return diagram.view();
+        }
+        if let Some(structure) = &self.structure {
+            return structure.view();
         }
         if let Some(editing) = &self.editing {
             return editing.view(&self.tab().grid);
