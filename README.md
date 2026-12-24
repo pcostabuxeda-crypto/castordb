@@ -500,6 +500,12 @@ Search by table or column name, or select a change category. **Export JSON**
 saves all differences, including those hidden by filters. The report includes
 database names and schema metadata. Review it before sharing.
 
+The next release adds a summary and Markdown reports; to try them now, build the
+`develop` branch. The summary counts added, removed and changed tables and columns.
+A changed table has column differences. Columns inside added or removed tables are
+not counted. **Export Markdown** saves all differences. Search or pick a category to
+show **Export filtered**, which saves only the matches, also as Markdown.
+
 The comparison only reads metadata visible to each connection. Permissions
 can affect the results. It checks tables, columns, declared types, nullability,
 primary key membership and visible foreign key column pairs. It skips data,
