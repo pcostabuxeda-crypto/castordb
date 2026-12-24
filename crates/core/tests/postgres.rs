@@ -174,6 +174,42 @@ async fn diagram_distinguishes_cross_schema_and_self_references() {
 }
 
 #[tokio::test]
+async fn foreign_keys_lead_to_their_rows() -> Result<(), DbError> {
+    let Some(url) = pg_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_references").await;
+    run_all(
+        &driver,
+        "DROP SCHEMA IF EXISTS castor_geo CASCADE; CREATE SCHEMA castor_geo;",
+        10,
+    )
+    .await?;
+    common::exercise_references(
+        driver.as_ref(),
+        Some("castor_references".into()),
+        Some("castor_geo".into()),
+    )
+    .await?;
+    // A key to a partitioned table leads to the table, not to each partition.
+    run_all(
+        &driver,
+        "CREATE TABLE castor_geo.parts (id INT PRIMARY KEY) PARTITION BY RANGE (id);
+        CREATE TABLE castor_geo.parts_low PARTITION OF castor_geo.parts FOR VALUES FROM (0) TO (10);
+        CREATE TABLE castor_geo.uses (part INT REFERENCES castor_geo.parts (id));",
+        10,
+    )
+    .await?;
+    let uses = TableRef {
+        schema: Some("castor_geo".into()),
+        name: "uses".into(),
+    };
+    let schema = driver.schema().await?;
+    let found = schema.references(&uses, "part", |_| Some(Value::Int(1)));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].table.name, "parts");
+    Ok(())
+}
+
+#[tokio::test]
 async fn transactional_grid_edits() {
     let url = require_pg!();
     let driver = fixture(&url, "castor_edit").await;
@@ -253,6 +289,7 @@ async fn browse_uses_qualified_names_typed_predicates_and_literal_search() {
             column: 0,
             descending: true,
         }),
+        ..Browse::default()
     };
     let sql = |v: &Browse| v.sql(&table, DriverKind::Postgres, &page[0].columns).unwrap();
     let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
@@ -622,4 +659,10 @@ async fn csv_import_copies_rows_and_rolls_back_on_error() {
 async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
     let driver = driver(&require_pg!()).await;
     common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, 'Café ☕ 東京' AS name, 2.5::float8 AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, 'second', -1.25, NULL, '@sum' ORDER BY id").await;
+}
+
+#[tokio::test]
+async fn query_parameters_keep_their_values() {
+    let driver = driver(&require_pg!()).await;
+    common::parameters_keep_values(driver.as_ref()).await;
 }

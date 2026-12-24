@@ -13,6 +13,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is listed once with the column that matches; choosing it centers the table and
   highlights the column. Typing no longer moves the view, and clearing the search
   keeps the zoom and position. Exported SVG files leave the highlight out.
+- Combine CSV, Parquet or JSON files of one format in the DuckDB data file
+  explorer. Tick the files and choose **Combine** to line up their columns by
+  name with `union_by_name`, preview rows from several of them and open the SQL in
+  a new tab. An optional column holds the source file name. The explorer lists
+  columns that are missing or have another type in some files, and explains why
+  files cannot be combined.
+- Complete common table expressions (CTEs) in the SQL editor. Type a CTE name
+  after `FROM` or `JOIN`, or type its alias and a dot to see declared columns,
+  simple column references and `AS` aliases without executing the query.
+- Query parameters. Write `:name` in a query and CastorDB asks for the value
+  before **Run**, **Run all** or **Explain**. Values can be text, numbers or
+  `NULL`, are quoted for each of the five engines and stay filled in until you
+  close the workspace. The editor and query history keep the query as written.
+- Select multiple result cells to see counts, NULLs, sum, average, minimum
+  and maximum without running another query. Overlapping ranges count each
+  cell once, and large selections are summarized in the background.
+- **Open referenced row** in the grid menu of a table. Right-click a foreign key
+  value to open the row it points to in a new tab. Composite keys filter by
+  every column, and keys can lead to another schema. The entry is disabled when
+  the key is NULL, and does not appear in the results of your own queries.
+
+### Fixed
+
+- The grid menu no longer turns black when the pointer moves over the **JSON**,
+  **CSV** and **Markdown** buttons.
+- The Windows app starts on PCs without the Microsoft Visual C++ Redistributable.
+  Its runtime is now part of `castordb.exe`.
+
+## [0.5.0] - 2026-12-22
+
+### Added
+
 - **Whole word** and **In selection** options in the editor's find and replace
   bar. Whole word skips matches inside longer names, such as `id` in
   `customer_id`. In selection limits the search to the text selected when the
@@ -235,7 +267,8 @@ First public version. Requires Rust 1.94 or newer to build from source.
   row copy as tab-separated values, streaming CSV export.
 - Status bar with row counts, affected rows and execution time.
 
-[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.1.0...v0.2.0

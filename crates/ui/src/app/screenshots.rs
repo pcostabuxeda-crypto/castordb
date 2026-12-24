@@ -6,7 +6,7 @@ use iced::advanced::{
     clipboard, layout, renderer, renderer::Headless, widget::Tree, Layout, Renderer as _, Shell,
 };
 use iced::{mouse, Font, Pixels, Rectangle, Renderer, Size};
-use resvg::tiny_skia::{IntSize, Pixmap};
+use resvg::tiny_skia::{IntSize, Mask, Pixmap};
 use std::time::Duration;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -53,7 +53,18 @@ fn draw<M>(mut view: Element<'_, M>, renderer: &mut Renderer, name: &str) -> Res
     Ok(())
 }
 
+/// Delivers the next event. Foreign keys load in the background after a table
+/// preview, so their event does not count as the one a capture waits for.
 async fn receive(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Result<()> {
+    while receive_any(app, events).await? {}
+    Ok(())
+}
+
+/// Returns whether the event was the foreign keys.
+async fn receive_any(
+    app: &mut App,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+) -> Result<bool> {
     let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
         .await?
         .ok_or("Sample engine closed")?;
@@ -69,8 +80,9 @@ async fn receive(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceive
         } => return Err(error.clone().into()),
         _ => {}
     }
+    let keys = matches!((&event, &app.keys), (Event::SchemaLoaded { id, .. }, Keys::Loading(k)) if id == k);
     let _ = app.update(Message::Engine(event));
-    Ok(())
+    Ok(keys)
 }
 
 #[tokio::test]
@@ -126,7 +138,17 @@ async fn render_data_files() -> Result<()> {
     for index in [1, 2, 4, 5] {
         let _ = app.update(message(Action::Toggle(index, true)));
     }
-    capture(&app, &mut renderer, "files")
+    capture(&app, &mut renderer, "files")?;
+
+    let _ = app.update(message(Action::Add(vec!["tests/data/orders-april.csv".into()])));
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(message(Action::MarkAll(true)));
+    let _ = app.update(message(Action::Combine));
+    receive(&mut app, &mut events).await?; // Columns of each file
+    receive(&mut app, &mut events).await?; // Combined preview
+    let _ = app.update(message(Action::Origin(true)));
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "files-combined")
 }
 
 #[tokio::test]
@@ -413,6 +435,67 @@ ORDER BY o.id;",
     capture(&app, &mut renderer, "profile")
 }
 
+/// Hovering a menu button repaints only that button. tiny-skia ignores the repainted
+/// region when it draws a shadow, so shadows pile up until the window turns black.
+#[tokio::test]
+async fn partial_repaints_leave_the_rest_of_the_grid_menu_alone() -> Result<()> {
+    use crate::grid::{GridAction, MenuTarget};
+    use iced::advanced::graphics::Viewport;
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(&mut app, "SELECT * FROM products;");
+    receive(&mut app, &mut events).await?;
+    let target = MenuTarget::Cell {
+        position: 0,
+        column: 1,
+    };
+    let _ = app.update(Message::Grid(GridAction::Target(target)));
+    let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::new(300.0, 20.0))));
+    assert!(app.tab().grid.menu_open());
+
+    draw(app.view(), &mut renderer, "grid-menu")?;
+    let Renderer::Secondary(renderer) = &mut renderer else {
+        return Err("Expected the software renderer".into());
+    };
+    let (width, height) = (1280, 820);
+    let viewport = Viewport::with_physical_size(Size::new(width, height), 1.0);
+    let mut pixels = Pixmap::new(width, height).ok_or("Invalid size")?;
+    let mut mask = Mask::new(width, height).ok_or("Invalid size")?;
+    let mut paint = |pixels: &mut Pixmap, region| {
+        renderer.draw(&mut pixels.as_mut(), &mut mask, &viewport, &[region], ui::BASE);
+    };
+    paint(&mut pixels, Rectangle::with_size(Size::new(1280.0, 820.0)));
+    for tile in 0..8 {
+        let (x, y) = (tile % 4 * 320, tile / 4 * 410);
+        let before = pixels.clone();
+        let region = Rectangle::new(iced::Point::new(x as f32, y as f32), Size::new(320.0, 410.0));
+        paint(&mut pixels, region);
+        let changed = before
+            .pixels()
+            .iter()
+            .zip(pixels.pixels())
+            .enumerate()
+            .filter(|(i, (a, b))| {
+                let (px, py) = (*i as u32 % width, *i as u32 / width);
+                let inside = (x..x + 320).contains(&px) && (y..y + 410).contains(&py);
+                a != b && !inside
+            })
+            .count();
+        assert_eq!(changed, 0, "pixels changed outside the region at {x}, {y}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
 async fn render_grid() -> Result<()> {
@@ -461,6 +544,8 @@ ORDER BY o.id;",
     click(&mut app, keyboard::Modifiers::SHIFT, 4, 7);
     click(&mut app, keyboard::Modifiers::COMMAND, 6, 2);
     assert_eq!(app.tab().grid.selected_cell_count(), 13);
+    app.notice = None;
+    capture(&app, &mut renderer, "selection-stats")?;
     let target = MenuTarget::Cell {
         position: 3,
         column: 4,
@@ -470,6 +555,197 @@ ORDER BY o.id;",
     assert!(app.tab().grid.menu_open());
     app.notice = None;
     capture(&app, &mut renderer, "grid")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_foreign_key() -> Result<()> {
+    use crate::grid::{GridAction, MenuTarget};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    let items = app
+        .tables
+        .iter()
+        .position(|node| node.info.table.name == "order_items")
+        .ok_or("Missing order_items table")?;
+    let _ = app.update(Message::OpenTable(items));
+    receive(&mut app, &mut events).await?;
+    assert!(receive_any(&mut app, &mut events).await?);
+    let target = MenuTarget::Cell {
+        position: 3,
+        column: 2,
+    };
+    let _ = app.update(Message::Grid(GridAction::Target(target)));
+    let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::new(330.0, 60.0))));
+    let [reference] = app.tab().grid.references() else {
+        return Err("Expected one foreign key".into());
+    };
+    let reference = reference.clone();
+    app.notice = None;
+    capture(&app, &mut renderer, "foreign-key")?;
+    let _ = app.update(Message::Grid(GridAction::Choose(Box::new(Message::Grid(
+        GridAction::Follow(reference),
+    )))));
+    receive(&mut app, &mut events).await?;
+    assert_eq!(app.tab().title, "products");
+    assert_eq!(app.tab().grid.row_count(), 1);
+    capture(&app, &mut renderer, "foreign-key-row")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_cte_completion() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?;
+    receive(&mut app, &mut events).await?;
+    let sql = "WITH inventory AS (
+    SELECT category, COUNT(*) AS products,
+           SUM(stock) AS units, ROUND(AVG(price), 2) AS avg_price
+    FROM products
+    GROUP BY category
+)
+SELECT i.category, i.
+FROM inventory AS i
+ORDER BY i.units DESC;";
+    let editor = &mut app.tab_mut().editor;
+    *editor = text_editor::Content::with_text(sql);
+    editor.move_to(text_editor::Cursor {
+        position: text_editor::Position {
+            line: 6,
+            column: "SELECT i.category, i.".len(),
+        },
+        selection: None,
+    });
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::ToggleEditor);
+    let _ = app.update(Message::Complete(Completion::Open));
+    let menu = app.tab().completion.as_ref().ok_or("Missing CTE menu")?;
+    assert!(menu.has_items() && menu.pending.is_empty());
+    capture(&app, &mut renderer, "cte-completion")?;
+    let _ = app.update(Message::Complete(Completion::Accept(None)));
+    assert_eq!(app.tab().editor.text(), sql.replace("i.\n", "i.units\n"));
+    assert!(app.tab().query.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_parameters() -> Result<()> {
+    use super::params::{Action, Kind};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(
+        &mut app,
+        "SELECT c.name, o.status, o.ordered_at
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+WHERE c.country = :country
+  AND o.id > :after_order
+  AND (:status IS NULL OR o.status = :status)
+ORDER BY o.id
+LIMIT 50;",
+    );
+    let _ = app.update(Message::Params(Action::Value(0, "Ireland".into())));
+    let _ = app.update(Message::Params(Action::Value(1, "100".into())));
+    let _ = app.update(Message::Params(Action::Kind(2, Kind::Null)));
+    let _ = app.update(Message::Params(Action::Submit));
+    receive(&mut app, &mut events).await?;
+    assert!(!app.tab().grid.rows().is_empty());
+    let _ = app.update(Message::Run(RunScope::All));
+    capture(&app, &mut renderer, "parameters")
+}
+
+#[tokio::test]
+async fn tab_moves_between_parameters_and_never_reaches_the_editor() -> Result<()> {
+    use super::params::{tab, Action};
+    use iced::advanced::widget::operation::Outcome;
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::Engine(Event::Connected {
+        kind: castordb_core::DriverKind::Postgres,
+        label: "sample".into(),
+        tables: vec![],
+    }));
+    let _ = app.update(Message::SelectTab(0));
+    let mut driver = Driver::new(&app, renderer);
+    query(&mut app, "SELECT :a, :b");
+    let size = Size::new(1280.0, 820.0);
+    // The field that receives a typed character after each Tab.
+    let mut typed = |app: &mut App, backwards| {
+        let mut next = Some(tab::<()>(backwards));
+        while let Some(mut operation) = next.take() {
+            let mut view = app.view();
+            driver.tree.diff(view.as_widget());
+            let root = view.as_widget_mut();
+            let limits = layout::Limits::new(Size::ZERO, size);
+            let node = root.layout(&mut driver.tree, &driver.renderer, &limits);
+            root.operate(
+                &mut driver.tree,
+                Layout::new(&node),
+                &driver.renderer,
+                operation.as_mut(),
+            );
+            if let Outcome::Chain(chained) = operation.finish() {
+                next = Some(chained);
+            }
+        }
+        let key = keyboard::Key::Character("x".into());
+        let sent = driver.send(
+            app,
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyX),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::empty(),
+                text: Some("x".into()),
+                repeat: false,
+            }),
+        );
+        match sent.as_slice() {
+            [] => None,
+            [Message::Params(Action::Value(index, _))] => Some(*index),
+            other => panic!("{other:?}"),
+        }
+    };
+    // Past the last field nothing has focus, and the next Tab starts again.
+    let forward: Vec<_> = (0..4).map(|_| typed(&mut app, false)).collect();
+    assert_eq!(forward, [Some(0), Some(1), None, Some(0)]);
+    typed(&mut app, false);
+    assert_eq!(typed(&mut app, true), Some(0));
+    assert_eq!(app.tab().editor.text().trim(), "SELECT :a, :b");
+    Ok(())
 }
 
 #[tokio::test]

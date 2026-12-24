@@ -34,6 +34,7 @@ impl Workspace {
         app.pending_close.is_none()
             && app.pending_edit.is_none()
             && app.pending_run.is_none()
+            && app.prompt.is_none()
             && app.editing.is_none()
             && app.import.is_none()
             && app.palette.is_none()

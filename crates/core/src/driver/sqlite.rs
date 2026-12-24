@@ -169,7 +169,7 @@ impl DatabaseDriver for SqliteDriver {
             r#"
             SELECT t.name, f."from", f."table", COALESCE(f."to", (
                 SELECT p.name FROM pragma_table_info(f."table", 'main') p
-                WHERE p.pk = f.seq + 1))
+                WHERE p.pk = f.seq + 1)), f.id
             FROM main.sqlite_master t CROSS JOIN pragma_foreign_key_list(t.name, 'main') f
             WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_*'
             ORDER BY t.name, f.id, f.seq"#,
@@ -178,14 +178,14 @@ impl DatabaseDriver for SqliteDriver {
         .await?;
         tx.commit().await?;
         for row in links {
-            if let Some(target) = row.try_get_unchecked::<Option<String>, _>(3)? {
-                builder.link(
-                    table(row.try_get_unchecked(0)?),
-                    row.try_get_unchecked(1)?,
-                    table(row.try_get_unchecked(2)?),
-                    target,
-                );
-            }
+            builder.link(
+                row.try_get_unchecked::<i64, _>(4)?.to_string(),
+                table(row.try_get_unchecked(0)?),
+                row.try_get_unchecked(1)?,
+                table(row.try_get_unchecked(2)?),
+                // Without a matching key column the pair, and so its key, is dropped.
+                row.try_get_unchecked::<Option<String>, _>(3)?.unwrap_or_default(),
+            );
         }
         Ok(builder.finish())
     }

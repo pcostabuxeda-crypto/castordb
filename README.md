@@ -25,24 +25,26 @@
   &nbsp;
   <a href="https://castordb.dev">castordb.dev</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.4.0">v0.4.0 release notes</a>
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.5.0">v0.5.0 release notes</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">MIT license</a>
 </p>
 
 ## Download
 
-**CastorDB v0.4.0** is an early desktop release. Try the sample database first. SQL runs
+**CastorDB v0.5.0** is an early desktop release. Try the sample database first. SQL runs
 against the connected database and can change or delete data.
 
 | Download | Start CastorDB |
 | --- | --- |
-| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
-| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
-| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/castordb-v0.4.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
+| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
+| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
+| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
+On Windows, if the app reports a missing `MSVCP140.dll` or `VCRUNTIME140.dll`, install the
+[Microsoft Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe).
 On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.4.0/SHA256SUMS).
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
 
@@ -100,14 +102,14 @@ memory on the same machine.
 | Built with | Rust, Iced | Java, Eclipse | Electron | Native | Java, IntelliJ Platform |
 | Startup | 0.11 s¹ | 4.44 s | 0.61 s | Not measured | Not measured |
 | Private memory | 12 MiB¹ | 501 MiB | 1,068 MiB | Not measured | Not measured |
-| Size on disk | 70 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
+| Size on disk | 76 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
 | Linux | Yes | Yes | Yes | Yes | Yes |
 
 Measured as in the cards above with DBeaver 26.3.0 CE and Beekeeper Studio 6.3.5. TablePlus
 and DataGrip were not installed for the run. Licenses were checked in December 2026 and may
 change.
 
-¹ The table shows the software renderer, which became the default after v0.4.0.
+¹ The table shows the software renderer, the default since v0.5.0.
 In the [GPU benchmark](docs/benchmarks.md#results), development build `7fc4428` had a
 median startup time of 0.76 s and used 211 MiB of private memory.
 
@@ -117,7 +119,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   MySQL, MariaDB or SQL Server, paste a URL or enter the host, port, database, user, password and SSL mode.
   SQL Server connections use a SQL Server login; Windows authentication and named
   instances (`host\instance`) are not supported, so give the instance's port.
-- **[Query files with DuckDB](docs/assets/workspace-duckdb.png)** (unreleased). Choose **Start DuckDB in memory** on Home.
+- **[Query files with DuckDB](docs/assets/workspace-duckdb.png)**. Choose **Start DuckDB in memory** on Home.
   Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
   You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
   `SELECT * FROM 'sales.parquet' LIMIT 100;`. Outside the file explorer, dropping a CSV opens the import wizard.
@@ -129,16 +131,17 @@ median startup time of 0.76 s and used 211 MiB of private memory.
 - **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
-- **[SQL snippets](#sql-snippets)** (unreleased). Save queries in folders, search your
+- **[Query parameters](#query-parameters)**. Write `:name` in a query and fill in the value each time you run it.
+- **[SQL snippets](#sql-snippets)**. Save queries in folders, search your
   library and fill in reusable templates with **Ctrl/Cmd+Shift+K**.
-- **[Session restore](#session-restore)** (unreleased). Recover SQL tabs and unsaved drafts
+- **[Session restore](#session-restore)**. Recover SQL tabs and unsaved drafts
   across workspaces after a restart or unexpected exit.
 - **Work with SQL files.** Open a `.sql` file with **Ctrl/Cmd+O** or drop it onto the window.
   Save with **Ctrl/Cmd+S**. A dot on the tab marks unsaved changes, and closing the tab or window asks
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
-- **[Connect through SSH](#ssh-tunnels)** (unreleased). Reach PostgreSQL, MySQL, MariaDB or SQL Server behind
+- **[Connect through SSH](#ssh-tunnels)**. Reach PostgreSQL, MySQL, MariaDB or SQL Server behind
   a bastion host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
@@ -167,7 +170,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   **Import CSV**. A first line such as `sep=;` sets the separator and stays out of the data.
   Quoted values can contain separators, quotes and line breaks.
 
-Version 0.4.0 does not support SSH tunnels, advanced SSL certificate settings, themes or plugins.
+Version 0.5.0 does not support SSH agents or jump chains, advanced SSL certificate settings, themes or plugins.
 
 ### Explore data files with DuckDB
 
@@ -181,6 +184,17 @@ Version 0.4.0 does not support SSH tunnels, advanced SSL certificate settings, t
    to stop a long scan.
 4. Choose **Open in SQL editor** to review the generated query in a new tab. It starts with
    a 1,000-row limit. Edit the SQL or click **Run** when ready.
+
+**Combine files.** Tick two or more files of the same format and choose **Combine**.
+CastorDB lines up their columns by name with DuckDB's `union_by_name`, so column order can
+differ and a column missing from a file shows NULL for its rows. **Differences between files**
+lists those columns and the ones with different types, with the type DuckDB reads them as.
+Types that cannot be mixed, such as a number and a nested Parquet struct, stop the preview and
+name the column. Tick **Add a column with the source file name** to add `source_file`: it holds
+the full path when two files share a name, and becomes `source_file_2` if the data already has
+that column. The preview takes rows from the first 10 files.
+
+![Two CSV files combined by column name, with their differences and source file column](docs/assets/workspace-files-combined.png)
 
 The file list stays in the current workspace until disconnect. Removing a file from the list
 leaves it on disk. Preview and analysis queries stay out of query history. Queries you run in
@@ -271,6 +285,32 @@ copies and stops the entire import if a name in the same folder has different co
 
 ![SQL snippet library showing variables and a query preview](docs/assets/workspace-snippets.png)
 
+### Query parameters
+
+In the next release, write `:name` where a value goes and CastorDB asks for it when you
+choose **Run**, **Run all** or **Explain**. To try it now, build the `develop` branch.
+
+```sql
+SELECT * FROM orders
+WHERE customer_id = :customer AND (:status IS NULL OR status = :status);
+```
+
+Numbers are sent as numbers and anything else as text. Choose **Text** for digits that
+belong to a text column, such as a phone number, or **NULL** for no value. Leave out the
+quotes: CastorDB adds them for the connected database, so a value cannot change the
+rest of the query. Each parameter holds one value, not a list or a table name; use a
+[snippet](#sql-snippets) for those.
+
+Values stay filled in until you close the workspace. The editor and query history keep
+the query as written, without the values, although a database error saved in history
+can quote one.
+
+Strings, comments, quoted names and casts such as `x::int` are left alone. For a
+PostgreSQL or DuckDB slice that starts with a colon, add a space: `items[: n]`.
+Other placeholders, such as `?`, `$1` and `@name`, are sent unchanged.
+
+![A query with three parameters and the panel that asks for their values](docs/assets/workspace-parameters.png)
+
 ### Find and replace
 
 Press **Ctrl+H** (**Cmd+Option+F** on macOS) or run **Find and replace** from the
@@ -322,7 +362,30 @@ CSV, JSON or Markdown, with the visible rows and columns in their displayed
 order; separate ranges are refused so no unselected cell is copied. The same
 menu offers **Copy row as**, **Inspect** and **Profile column**.
 
+In the next release, select two or more cells to see the
+[selection bar](docs/assets/workspace-selection-stats.png). **Count** shows
+non-NULL values and **NULL** shows missing values. **Sum**, **Average**, **Min**
+and **Max** use finite numbers only. For mixed selections, **Numbers** tells
+you how many values went into the calculation. Decimal and floating-point
+results are approximate. CastorDB uses the filtered rows and visible columns
+in their displayed order, counts overlaps once and runs no extra query.
+
 ![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
+
+### Follow a foreign key
+
+In the next release, open a table from the explorer, right-click a value in a
+foreign key column and choose **Open referenced row**. The row it points to
+opens in a new tab with its own filter; **Clear** shows the whole table. To try
+it with the sample database, open `order_items` and right-click a `product_id`.
+
+Composite keys filter by every column of the key, and PostgreSQL and SQL Server
+keys can lead to another schema. When any part of the key is NULL there is no
+row to open, so the entry is disabled. It does not appear in the results of your
+own queries, where a column may not come from the table. MySQL keys that point
+to another database are not followed. After changing keys, refresh the tables.
+
+![The result grid menu of order_items with Open referenced row leading to products](docs/assets/workspace-foreign-key.png)
 
 ### Visual query plans
 
@@ -449,16 +512,18 @@ or removed counts once. When comparing engines, SQLite and DuckDB `main`, the My
 ### Schema diagram
 
 Open **Schema diagram** in Explorer with any connection.
-Click a card to highlight its foreign keys. Search for a table or a column, in
-upper or lower case: each matching table is listed once with the column that
-matches, and `+2` means two more columns do. Choose a result, or press **Enter**
-for the first one, to center its table and highlight the matching columns.
-Clearing the search removes the highlight and leaves the view as it is. Drag cards to
+Click a card to highlight its foreign keys. Drag cards to
 rearrange them, drag the background to pan, and scroll to zoom. The minimap in
 the bottom-right corner shows every table and the visible area: click or drag
 it to move around, or fold it away. **Export SVG** saves the full layout,
 including tables outside the viewport, without the minimap or search highlights. The diagram
 contains schema names and column metadata, so review it before sharing.
+
+The search box finds tables by name. In the next release, it also finds columns, in
+upper or lower case. Each matching table is listed once with the column that matches,
+and `+2` means two more columns do. Choose a result, or press **Enter** for the first
+one, to center its table and highlight the matching columns. Clearing the search
+removes the highlight and leaves the view as it is.
 
 ![Sample database with the orders table and its relationships highlighted](docs/assets/workspace-diagram.png)
 
@@ -480,6 +545,22 @@ to see [column suggestions and types](docs/assets/workspace-autocomplete.png).
 Press **Ctrl+Space** to request suggestions, use **↑** and **↓** to navigate,
 **Tab** or **Enter** to insert, and **Esc** to dismiss. Suggestions use schema
 metadata without executing the SQL in the editor.
+
+The next release also completes CTEs; to try it now, build the `develop` branch.
+In a `WITH` query, try typing `i.` after `SELECT` in the last line below to see
+[the columns of a common table expression](docs/assets/workspace-cte-completion.png).
+The editor suggests CTE names after `FROM` and `JOIN`. It reads declared column
+lists, simple column references and `AS` aliases. Give expressions an alias to
+include them in suggestions. The editor does not expand `SELECT *` inside a CTE.
+
+```sql
+WITH inventory AS (
+    SELECT category, SUM(stock) AS units
+    FROM products
+    GROUP BY category
+)
+SELECT i.units FROM inventory AS i;
+```
 
 To edit a block of SQL, select any part of the lines or leave the cursor on a single
 line. Search for [line commands](docs/assets/workspace-line-actions.png) in the palette
@@ -545,7 +626,7 @@ instead of the release tag below.
 | Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
 ```sh
-git clone --branch v0.4.0 https://github.com/pcostabuxeda-crypto/castordb.git
+git clone --branch v0.5.0 https://github.com/pcostabuxeda-crypto/castordb.git
 cd castordb
 cargo run --release --locked -p castordb-ui
 ```
@@ -597,6 +678,7 @@ crates/
       import.rs            CSV sniffing, preview and transactional import
       sample.rs            generated sample SQLite database
       sql.rs               dependency-free SQL lexer and statement splitter
+      params.rs            `:name` query parameters, quoted for each engine
       engine.rs            Request/Event channels used by front-ends
     tests/sqlite.rs        end-to-end tests (SQLite)
     tests/import.rs        CSV import into SQLite: types, mapping, rollback

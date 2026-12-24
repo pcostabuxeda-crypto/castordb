@@ -215,6 +215,7 @@ async fn browse_uses_typed_predicates_and_literal_search() {
             column: 0,
             descending: true,
         }),
+        ..Browse::default()
     };
     let sql = |v: &Browse| v.sql(&people(), DriverKind::MySql, &page[0].columns).unwrap();
     let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
@@ -249,6 +250,13 @@ async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbEr
     let pages = run_all(&driver, "SELECT COUNT(*) FROM people", 10).await?;
     assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
     Ok(())
+}
+
+#[tokio::test]
+async fn foreign_keys_lead_to_their_rows() -> Result<(), DbError> {
+    let Some(url) = mysql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_references").await;
+    common::exercise_references(driver.as_ref(), None, None).await
 }
 
 #[tokio::test]
@@ -415,4 +423,10 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
 async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
     let driver = fixture(&require_mysql!(), "castor_export").await;
     common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, 'Café ☕ 東京' AS name, 2.5e0 AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, 'second', -1.25e0, NULL, '@sum' ORDER BY id").await;
+}
+
+#[tokio::test]
+async fn query_parameters_keep_their_values() {
+    let driver = fixture(&require_mysql!(), "castor_params").await;
+    common::parameters_keep_values(driver.as_ref()).await;
 }

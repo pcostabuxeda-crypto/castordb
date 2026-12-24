@@ -67,7 +67,7 @@ async fn memory_catalog_plans_and_edits() -> Result<(), DbError> {
     let schema = db.schema().await?;
     assert_eq!(schema.tables.len(), 2);
     assert_eq!(schema.links.len(), 1);
-    Ok(())
+    common::exercise_references(db, Some("main".into()), Some("main".into())).await
 }
 
 #[tokio::test]
@@ -296,5 +296,11 @@ async fn parquet_export_reads_back_in_duckdb() -> Result<(), DbError> {
         rows[1][1..5],
         [Value::Null, Value::Int(7), Value::Null, Value::Bool(false)]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn query_parameters_keep_their_values() -> Result<(), DbError> {
+    common::parameters_keep_values(connect(&config(":memory:")).await?.as_ref()).await;
     Ok(())
 }

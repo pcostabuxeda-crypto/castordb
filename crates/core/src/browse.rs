@@ -1,6 +1,6 @@
 //! Build a preview from explorer metadata only. Never wrap or replay editor SQL.
 
-use crate::{ColumnMeta, DriverKind, TableRef};
+use crate::{ColumnMeta, DriverKind, TableRef, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Operator {
@@ -48,8 +48,10 @@ pub struct Sort {
     pub descending: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Browse {
+    /// The exact row to show, from a foreign key. Combines with the other filters.
+    pub key: Vec<(String, Value)>,
     pub search: String,
     pub column: Option<usize>,
     pub operator: Operator,
@@ -75,7 +77,7 @@ impl Browse {
     }
 
     pub fn filtered(&self) -> bool {
-        self.column.is_some() || !self.search.is_empty()
+        !self.key.is_empty() || self.column.is_some() || !self.search.is_empty()
     }
 
     pub fn sql(
@@ -107,6 +109,12 @@ impl Browse {
         };
         let mut sql = format!("SELECT * FROM {}", table.sql_name_for(kind));
         let mut predicates = Vec::new();
+        for (column, value) in &self.key {
+            // Plain equality compares like the foreign key: with the column's type and collation.
+            let value =
+                crate::edits::encode(kind, value).map_err(|_| "This key value cannot be used to filter")?;
+            predicates.push(format!("{} = {value}", kind.quote(column)));
+        }
         if let Some(i) = self.column {
             let field = name(i)?;
             let op = self.operator;
@@ -200,5 +208,49 @@ ORDER BY "a""bc" ASC"#
         assert!(view.sort.is_none());
         view.search.push('\0');
         assert!(view.sql(&table, DriverKind::Postgres, &columns).is_err());
+    }
+
+    #[test]
+    fn keys_filter_every_part_in_each_dialect() {
+        let table = TableRef {
+            schema: Some("crm".into()),
+            name: "shops".into(),
+        };
+        let mut view = Browse {
+            key: vec![
+                ("id".into(), Value::Int(7)),
+                ("co\"de".into(), Value::Text("a'\\b".into())),
+                ("raw".into(), Value::Bytes(vec![0xff])),
+            ],
+            ..Browse::default()
+        };
+        assert!(view.filtered());
+        for (kind, expected) in [
+            (
+                DriverKind::Sqlite,
+                r#""id" = 7 AND "co""de" = 'a''\b' AND "raw" = X'ff'"#,
+            ),
+            (
+                DriverKind::DuckDb,
+                r#""id" = 7 AND "co""de" = 'a''\b' AND "raw" = from_hex('ff')"#,
+            ),
+            (
+                DriverKind::Postgres,
+                r#""id" = 7 AND "co""de" = E'a''\\b' AND "raw" = decode('ff', 'hex')"#,
+            ),
+            (
+                DriverKind::MySql,
+                "`id` = 7 AND `co\"de` = CONVERT(X'61275c62' USING utf8mb4) AND `raw` = X'ff'",
+            ),
+            (
+                DriverKind::SqlServer,
+                r#"[id] = 7 AND [co"de] = N'a''\b' AND [raw] = 0xff"#,
+            ),
+        ] {
+            let sql = view.sql(&table, kind, &[]).unwrap().replace("\n  AND ", " AND ");
+            assert!(sql.contains(&format!("WHERE {expected}")), "{sql}");
+        }
+        view.key[0].1 = Value::Float(f64::NAN);
+        assert!(view.sql(&table, DriverKind::Postgres, &[]).is_err());
     }
 }

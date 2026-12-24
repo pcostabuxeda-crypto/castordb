@@ -3,6 +3,8 @@ mod drawing;
 mod minimap;
 mod viewport;
 
+pub use drawing::label;
+
 use castordb_core::schema::Schema;
 use iced::widget::{button, canvas, column, container, row, scrollable, space, text, text_input, Column};
 use iced::{Center, Element, Fill, Point, Size, Task, Vector};
@@ -528,6 +530,7 @@ mod tests {
         diagram.loaded(Ok(Arc::new(Schema {
             tables,
             links: vec![],
+            keys: vec![],
         })));
         diagram
     }
