@@ -72,8 +72,11 @@ async fn asks_then_runs_and_remembers_values() -> Result {
     receive(&mut app, &mut events).await?;
     assert_eq!(app.tab().grid.rows()[0], [Value::Null, Value::Int(3)]);
 
-    // Cancelling runs nothing.
+    // The prompt opens on the first field that takes text.
     let _ = app.update(Message::Run(RunScope::All));
+    assert_eq!(app.first_input(&app.prompt.as_ref().ok_or("no prompt")?.names), 1);
+
+    // Cancelling runs nothing.
     let next = app.next_query_id;
     let _ = app.update(Message::Cancel);
     let _ = app.update(msg(Action::Submit));
