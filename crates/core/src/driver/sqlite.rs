@@ -14,6 +14,7 @@ use crate::config::DriverKind;
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::query::{self, QueryCursor, QueryOptions, RowCodec};
+use crate::structure::{self, Item, Structure};
 use crate::types::{quote_identifier, ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
@@ -188,6 +189,114 @@ impl DatabaseDriver for SqliteDriver {
             );
         }
         Ok(builder.finish())
+    }
+
+    async fn structure(&self, table: &TableRef) -> Result<Structure, DbError> {
+        let mut out = Structure::default();
+        let mut tx = self.pool.begin().await?;
+        let objects = sqlx::query(
+            "SELECT type, name, COALESCE(sql, '') FROM main.sqlite_master
+             WHERE tbl_name = ?1 COLLATE NOCASE
+             ORDER BY type NOT IN ('table', 'view'), type, name",
+        )
+        .bind(&table.name)
+        .fetch_all(&mut *tx)
+        .await?;
+        if objects.is_empty() {
+            return Err(structure::missing(table));
+        }
+        for row in &objects {
+            let kind: String = row.try_get_unchecked(0)?;
+            let sql: String = row.try_get_unchecked(2)?;
+            out.push_sql(&sql);
+            if kind == "trigger" {
+                let name: String = row.try_get_unchecked(1)?;
+                out.triggers.push(Item {
+                    detail: structure::trigger_event(&sql, &name),
+                    name,
+                });
+            }
+        }
+        let primary: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_xinfo(?1, 'main') WHERE pk > 0 ORDER BY pk")
+                .bind(&table.name)
+                .fetch_all(&mut *tx)
+                .await?;
+        if !primary.is_empty() {
+            out.keys.push(Item {
+                name: String::new(),
+                detail: format!("PRIMARY KEY {}", structure::list(&primary)),
+            });
+        }
+        let indexes = sqlx::query(
+            r#"SELECT l.name, l."unique", l.origin, l.partial,
+                      COALESCE(x.name, 'expression') || CASE x."desc" WHEN 1 THEN ' DESC' ELSE '' END
+               FROM pragma_index_list(?1, 'main') l CROSS JOIN pragma_index_xinfo(l.name, 'main') x
+               WHERE x.key = 1 AND l.origin != 'pk' ORDER BY l.name, x.seqno"#,
+        )
+        .bind(&table.name)
+        .fetch_all(&mut *tx)
+        .await?;
+        let indexes = indexes
+            .iter()
+            .map(|row| Ok((row.try_get_unchecked::<String, _>(0)?, row)))
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        for (name, rows) in structure::group(indexes) {
+            let columns = rows
+                .iter()
+                .map(|row| row.try_get_unchecked(4))
+                .collect::<Result<Vec<String>, _>>()?;
+            let unique = rows[0].try_get_unchecked::<i64, _>(1)? != 0;
+            let mut detail = structure::list(&columns);
+            if unique {
+                detail = format!("UNIQUE {detail}");
+            }
+            if rows[0].try_get_unchecked::<i64, _>(3)? != 0 {
+                detail.push_str(" partial");
+            }
+            // SQLite names the index of a UNIQUE constraint itself.
+            if rows[0].try_get_unchecked::<String, _>(2)? == "u" {
+                out.keys.push(Item {
+                    name: String::new(),
+                    detail,
+                });
+            } else {
+                out.indexes.push(Item { name, detail });
+            }
+        }
+        let links = sqlx::query(
+            r#"SELECT CAST(id AS TEXT), "from", "table", "to", on_update, on_delete
+               FROM pragma_foreign_key_list(?1, 'main') ORDER BY id DESC, seq"#,
+        )
+        .bind(&table.name)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let links = links
+            .iter()
+            .map(|row| Ok((row.try_get_unchecked::<String, _>(0)?, row)))
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        for (_, rows) in structure::group(links) {
+            let columns = rows
+                .iter()
+                .map(|row| row.try_get_unchecked(1))
+                .collect::<Result<Vec<String>, _>>()?;
+            let references = rows
+                .iter()
+                .filter_map(|row| row.try_get_unchecked::<Option<String>, _>(3).transpose())
+                .collect::<Result<Vec<_>, _>>()?;
+            out.keys.push(Item {
+                name: String::new(),
+                detail: structure::foreign_key(
+                    &columns,
+                    &rows[0].try_get_unchecked::<String, _>(2)?,
+                    &references,
+                    &rows[0].try_get_unchecked::<String, _>(4)?,
+                    &rows[0].try_get_unchecked::<String, _>(5)?,
+                ),
+            });
+        }
+        Ok(out)
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {

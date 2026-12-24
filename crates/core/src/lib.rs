@@ -17,6 +17,7 @@ pub mod query;
 pub mod sample;
 pub mod schema;
 pub mod sql;
+pub mod structure;
 pub mod types;
 
 pub use config::{

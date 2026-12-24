@@ -63,6 +63,13 @@ pub trait DatabaseDriver: Send + Sync + 'static {
         ))
     }
 
+    /// Keys, indexes, triggers and definition of one table or view.
+    async fn structure(&self, _table: &TableRef) -> Result<crate::structure::Structure, DbError> {
+        Err(DbError::InvalidConfig(
+            "Table structure is unavailable for this driver.".into(),
+        ))
+    }
+
     /// Commits the entire reviewed batch or rolls it back on the first failure.
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError>;
 

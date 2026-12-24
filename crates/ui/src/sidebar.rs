@@ -2,7 +2,7 @@
 //! (tables → columns).
 
 use castordb_core::{ColumnInfo, DriverKind, TableInfo, TableKind, TableRef};
-use iced::widget::{button, column, container, row, scrollable, space, text, text_input, Column};
+use iced::widget::{button, column, container, mouse_area, row, scrollable, space, text, text_input, Column};
 use iced::{Element, Fill, Padding};
 
 use crate::app::{data_files, Message};
@@ -10,6 +10,7 @@ use crate::connection_form::ConnectionForm;
 use crate::design::{self as ui, Icon};
 use crate::history::History;
 use crate::profiles::Profile;
+use crate::structure;
 
 const SAVED_LIST_MAX_HEIGHT: f32 = 180.0;
 
@@ -297,9 +298,16 @@ fn table_tree<'a>(tables: &'a [TableNode], filter: &str, preview: Option<&TableR
         .padding([6, 6])
         .width(Fill)
         .on_press(Message::OpenTable(index));
-        list = list.push(row![expand, open].align_y(iced::Center));
+        let structure = Message::Structure(structure::Action::Open(node.info.table.clone()));
+        list =
+            list.push(mouse_area(row![expand, open].align_y(iced::Center)).on_right_press(structure.clone()));
         if node.expanded {
-            list = list.push(container(columns_view(&node.columns)).padding(Padding {
+            let details = column![
+                columns_view(&node.columns),
+                ui::action(Icon::Columns, "Structure", structure).padding([4, 6]),
+            ]
+            .spacing(4);
+            list = list.push(container(details).padding(Padding {
                 top: 0.0,
                 right: 0.0,
                 bottom: 4.0,

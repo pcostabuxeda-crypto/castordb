@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- See the structure of a table or view. Right-click it in the explorer to list its keys,
+  indexes and triggers beside the SQL that creates it, ready to copy. PostgreSQL and SQL
+  Server do not keep that SQL for tables, so CastorDB writes it from their catalog.
+- The core API adds `DatabaseDriver::structure` and the `structure` module.
 - Search the schema diagram by column as well as by table. Each matching table
   is listed once with the column that matches; choosing it centers the table and
   highlights the column. Typing no longer moves the view, and clearing the search
