@@ -154,7 +154,7 @@
 <section id="engines" class="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
   <h2 class="text-center text-3xl font-bold tracking-tight text-brand">Five engines, one small app</h2>
   <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">Query, explain, edit, import, compare and diagram the same way on every engine. New in v0.5.0: DuckDB.</p>
-  <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+  <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
     <div class="rounded-2xl border border-line bg-white p-5">
       <h3 class="font-semibold">SQLite</h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">Open a <code>.db</code> file or drop it onto the window. Bundled, nothing to install.</p>
@@ -174,6 +174,10 @@
     <div class="rounded-2xl border border-line bg-white p-5">
       <h3 class="font-semibold">DuckDB <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">New</span></h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">Open a <code>.duckdb</code> file or an in-memory session, and query local Parquet, CSV and JSON files in place.</p>
+    </div>
+    <div class="rounded-2xl border border-line bg-white p-5">
+      <h3 class="font-semibold">ClickHouse <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+      <p class="mt-2 text-sm leading-relaxed text-ink/80">Connect over HTTP or HTTPS. Table previews are read-only: change data with SQL in the editor.</p>
     </div>
   </div>
 </section>
@@ -337,6 +341,28 @@
         <h3 class="text-xl font-bold">Follow a foreign key <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Open a table, right-click a foreign key value and choose <strong>Open referenced row</strong>. The row it points to opens in a new tab with its own filter.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Composite keys filter by every column, and PostgreSQL and SQL Server keys can lead to another schema.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-structure.png" width="1920" height="1230" loading="lazy"
+           alt="Keys, indexes and the CREATE TABLE statement of order_items in the sample database"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Table structure <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Right-click a table or view and choose <strong>Structure</strong> to see its keys, indexes and triggers beside the SQL that creates it. <strong>Copy SQL</strong> takes all of it.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">PostgreSQL and SQL Server do not store that SQL for tables, so CastorDB writes it from the catalog and tells you so.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-light.png" width="1920" height="1230" loading="lazy"
+           alt="Query results from the sample database in the light theme"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Light and dark themes <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Choose <strong>Dark</strong>, <strong>Light</strong> or <strong>System</strong> on the home page or in the command palette. It changes at once, and <strong>System</strong> follows your operating system while the app is open.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Charts and diagrams are exported with the colors you see.</p>
       </figcaption>
     </figure>
 
