@@ -353,14 +353,34 @@ async fn cancelling_stops_the_query_on_the_server() -> Result<(), DbError> {
 /// ClickHouse drops a client that reads nothing for 30 seconds, for example
 /// while the user looks at the first page.
 #[tokio::test]
-#[ignore = "waits 35 seconds"]
+#[ignore = "waits 65 seconds"]
 async fn a_result_survives_a_long_pause() -> Result<(), DbError> {
     let Some(url) = url() else { return Ok(()) };
     let driver = connect(&config(&url, "default")).await?;
     let sql = "SELECT number, repeat('x', 1000) FROM numbers(100000)";
     let mut cursor = driver.execute(sql.into(), QueryOptions::new(1000));
     let mut rows = cursor.next_page().await?.map_or(0, |page| page.rows.len());
-    tokio::time::sleep(Duration::from_secs(35)).await;
+    tokio::time::sleep(Duration::from_secs(65)).await;
+    while let Some(page) = cursor.next_page().await? {
+        rows += page.rows.len();
+    }
+    assert_eq!(rows, 100_000);
+    Ok(())
+}
+
+/// Small pages come from memory, so asking for them often reads nothing either.
+#[tokio::test]
+#[ignore = "waits 40 seconds"]
+async fn a_result_survives_slow_paging() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = connect(&config(&url, "default")).await?;
+    let sql = "SELECT number, repeat('x', 1000) FROM numbers(100000)";
+    let mut cursor = driver.execute(sql.into(), QueryOptions::new(10));
+    let mut rows = 0;
+    for _ in 0..10 {
+        rows += cursor.next_page().await?.map_or(0, |page| page.rows.len());
+        tokio::time::sleep(Duration::from_secs(4)).await;
+    }
     while let Some(page) = cursor.next_page().await? {
         rows += page.rows.len();
     }
