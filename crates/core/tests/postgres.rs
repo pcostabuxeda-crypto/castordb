@@ -666,3 +666,57 @@ async fn query_parameters_keep_their_values() {
     let driver = driver(&require_pg!()).await;
     common::parameters_keep_values(driver.as_ref()).await;
 }
+
+#[tokio::test]
+async fn structure_can_be_run_again() -> Result<(), DbError> {
+    let Some(url) = pg_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_structure").await;
+    run_all(
+        &driver,
+        "CREATE FUNCTION castor_structure.log() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
+        10,
+    )
+    .await?;
+    let structure = common::exercise_structure(
+        driver.as_ref(),
+        Some("castor_structure".into()),
+        "seq BIGSERIAL, uid INT GENERATED ALWAYS AS IDENTITY, tags TEXT[], at TIMESTAMPTZ(3) DEFAULT now(), \
+         total NUMERIC GENERATED ALWAYS AS (price * 2) STORED, code TEXT COLLATE \"C\",",
+        Some((
+            "CREATE TRIGGER st_log BEFORE INSERT OR UPDATE ON {s} \
+             FOR EACH ROW EXECUTE FUNCTION castor_structure.log()",
+            "BEFORE INSERT OR UPDATE",
+        )),
+    )
+    .await?;
+    assert!(structure.rebuilt);
+    for part in [
+        "seq bigserial NOT NULL",
+        "uid integer GENERATED ALWAYS AS IDENTITY NOT NULL",
+        "at timestamp(3) with time zone DEFAULT now()",
+        "STORED",
+        "COLLATE pg_catalog.\"C\"",
+    ] {
+        assert!(structure.sql.contains(part), "{part}\n{}", structure.sql);
+    }
+    for sql in [
+        "CREATE TABLE castor_structure.parts (id INT, day DATE) PARTITION BY RANGE (day)",
+        "CREATE MATERIALIZED VIEW castor_structure.totals AS SELECT 1 AS n",
+        "CREATE INDEX totals_n ON castor_structure.totals (n) WHERE n > 0",
+    ] {
+        run_all(&driver, sql, 10).await?;
+    }
+    let table = |name: &str| TableRef {
+        schema: Some("castor_structure".into()),
+        name: name.into(),
+    };
+    let parts = driver.structure(&table("parts")).await?;
+    assert!(
+        parts.sql.ends_with(") PARTITION BY RANGE (day);"),
+        "{}",
+        parts.sql
+    );
+    let totals = driver.structure(&table("totals")).await?;
+    assert_eq!(totals.indexes[0].detail, "btree (n) WHERE (n > 0)");
+    Ok(())
+}

@@ -22,6 +22,7 @@ use crate::config::{DriverKind, MySqlConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
+use crate::structure::{self, Item, Structure};
 use crate::types::{ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
@@ -221,6 +222,123 @@ impl DatabaseDriver for MySqlDriver {
             );
         }
         Ok(builder.finish())
+    }
+
+    async fn structure(&self, table: &TableRef) -> Result<Structure, DbError> {
+        let mut out = Structure::default();
+        let mut conn = self.pool.acquire().await?;
+        let show = format!("SHOW CREATE TABLE {}", table.sql_name_for(self.kind()));
+        let row = sqlx::query(AssertSqlSafe(show))
+            .persistent(false)
+            .fetch_one(&mut *conn)
+            .await?;
+        out.push_sql(&row.try_get_unchecked::<String, _>(1)?);
+        let keys = sqlx::query(
+            "SELECT CAST(k.CONSTRAINT_NAME AS CHAR), CAST(t.CONSTRAINT_TYPE AS CHAR), \
+                    CAST(k.COLUMN_NAME AS CHAR), \
+                    CAST(NULLIF(k.REFERENCED_TABLE_SCHEMA, DATABASE()) AS CHAR), \
+                    CAST(k.REFERENCED_TABLE_NAME AS CHAR), CAST(k.REFERENCED_COLUMN_NAME AS CHAR), \
+                    CAST(r.UPDATE_RULE AS CHAR), CAST(r.DELETE_RULE AS CHAR) \
+             FROM information_schema.KEY_COLUMN_USAGE k \
+             JOIN information_schema.TABLE_CONSTRAINTS t \
+               ON t.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND t.TABLE_NAME = k.TABLE_NAME \
+              AND t.CONSTRAINT_NAME = k.CONSTRAINT_NAME \
+              AND (t.CONSTRAINT_TYPE = 'FOREIGN KEY') = (k.REFERENCED_TABLE_NAME IS NOT NULL) \
+             LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS r \
+               ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME \
+              AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND k.REFERENCED_TABLE_NAME IS NOT NULL \
+             WHERE k.TABLE_SCHEMA = DATABASE() AND k.TABLE_NAME = ? \
+             ORDER BY FIELD(t.CONSTRAINT_TYPE, 'PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY'), \
+                      k.CONSTRAINT_NAME, k.ORDINAL_POSITION",
+        )
+        .bind(&table.name)
+        .fetch_all(&mut *conn)
+        .await?;
+        let keys = keys
+            .iter()
+            .map(|row| Ok((row.try_get::<String, _>(0)?, row)))
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        for (name, rows) in structure::group(keys) {
+            let text = |index| {
+                rows.iter()
+                    .map(|row| row.try_get::<String, _>(index))
+                    .collect::<Result<Vec<_>, _>>()
+            };
+            let kind = &text(1)?[0];
+            let detail = if kind == "FOREIGN KEY" {
+                let target = &text(4)?[0];
+                let target = match rows[0].try_get::<Option<String>, _>(3)? {
+                    Some(database) => format!("{database}.{target}"),
+                    None => target.clone(),
+                };
+                // Both rules mean the same here, and MariaDB reports the default as RESTRICT.
+                let rule = |rule: &str| rule.replace("RESTRICT", "NO ACTION");
+                structure::foreign_key(
+                    &text(2)?,
+                    &target,
+                    &text(5)?,
+                    &rule(&text(6)?[0]),
+                    &rule(&text(7)?[0]),
+                )
+            } else {
+                format!("{kind} {}", structure::list(&text(2)?))
+            };
+            out.keys.push(Item { name, detail });
+        }
+        let indexes = sqlx::query(
+            "SELECT CAST(INDEX_NAME AS CHAR), \
+                    CAST(CONCAT(COALESCE(COLUMN_NAME, 'expression'), \
+                                COALESCE(CONCAT('(', SUB_PART, ')'), ''), \
+                                IF(COLLATION = 'D', ' DESC', '')) AS CHAR), \
+                    CAST(IF(INDEX_TYPE = 'BTREE', IF(NON_UNIQUE, '', 'UNIQUE '), \
+                            CONCAT(INDEX_TYPE, ' ')) AS CHAR) \
+             FROM information_schema.STATISTICS \
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY INDEX_NAME, SEQ_IN_INDEX",
+        )
+        .bind(&table.name)
+        .fetch_all(&mut *conn)
+        .await?;
+        let indexes = indexes
+            .iter()
+            .map(|row| Ok((row.try_get(0)?, (row.try_get(1)?, row.try_get(2)?))))
+            .collect::<Result<Vec<(String, (String, String))>, sqlx::Error>>()?;
+        for (name, parts) in structure::group(indexes) {
+            // A foreign key can share its name with the index MySQL creates for it.
+            if out
+                .keys
+                .iter()
+                .any(|key| key.name == name && !key.detail.starts_with("FOREIGN"))
+            {
+                continue;
+            }
+            let (columns, kinds): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+            out.indexes.push(Item {
+                name,
+                detail: format!("{}{}", kinds[0], structure::list(&columns)),
+            });
+        }
+        let triggers = sqlx::query(
+            "SELECT CAST(TRIGGER_NAME AS CHAR), \
+                    CAST(CONCAT(ACTION_TIMING, ' ', EVENT_MANIPULATION) AS CHAR) \
+             FROM information_schema.TRIGGERS \
+             WHERE EVENT_OBJECT_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ? \
+             ORDER BY TRIGGER_NAME",
+        )
+        .bind(&table.name)
+        .fetch_all(&mut *conn)
+        .await?;
+        for row in triggers {
+            let name: String = row.try_get(0)?;
+            let show = format!("SHOW CREATE TRIGGER {}", self.kind().quote(&name));
+            // Not every version can prepare this statement.
+            let source = sqlx::raw_sql(AssertSqlSafe(show)).fetch_one(&mut *conn).await?;
+            out.push_sql(&source.try_get_unchecked::<String, _>(2)?);
+            out.triggers.push(Item {
+                name,
+                detail: row.try_get(1)?,
+            });
+        }
+        Ok(out)
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {

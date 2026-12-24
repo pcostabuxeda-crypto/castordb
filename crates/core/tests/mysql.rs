@@ -430,3 +430,27 @@ async fn query_parameters_keep_their_values() {
     let driver = fixture(&require_mysql!(), "castor_params").await;
     common::parameters_keep_values(driver.as_ref()).await;
 }
+
+#[tokio::test]
+async fn structure_can_be_run_again() -> Result<(), DbError> {
+    let Some(url) = mysql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_structure").await;
+    let structure = common::exercise_structure(
+        driver.as_ref(),
+        None,
+        "body TEXT, KEY st_prefix (body(10)), FULLTEXT KEY st_words (body),",
+        Some((
+            "CREATE TRIGGER st_log BEFORE INSERT ON {s} FOR EACH ROW SET NEW.name = TRIM(NEW.name)",
+            "BEFORE INSERT",
+        )),
+    )
+    .await?;
+    assert!(!structure.rebuilt);
+    let detail = |name: &str| {
+        let found = structure.indexes.iter().find(|index| index.name == name);
+        found.map(|index| index.detail.as_str())
+    };
+    assert_eq!(detail("st_prefix"), Some("(body(10))"));
+    assert_eq!(detail("st_words"), Some("FULLTEXT (body)"));
+    Ok(())
+}

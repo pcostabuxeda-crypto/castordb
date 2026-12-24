@@ -355,3 +355,128 @@ pub async fn parameters_keep_values(driver: &dyn DatabaseDriver) {
     let row: Vec<_> = page.rows[0].iter().map(|value| value.to_text()).collect();
     assert_eq!(row, ["1", "8", hostile, ":text", "1"], "{sql}");
 }
+
+/// Reads the structure of a table with every kind of key, an index and
+/// `trigger`, then runs its SQL on an empty place and expects the same again.
+/// `{s}` in the arguments stands for the table's name.
+pub async fn exercise_structure(
+    driver: &dyn DatabaseDriver,
+    schema: Option<String>,
+    columns: &str,
+    trigger: Option<(&str, &str)>,
+) -> Result<castordb_core::structure::Structure, castordb_core::DbError> {
+    let kind = driver.kind();
+    let table = |name: &str| TableRef {
+        schema: schema.clone(),
+        name: name.into(),
+    };
+    let shops = table("st Shops");
+    let (s, a, v) = (
+        shops.sql_name_for(kind),
+        table("st_areas").sql_name_for(kind),
+        table("st_view").sql_name_for(kind),
+    );
+    let run = |sql: String| async move {
+        let mut cursor = driver.execute(sql.clone(), QueryOptions::new(10));
+        while cursor
+            .next_page()
+            .await
+            .inspect_err(|_| eprintln!("{sql}"))?
+            .is_some()
+        {}
+        Ok::<_, castordb_core::DbError>(())
+    };
+    // DuckDB has no cascading keys.
+    let cascade = if kind == DriverKind::DuckDb {
+        ""
+    } else {
+        "ON DELETE CASCADE"
+    };
+    run(format!(
+        "CREATE TABLE {a} (country VARCHAR(10) NOT NULL, code INT NOT NULL, PRIMARY KEY (country, code))"
+    ))
+    .await?;
+    run(format!(
+        "CREATE TABLE {s} (id INT NOT NULL, name VARCHAR(20) DEFAULT 'it''s' NOT NULL, email VARCHAR(50), \
+         area INT, land VARCHAR(10), price DECIMAL(9, 2), {columns} \
+         CONSTRAINT st_pk PRIMARY KEY (id), CONSTRAINT st_email UNIQUE (email), \
+         CONSTRAINT st_area FOREIGN KEY (land, area) REFERENCES {a} (country, code) {cascade}, \
+         CONSTRAINT st_price CHECK (price > 0))"
+    ))
+    .await?;
+    run(format!("CREATE UNIQUE INDEX st_name ON {s} (name, price)")).await?;
+    if let Some((sql, _)) = trigger {
+        run(sql.replace("{s}", &s)).await?;
+    }
+    run(format!("CREATE VIEW {v} AS SELECT id, name FROM {s}")).await?;
+
+    let before = driver.structure(&shops).await?;
+    let sql = &before.sql;
+    let details: Vec<_> = before
+        .keys
+        .iter()
+        .map(|key| key.detail.replace('"', ""))
+        .collect();
+    assert_eq!(
+        details.iter().filter(|d| d.starts_with("PRIMARY KEY")).count(),
+        1,
+        "{details:?}"
+    );
+    assert!(
+        details
+            .iter()
+            .any(|d| d.contains("UNIQUE") && d.contains("(email)")),
+        "{details:?}"
+    );
+    let link = details
+        .iter()
+        .find(|d| d.starts_with("FOREIGN KEY"))
+        .expect("a foreign key");
+    assert!(
+        link.contains("(land, area)") && link.contains("st_areas"),
+        "{link}"
+    );
+    assert_eq!(link.contains("ON DELETE CASCADE"), !cascade.is_empty(), "{link}");
+    let unique = |item: &castordb_core::structure::Item| {
+        item.name == "st_name" && item.detail.contains("UNIQUE") && item.detail.contains("(name, price)")
+    };
+    // MySQL makes no difference between a unique key and a unique index.
+    assert!(
+        before.indexes.iter().chain(&before.keys).any(unique),
+        "{before:?}"
+    );
+    // DuckDB does not keep the name of a check.
+    assert!(sql.contains("CHECK"), "{sql}");
+    match trigger {
+        Some((_, event)) => {
+            assert_eq!(before.triggers.len(), 1);
+            assert_eq!(before.triggers[0].detail, event);
+        }
+        None => assert!(before.triggers.is_empty()),
+    }
+
+    let view = driver.structure(&table("st_view")).await?;
+    assert!(
+        !view.rebuilt && view.sql.to_uppercase().contains("VIEW"),
+        "{view:?}"
+    );
+    assert!(view.keys.is_empty() && view.indexes.is_empty(), "{view:?}");
+
+    run(format!("DROP VIEW {v}")).await?;
+    run(format!("DROP TABLE {s}")).await?;
+    let gone = driver.structure(&shops).await;
+    assert!(gone.is_err(), "{gone:?}");
+    let statements: Vec<String> = match kind {
+        DriverKind::SqlServer => sql.split("\nGO\n").map(str::to_owned).collect(),
+        DriverKind::Sqlite | DriverKind::DuckDb => vec![sql.clone()],
+        DriverKind::MySql | DriverKind::Postgres => castordb_core::sql::split_statements(sql)
+            .into_iter()
+            .map(|range| sql[range].to_owned())
+            .collect(),
+    };
+    for statement in statements {
+        run(statement).await?;
+    }
+    assert_eq!(driver.structure(&shops).await?, before);
+    Ok(before)
+}

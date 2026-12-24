@@ -145,6 +145,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   a bastion host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
+- **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
+  triggers and SQL definition.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
   Cancelling stops the row stream and requests server-side cancellation on PostgreSQL, MySQL and SQL Server.
@@ -371,6 +373,20 @@ results are approximate. CastorDB uses the filtered rows and visible columns
 in their displayed order, counts overlaps once and runs no extra query.
 
 ![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
+
+### Table structure
+
+In the next release, right-click a table or view in the explorer, or expand it and choose
+**Structure**, to see its keys, indexes and triggers beside the SQL that creates it. To try it
+now, build the `develop` branch. The command palette offers **Show table structure** for the
+table you are previewing. Select part of the SQL or choose **Copy SQL** to take all of it.
+
+SQLite, DuckDB and MySQL return the definition they keep. PostgreSQL and SQL Server do not keep
+one for tables, so CastorDB writes it from the catalog and says so below the SQL. That version
+leaves out comments, permissions and options such as storage parameters, so use the engine's own
+tools for backups. Unique keys are listed with the keys. The other indexes have their own section.
+
+![The keys, indexes and SQL definition of order_items in the sample database](docs/assets/workspace-structure.png)
 
 ### Follow a foreign key
 
@@ -693,6 +709,7 @@ crates/
       export.rs            streaming CSV, JSON, JSON Lines, Excel and Parquet export
       import.rs            CSV sniffing, preview and transactional import
       sample.rs            generated sample SQLite database
+      structure.rs         keys, indexes, triggers and SQL definition of a table
       sql.rs               dependency-free SQL lexer and statement splitter
       params.rs            `:name` query parameters, quoted for each engine
       engine.rs            Request/Event channels used by front-ends

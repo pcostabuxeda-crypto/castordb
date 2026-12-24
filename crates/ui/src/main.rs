@@ -24,6 +24,7 @@ mod query_tab;
 mod rendering;
 mod safety;
 mod sidebar;
+mod structure;
 mod welcome;
 
 use app::Desktop;

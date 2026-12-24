@@ -513,3 +513,49 @@ async fn query_parameters_keep_their_values() {
     let driver = fixture(&require_mssql!(), "castor_params").await;
     common::parameters_keep_values(driver.as_ref()).await;
 }
+
+#[tokio::test]
+async fn structure_can_be_run_again() -> Result<(), DbError> {
+    let Some(url) = mssql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_structure").await;
+    let structure = common::exercise_structure(
+        driver.as_ref(),
+        Some("dbo".into()),
+        "seq BIGINT IDENTITY(5, 2), body NVARCHAR(MAX), title NVARCHAR(40), at DATETIME2(3) DEFAULT GETDATE(), \
+         total AS (price * 2) PERSISTED, raw VARBINARY(16) NOT NULL,",
+        Some((
+            "CREATE TRIGGER st_log ON {s} AFTER INSERT, UPDATE AS SET NOCOUNT ON; SELECT 1",
+            "AFTER INSERT, UPDATE",
+        )),
+    )
+    .await?;
+    assert!(structure.rebuilt);
+    for part in [
+        "[seq] bigint IDENTITY(5, 2) NOT NULL",
+        "[body] nvarchar(max) NULL",
+        "[title] nvarchar(40) NULL",
+        "[at] datetime2(3) CONSTRAINT",
+        "PERSISTED",
+        "[raw] varbinary(16) NOT NULL",
+        "UNIQUE NONCLUSTERED INDEX [st_name]",
+    ] {
+        assert!(structure.sql.contains(part), "{part}\n{}", structure.sql);
+    }
+    run_all(
+        &driver,
+        "CREATE INDEX st_more ON [st Shops] (area DESC) INCLUDE (name) WHERE area > 1",
+        10,
+    )
+    .await?;
+    let table = TableRef {
+        schema: Some("dbo".into()),
+        name: "st Shops".into(),
+    };
+    let structure = driver.structure(&table).await?;
+    let index = structure.indexes.iter().find(|index| index.name == "st_more");
+    assert_eq!(
+        index.map(|index| index.detail.as_str()),
+        Some("NONCLUSTERED (area DESC) INCLUDE (name) WHERE ([area]>(1))")
+    );
+    Ok(())
+}

@@ -227,6 +227,14 @@ impl Palette {
                         Message::Plan(crate::plan::Action::Open),
                     );
                 }
+                if let Some(table) = tab.preview_of.as_ref().filter(|_| connected) {
+                    command(
+                        "Show table structure",
+                        Icon::Columns,
+                        &table.display_name(),
+                        Message::Structure(crate::structure::Action::Open(table.clone())),
+                    );
+                }
                 if tab.grid.visible_count() > 0 && !tab.is_busy() {
                     command(
                         "Chart query results",

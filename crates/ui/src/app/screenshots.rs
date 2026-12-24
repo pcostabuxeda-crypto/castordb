@@ -1472,3 +1472,69 @@ async fn render_snippets() -> Result<()> {
     }
     capture(&app, &mut renderer, "snippets")
 }
+
+/// Right-clicks `order_items` in the explorer of the sample database.
+async fn sample_structure() -> Result<(App, Driver, tempfile::TempDir)> {
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?;
+    receive(&mut app, &mut events).await?;
+    let mut driver = Driver::new(&app, renderer);
+    let texts = driver.texts(&app);
+    let (bounds, _) = texts
+        .iter()
+        .find(|(_, text)| text == "order_items")
+        .ok_or("order_items is not in the explorer")?;
+    driver.moved(&mut app, bounds.center());
+    driver.press(&mut app, mouse::Button::Right);
+    receive(&mut app, &mut events).await?;
+    Ok((app, driver, temp))
+}
+
+#[tokio::test]
+async fn a_right_click_in_the_explorer_shows_the_structure() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_structure().await?;
+    let shown: Vec<_> = driver.texts(&app).into_iter().map(|(_, text)| text).collect();
+    for expected in [
+        "order_items",
+        "PRIMARY KEY (id)",
+        "FOREIGN KEY (order_id) REFERENCES orders (id)",
+        "idx_order_items_order",
+        "No triggers",
+    ] {
+        assert!(shown.iter().any(|text| text == expected), "{expected}: {shown:?}");
+    }
+    // The view owns the keyboard: nothing can run in the hidden editor.
+    let tabs = app.tabs.len();
+    let _ = app.update(Message::NewTab);
+    assert_eq!(app.tabs.len(), tabs);
+    // The SQL can be selected but not changed.
+    let edit = text_editor::Action::Edit(text_editor::Edit::Insert('x'));
+    let before = driver.frame(&app);
+    let _ = app.update(Message::Structure(structure::Action::Editor(edit)));
+    assert!(before == driver.frame(&app), "The SQL changed");
+    let _ = app.update(Message::Cancel);
+    assert!(app.structure.is_none());
+    // A late answer must not open the view again.
+    let _ = app.update(Message::Engine(Event::StructureLoaded {
+        id: 1,
+        result: Err("late".into()),
+    }));
+    assert!(app.structure.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_structure() -> Result<()> {
+    let (app, mut driver, _temp) = sample_structure().await?;
+    capture(&app, &mut driver.renderer, "structure")
+}

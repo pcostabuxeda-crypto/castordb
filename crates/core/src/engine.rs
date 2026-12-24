@@ -48,6 +48,10 @@ pub enum Request {
     LoadSchema {
         id: QueryId,
     },
+    LoadStructure {
+        id: QueryId,
+        table: TableRef,
+    },
     ApplyEdits {
         id: QueryId,
         plan: Arc<crate::edits::EditPlan>,
@@ -99,6 +103,10 @@ pub enum Event {
     SchemaLoaded {
         id: QueryId,
         result: Result<Arc<crate::schema::Schema>, String>,
+    },
+    StructureLoaded {
+        id: QueryId,
+        result: Result<Arc<crate::structure::Structure>, String>,
     },
     EditsApplied {
         id: QueryId,
@@ -315,6 +323,20 @@ impl Engine {
                         None => Err(DbError::NotConnected),
                     };
                     let _ = events.send(Event::SchemaLoaded {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
+            Request::LoadStructure { id, table } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => driver.structure(&table).await.map(Arc::new),
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::StructureLoaded {
                         id,
                         result: result.map_err(|error| error.to_string()),
                     });
