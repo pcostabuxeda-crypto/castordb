@@ -372,6 +372,21 @@ in their displayed order, counts overlaps once and runs no extra query.
 
 ![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
 
+### Follow a foreign key
+
+In the next release, open a table from the explorer, right-click a value in a
+foreign key column and choose **Open referenced row**. The row it points to
+opens in a new tab with its own filter; **Clear** shows the whole table. To try
+it with the sample database, open `order_items` and right-click a `product_id`.
+
+Composite keys filter by every column of the key, and PostgreSQL and SQL Server
+keys can lead to another schema. When any part of the key is NULL there is no
+row to open, so the entry is disabled. It does not appear in the results of your
+own queries, where a column may not come from the table. MySQL keys that point
+to another database are not followed. After changing keys, refresh the tables.
+
+![The result grid menu of order_items with Open referenced row leading to products](docs/assets/workspace-foreign-key.png)
+
 ### Visual query plans
 
 Select one statement or put the cursor inside it and choose **Explain** beside
