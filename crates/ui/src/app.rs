@@ -146,6 +146,7 @@ pub enum Message {
     Redo,
     Format(formatting::Action),
     /// Save the renderer for the next start.
+    SetTheme(ui::Appearance),
     SetRenderer(Renderer),
     RendererSaved(Result<(), String>),
     Find(crate::find::Action),
@@ -399,8 +400,15 @@ impl App {
         }
     }
 
-    pub fn theme(&self) -> Theme {
-        ui::theme()
+    fn save_look(&self) -> Task<Message> {
+        let Some(store) = rendering::Store::default_location() else {
+            return Task::none();
+        };
+        let (renderer, appearance) = (self.renderer, ui::appearance());
+        Task::perform(
+            run_io(move || store.save(renderer, appearance)),
+            Message::RendererSaved,
+        )
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -756,6 +764,10 @@ impl App {
                 self.sidebar_open = !self.sidebar_open;
                 Task::none()
             }
+            Message::SetTheme(appearance) => {
+                ui::set_appearance(appearance);
+                self.save_look()
+            }
             Message::SetRenderer(renderer) => {
                 self.renderer = renderer;
                 self.notice = Some(match renderer {
@@ -769,14 +781,11 @@ impl App {
                         "Restart CastorDB to draw with the GPU, smoother on large screens.".into()
                     }
                 });
-                let Some(store) = rendering::Store::default_location() else {
-                    return Task::none();
-                };
-                Task::perform(run_io(move || store.save(renderer)), Message::RendererSaved)
+                self.save_look()
             }
             Message::RendererSaved(Ok(())) => Task::none(),
             Message::RendererSaved(Err(error)) => {
-                self.notice = Some(format!("Renderer choice not saved: {error}"));
+                self.notice = Some(format!("Theme and renderer not saved: {error}"));
                 Task::none()
             }
             Message::ChartSaved(result) => {
@@ -2841,8 +2850,8 @@ impl App {
         };
 
         let (label, color) = match &self.connection {
-            ConnectionState::Disconnected => ("Disconnected", ui::MUTED),
-            ConnectionState::Connecting => ("Connecting…", ui::ORANGE),
+            ConnectionState::Disconnected => ("Disconnected", ui::MUTED.get()),
+            ConnectionState::Connecting => ("Connecting…", ui::ORANGE.get()),
             ConnectionState::Connected { label, .. } => (label.as_str(), self.safety.tint()),
         };
         let cursor = self.tab().editor.cursor().position;
@@ -3050,7 +3059,7 @@ impl App {
 }
 
 /// Same footprint as `ui::tool`, so the tab does not move when it is hovered.
-fn unsaved_dot(color: iced::Color) -> Element<'static, Message> {
+fn unsaved_dot(color: ui::Tone) -> Element<'static, Message> {
     let dot = container(space())
         .width(8)
         .height(8)

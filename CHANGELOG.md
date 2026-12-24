@@ -15,6 +15,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   table previews are read-only there and a failed import into an existing table can
   leave rows behind; the import wizard says so.
 - The core API adds `DriverKind::ClickHouse`, `ClickHouseConfig` and `ClickHouseDriver`.
+- Light theme. Choose **Dark**, **Light** or **System** on the home page or in the
+  command palette. The change applies at once, and charts and diagrams are exported
+  with the colors on screen. CastorDB still starts dark until you choose another.
 - See the structure of a table or view. Right-click it in the explorer to list its keys,
   indexes and triggers beside the SQL that creates it, ready to copy. PostgreSQL and SQL
   Server do not keep that SQL for tables, so CastorDB writes it from their catalog.

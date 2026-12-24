@@ -23,7 +23,7 @@ use iced::widget::operation::scroll_to;
 use iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, mouse_area, space, stack, text, Column, Id, Row, Scrollable};
-use iced::{keyboard, Border, Color, Element, Fill, Font, Point, Size, Task};
+use iced::{keyboard, Border, Element, Fill, Font, Point, Size, Task};
 
 use crate::app::Message;
 use crate::design as ui;
@@ -1340,20 +1340,26 @@ fn cell<'a>(content: impl Into<Element<'a, Message>>, width: f32, style: CellSty
         .style(move |_| {
             let (background, text_color) = match style {
                 CellStyle::Normal { striped } => (if striped { ui::PANEL } else { ui::BASE }, ui::TEXT),
-                CellStyle::Null => (iced::color!(0x242332), iced::color!(0xc9aedc)),
+                CellStyle::Null => (
+                    ui::tone(iced::color!(0x242332), iced::color!(0xf3ecf8)),
+                    ui::PURPLE,
+                ),
                 CellStyle::Selected => (ui::TINT, ui::ACCENT),
-                CellStyle::Pending => (iced::color!(0x3e3027), ui::ORANGE),
-                CellStyle::Deleted => (iced::color!(0x41232f), ui::RED),
+                CellStyle::Pending => (
+                    ui::tone(iced::color!(0x3e3027), iced::color!(0xfdeedd)),
+                    ui::ORANGE,
+                ),
+                CellStyle::Deleted => (ui::tone(iced::color!(0x41232f), iced::color!(0xfce3e6)), ui::RED),
                 CellStyle::RowNumber => (ui::PANEL, ui::MUTED),
             };
             container::Style {
                 background: Some(background.into()),
-                text_color: Some(text_color),
+                text_color: Some(text_color.get()),
                 border: Border {
                     color: if matches!(style, CellStyle::Selected) {
-                        ui::ACCENT
+                        ui::ACCENT.get()
                     } else {
-                        ui::LINE
+                        ui::LINE.get()
                     },
                     width: 0.5,
                     radius: 0.0.into(),
@@ -1408,15 +1414,15 @@ fn header_cell(
             match look {
                 HeaderLook::Normal => ui::RAISED,
                 HeaderLook::Dragged => ui::TINT,
-                HeaderLook::Target => Color::from_rgb8(0x24, 0x40, 0x3c),
+                HeaderLook::Target => ui::tone(iced::color!(0x24403c), iced::color!(0xbfe7dc)),
             }
             .into(),
         ),
         border: Border {
             color: if look == HeaderLook::Normal {
-                ui::LINE
+                ui::LINE.get()
             } else {
-                ui::ACCENT
+                ui::ACCENT.get()
             },
             width: if look == HeaderLook::Target { 1.5 } else { 0.5 },
             radius: 0.0.into(),

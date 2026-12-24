@@ -41,9 +41,9 @@ impl Safety {
 
     pub fn tint(&self) -> Color {
         match self.environment {
-            Environment::Development => ui::ACCENT,
-            Environment::Staging => ui::ORANGE,
-            Environment::Production => ui::RED,
+            Environment::Development => ui::ACCENT.get(),
+            Environment::Staging => ui::ORANGE.get(),
+            Environment::Production => ui::RED.get(),
         }
     }
 

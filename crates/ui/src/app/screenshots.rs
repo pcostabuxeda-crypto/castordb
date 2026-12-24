@@ -37,14 +37,16 @@ fn draw<M>(mut view: Element<'_, M>, renderer: &mut Renderer, name: &str) -> Res
         &tree,
         renderer,
         &ui::theme(),
-        &renderer::Style { text_color: ui::TEXT },
+        &renderer::Style {
+            text_color: ui::TEXT.get(),
+        },
         Layout::new(&node),
         mouse::Cursor::Unavailable,
         &bounds,
     );
 
     let pixels = Size::new(1920, 1230);
-    let rgba = renderer.screenshot(pixels, 1.5, ui::BASE);
+    let rgba = renderer.screenshot(pixels, 1.5, ui::BASE.get());
     let dimensions = IntSize::from_wh(pixels.width, pixels.height).ok_or("Invalid screenshot size")?;
     let image = Pixmap::from_vec(rgba, dimensions).ok_or("Invalid screenshot buffer")?;
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/readme");
@@ -291,6 +293,9 @@ LIMIT 10;";
     query(&mut app, sql);
     receive(&mut app, &mut events).await?;
     capture(&app, &mut renderer, "query")?;
+    ui::set_appearance(ui::Appearance::Light);
+    capture(&app, &mut renderer, "light")?;
+    ui::set_appearance(ui::Appearance::Dark);
 
     let _ = app.update(Message::NewTab);
     app.tab_mut().editor = text_editor::Content::with_text(
@@ -517,7 +522,13 @@ async fn partial_repaints_leave_the_rest_of_the_grid_menu_alone() -> Result<()> 
     let mut pixels = Pixmap::new(width, height).ok_or("Invalid size")?;
     let mut mask = Mask::new(width, height).ok_or("Invalid size")?;
     let mut paint = |pixels: &mut Pixmap, region| {
-        renderer.draw(&mut pixels.as_mut(), &mut mask, &viewport, &[region], ui::BASE);
+        renderer.draw(
+            &mut pixels.as_mut(),
+            &mut mask,
+            &viewport,
+            &[region],
+            ui::BASE.get(),
+        );
     };
     paint(&mut pixels, Rectangle::with_size(Size::new(1280.0, 820.0)));
     for tile in 0..8 {
@@ -1048,12 +1059,14 @@ impl Driver {
             &self.tree,
             renderer,
             &ui::theme(),
-            &renderer::Style { text_color: ui::TEXT },
+            &renderer::Style {
+                text_color: ui::TEXT.get(),
+            },
             Layout::new(&node),
             mouse::Cursor::Unavailable,
             &bounds,
         );
-        renderer.screenshot(Size::new(1280, 820), 1.0, ui::BASE)
+        renderer.screenshot(Size::new(1280, 820), 1.0, ui::BASE.get())
     }
 }
 
@@ -1103,6 +1116,28 @@ async fn render_diagram_search() -> Result<()> {
     let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
     pick_customer_id(&mut app, &mut driver)?;
     capture(&app, &mut driver.renderer, "diagram-search")
+}
+
+#[tokio::test]
+async fn a_system_change_repaints_every_screen() -> Result<()> {
+    use iced::theme::Mode;
+    let (app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    let mut desktop = Desktop::from_app(app);
+    let dark = driver.frame(desktop.active_app());
+    // A fixed theme ignores the system, and only then does the window have its own.
+    let _ = desktop.update(workspaces::Action::System(Mode::Light));
+    assert!(dark == driver.frame(desktop.active_app()));
+    assert!(desktop.theme().is_some());
+    ui::set_appearance(ui::Appearance::System);
+    let _ = desktop.update(workspaces::Action::System(Mode::Light));
+    assert!(desktop.theme().is_none());
+    // No dark pixel may survive in the cached tables, background or lists.
+    let light = driver.frame(desktop.active_app());
+    let dim = |frame: &[u8]| frame.chunks(4).filter(|p| p[0] < 0x40 && p[2] < 0x40).count();
+    assert!(dim(&dark) > 900_000 && dim(&light) < 60_000, "{}", dim(&light));
+    let _ = desktop.update(workspaces::Action::System(Mode::Dark));
+    assert!(dark == driver.frame(desktop.active_app()));
+    Ok(())
 }
 
 #[tokio::test]

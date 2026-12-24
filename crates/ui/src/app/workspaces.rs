@@ -54,6 +54,7 @@ pub struct Desktop {
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    System(iced::theme::Mode),
     Session(session::Command),
     Compare(Command),
     Current(Message),
@@ -70,7 +71,11 @@ impl Desktop {
         let restore = desktop.load_session();
         (
             desktop,
-            Task::batch([restore, load.map(|m| Action::Scoped(1, m))]),
+            Task::batch([
+                restore,
+                load.map(|m| Action::Scoped(1, m)),
+                iced::system::theme().map(Action::System),
+            ]),
         )
     }
 
@@ -96,8 +101,17 @@ impl Desktop {
         self.current().app.title()
     }
 
-    pub fn theme(&self) -> Theme {
-        self.current().app.theme()
+    /// `None` lets the window follow the system: macOS reports no changes to
+    /// a window with a fixed theme. `view` applies the colours in every case.
+    pub fn theme(&self) -> Option<Theme> {
+        (ui::appearance() != ui::Appearance::System).then(ui::theme)
+    }
+
+    pub fn style(&self, _: &Theme) -> iced::theme::Style {
+        iced::theme::Style {
+            background_color: ui::BASE.get(),
+            text_color: ui::TEXT.get(),
+        }
     }
 
     pub fn subscription(&self) -> Subscription<Action> {
@@ -111,6 +125,7 @@ impl Desktop {
         Subscription::batch(engines.chain([
             self.current().app.subscription().map(Action::Current),
             self.session.subscription(),
+            iced::system::theme_changes().map(Action::System),
         ]))
     }
 
@@ -286,6 +301,10 @@ impl Desktop {
     }
 
     pub fn view(&self) -> Element<'_, Action> {
+        iced::widget::themer(Some(ui::theme()), self.body()).into()
+    }
+
+    fn body(&self) -> Element<'_, Action> {
         if let Some(view) = self.session.view() {
             return view;
         }
@@ -304,8 +323,8 @@ impl Desktop {
             let active = item.id == id;
             let (label, color) = match &item.app.connection {
                 ConnectionState::Connected { label, .. } => (label.as_str(), item.app.safety.accent()),
-                ConnectionState::Connecting => ("Connecting…", ui::ORANGE),
-                ConnectionState::Disconnected => ("Disconnected", ui::MUTED),
+                ConnectionState::Connecting => ("Connecting…", ui::ORANGE.get()),
+                ConnectionState::Disconnected => ("Disconnected", ui::MUTED.get()),
             };
             let status = if item.busy() {
                 "  Running…"
