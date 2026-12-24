@@ -23,6 +23,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 use tokio_rustls::rustls::{self, pki_types::ServerName};
 use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
@@ -47,8 +48,10 @@ const MAX_ERROR: usize = 64 * 1024;
 /// The server gives up after 30 seconds without being able to send, and no query
 /// setting changes that. So while the user looks at a page, keep reading a little.
 const READ_AHEAD_EVERY: Duration = Duration::from_secs(10);
-const READ_AHEAD_BYTES: usize = 64 * 1024;
-/// About three hours of waiting. After that the server closes the query.
+/// Linux lets the server send again once a third of its send buffer is free, and
+/// that buffer grows to 4 MiB: less than about 1.4 MiB in 30 seconds is not enough.
+const READ_AHEAD_BYTES: usize = 1024 * 1024;
+/// About ten minutes of waiting. After that the server closes the query.
 const MAX_READ_AHEAD: usize = 64 * 1024 * 1024;
 /// Tables ClickHouse keeps behind materialized views are not listed.
 const VISIBLE: &str = "database = currentDatabase() AND NOT startsWith(name, '.inner')";
@@ -618,6 +621,7 @@ impl Client {
             format: header("x-clickhouse-format").map(str::to_owned),
             kinds: Vec::new(),
             written: header("x-clickhouse-summary").map_or(0, written_rows),
+            read_ahead_at: Instant::now() + READ_AHEAD_EVERY,
             _connection: task,
         };
         if !head.status.is_success() || header("x-clickhouse-exception-code").is_some() {
@@ -696,6 +700,8 @@ struct Reply {
     format: Option<String>,
     kinds: Vec<Kind>,
     written: u64,
+    /// Kept between pages: small ones come from `buffer` and read nothing.
+    read_ahead_at: Instant,
     _connection: JoinSet<()>,
 }
 
@@ -720,11 +726,12 @@ impl Reply {
 
     /// Reads a little after a while. Safe to drop at any point.
     async fn read_ahead(&mut self) {
-        tokio::time::sleep(READ_AHEAD_EVERY).await;
+        tokio::time::sleep_until(self.read_ahead_at).await;
         let goal = (self.buffer.len() - self.start + READ_AHEAD_BYTES).min(MAX_READ_AHEAD);
         while !self.ended && self.buffer.len() - self.start < goal {
             self.fill().await;
         }
+        self.read_ahead_at = Instant::now() + READ_AHEAD_EVERY;
     }
 
     /// Range of the next line in `buffer`, without its line feed.
