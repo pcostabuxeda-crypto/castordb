@@ -287,6 +287,7 @@
         <p class="mt-3 leading-relaxed text-ink/80">Cada aba tem seu próprio editor com realce de sintaxe e autocompletar baseado no esquema (<kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl+Space</kbd>). A grade virtualizada busca páginas de 500 linhas enquanto você rola e desenha só as células visíveis. Arraste os cabeçalhos para reordenar colunas, fixe-as ou oculte-as, e selecione intervalos com Shift+clique para colar em planilhas. Edite a prévia de uma tabela, escolha <strong>Review SQL</strong> para conferir as instruções e confirme tudo em uma única transação.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Clique com o botão direito em um intervalo selecionado e escolha <strong>Copy selection as</strong> CSV, JSON ou Markdown. A cópia respeita filtros, ordenação, ordem das colunas e colunas ocultas, e NULL nunca vira texto vazio.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Localizar e substituir pode buscar <strong>palavras inteiras</strong>, de modo que <code>id</code> ignora <code>customer_id</code>, ou ficar <strong>só na seleção</strong>. Nesse caso, <strong>Replace all</strong> muda apenas aquele bloco e um único Ctrl+Z desfaz tudo.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span> O autocompletar também conhece expressões de tabela comuns (CTEs). Digite o nome de uma CTE depois de <code>FROM</code> ou <code>JOIN</code>, ou o alias dela e um ponto, para escolher suas colunas sem executar a consulta.</p>
       </figcaption>
     </figure>
 
@@ -298,6 +299,29 @@
         <h3 class="text-xl font-bold">Diagramas de esquema interativos</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Explore as chaves estrangeiras de qualquer conexão em um diagrama com busca. Clique em uma tabela para destacar suas ligações, arraste os cartões, mova a vista, dê zoom e use <strong>Export SVG</strong> para salvar o diagrama completo.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Um minimapa recolhível mostra todas as tabelas e a área visível. Clique nele ou arraste-o para se mover por esquemas grandes.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span> A busca também encontra colunas. Escolha um resultado para centralizar a tabela e destacar a coluna.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-parameters.png" width="1920" height="1230" loading="lazy"
+           alt="Diálogo de parâmetros de consulta com valores de texto, número e NULL no banco de dados de exemplo"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Parâmetros de consulta <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Escreva <code>:name</code> no lugar de um valor e o CastorDB o pede antes de <strong>Run</strong>, <strong>Run all</strong> ou <strong>Explain</strong>. Escolha texto, número ou NULL e não use aspas: o CastorDB as adiciona conforme o banco conectado, então um valor não pode mudar o resto da consulta.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Os valores continuam preenchidos até você fechar o espaço de trabalho. O editor e o histórico guardam a consulta como você a escreveu.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-foreign-key.png" width="1920" height="1230" loading="lazy"
+           alt="Menu de contexto da tabela order_items com Open referenced row, que leva a products"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Seguir uma chave estrangeira <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Abra uma tabela, clique com o botão direito em um valor de chave estrangeira e escolha <strong>Open referenced row</strong>. A linha para a qual ele aponta abre em uma nova aba com seu próprio filtro.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Chaves compostas filtram por todas as colunas, e as do PostgreSQL e do SQL Server podem levar a outro esquema.</p>
       </figcaption>
     </figure>
 
@@ -308,6 +332,7 @@
       <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">Gráficos na hora</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Escolha <strong>Chart</strong> na barra de resultados e veja as linhas carregadas em barras, linhas, pizza ou dispersão, sem executar o SQL de novo. Passe o mouse para ver os valores e use <strong>Export PNG</strong> para salvar uma imagem de 1440 × 810.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span> Selecione duas ou mais células para ver a contagem, os NULL, a soma, a média, o mínimo e o máximo sem executar outra consulta.</p>
       </figcaption>
     </figure>
 
@@ -390,6 +415,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
         <h3 class="mt-4 font-semibold">Comparar esquemas</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Compare tabelas, colunas, tipos, nulabilidade, chaves primárias e chaves estrangeiras entre duas conexões, até SQLite com PostgreSQL, e exporte as diferenças em JSON.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span> Veja quantas tabelas e colunas foram adicionadas, removidas ou alteradas e salve um relatório Markdown legível com todas as diferenças ou só com as que você filtrou.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
@@ -410,6 +436,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg>
         <h3 class="mt-4 font-semibold">Consulte arquivos locais <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Novo</span></h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Solte um arquivo Parquet, CSV ou JSON para ver suas linhas, analisar estatísticas das colunas e consultar as colunas escolhidas em um espaço de trabalho DuckDB, sem importar os dados.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span> Marque vários arquivos do mesmo formato e escolha <strong>Combine</strong> para alinhar as colunas pelo nome, com uma coluna opcional para o arquivo de origem.</p>
       </div>
     </div>
 

@@ -287,6 +287,7 @@
         <p class="mt-3 leading-relaxed text-ink/80">每个标签页都有独立的编辑器，支持语法高亮和基于数据库结构的自动补全（<kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl+Space</kbd>）。虚拟化表格在滚动时按每页 500 行加载，只绘制可见的单元格。拖动表头可调整列的顺序，也可固定或隐藏列；用 Shift+点击选择区域，即可粘贴到电子表格中。编辑表预览后，选择 <strong>Review SQL</strong> 检查语句，再在一个事务中提交。</p>
         <p class="mt-3 leading-relaxed text-ink/80">右键点击选中的区域，选择 <strong>Copy selection as</strong>，即可复制为 CSV、JSON 或 Markdown。复制时会保留筛选、排序、列顺序和隐藏列的设置，NULL 也不会变成空文本。</p>
         <p class="mt-3 leading-relaxed text-ink/80">查找和替换可以只匹配<strong>整个单词</strong>，因此 <code>id</code> 不会匹配 <code>customer_id</code>；也可以<strong>仅限所选内容</strong>。此时 <strong>Replace all</strong> 只更改该部分，按一次 Ctrl+Z 即可撤销。</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 自动补全也支持公用表表达式（CTE）。在 <code>FROM</code> 或 <code>JOIN</code> 后输入 CTE 名称，或输入其别名和一个点，即可选择它的列，无需执行查询。</p>
       </figcaption>
     </figure>
 
@@ -298,6 +299,29 @@
         <h3 class="text-xl font-bold">交互式数据库关系图</h3>
         <p class="mt-3 leading-relaxed text-ink/80">在可搜索的关系图中查看任意连接的外键。点击表可突出显示其关联，还可以拖动卡片、平移和缩放，并用 <strong>Export SVG</strong> 保存完整的关系图。</p>
         <p class="mt-3 leading-relaxed text-ink/80">可折叠的小地图显示所有表和当前可见区域。点击或拖动它，即可在大型结构中移动。</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 搜索框也能查找列。选择一个匹配项，即可将其所在的表居中并高亮显示该列。</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-parameters.png" width="1920" height="1230" loading="lazy"
+           alt="示例数据库中的查询参数对话框，包含文本、数字和 NULL 值"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">查询参数 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">在需要填值的位置写上 <code>:name</code>，CastorDB 会在 <strong>Run</strong>、<strong>Run all</strong> 或 <strong>Explain</strong> 之前询问该值。选择文本、数字或 NULL，无需加引号：CastorDB 会根据所连接的数据库自动添加，因此填入的值不会改变查询的其余部分。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">填写的值会一直保留到关闭工作区为止。编辑器和历史记录会保留您所写的原始查询。</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-foreign-key.png" width="1920" height="1230" loading="lazy"
+           alt="order_items 表的右键菜单，其中 Open referenced row 指向 products"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">跟随外键 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">打开一个表，右键点击外键值并选择 <strong>Open referenced row</strong>。它所指向的行会在新标签页中打开，并带有自己的筛选条件。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">复合键会按所有列筛选，PostgreSQL 和 SQL Server 的外键还可以指向另一个 schema。</p>
       </figcaption>
     </figure>
 
@@ -308,6 +332,7 @@
       <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">即时生成图表</h3>
         <p class="mt-3 leading-relaxed text-ink/80">在结果工具栏中选择 <strong>Chart</strong>，即可将已加载的行绘制为柱状图、折线图、饼图或散点图，无需重新运行 SQL。悬停可查看数值，用 <strong>Export PNG</strong> 可保存 1440 × 810 的图片。</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 选中两个或更多单元格，即可查看计数、NULL 数量、总和、平均值、最小值和最大值，无需再次执行查询。</p>
       </figcaption>
     </figure>
 
@@ -390,6 +415,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
         <h3 class="mt-4 font-semibold">比较数据库结构</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">比较两个连接之间的表、列、类型、可空性、主键和外键，甚至可以比较 SQLite 与 PostgreSQL，并将差异导出为 JSON。</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 查看新增、删除和更改了多少个表和列，并将全部差异或仅筛选出的差异保存为易读的 Markdown 报告。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
@@ -410,6 +436,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg>
         <h3 class="mt-4 font-semibold">查询本地文件 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">拖入 Parquet、CSV 或 JSON 文件，即可预览行、分析列统计信息，并在 DuckDB 工作区中查询所选的列，无需导入数据。</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 勾选多个相同格式的文件并选择 <strong>Combine</strong>，即可按名称对齐各列，还可以添加一列显示来源文件。</p>
       </div>
     </div>
 

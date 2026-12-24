@@ -301,6 +301,7 @@
           Edit a table preview, choose <strong>Review SQL</strong> to inspect the statements, then commit them in one transaction.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Right-click a selected range and choose <strong>Copy selection as</strong> CSV, JSON or Markdown. The copy keeps filters, sorting, column order and hidden columns, and NULL never turns into empty text.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Find and replace can match a <strong>whole word</strong>, so <code>id</code> skips <code>customer_id</code>, or stay <strong>in the selection</strong>. <strong>Replace all</strong> then changes only that block, and one Ctrl+Z undoes it.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span> Autocomplete also knows common table expressions. Type a CTE name after <code>FROM</code> or <code>JOIN</code>, or its alias and a dot, to pick its columns without running the query.</p>
       </figcaption>
     </figure>
 
@@ -313,6 +314,29 @@
         <p class="mt-3 leading-relaxed text-ink/80">Explore the foreign keys of any connection in a searchable diagram. Click a table to highlight its links,
           drag cards, pan and zoom, and <strong>Export SVG</strong> to save the full layout.</p>
         <p class="mt-3 leading-relaxed text-ink/80">A foldable minimap shows every table and the visible area. Click or drag it to move around large schemas.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span> The search box also finds columns. Choose a match to center its table and highlight the column.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-parameters.png" width="1920" height="1230" loading="lazy"
+           alt="Query parameters dialog with text, number and NULL values in the sample database"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Query parameters <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Write <code>:name</code> where a value goes and CastorDB asks for it before <strong>Run</strong>, <strong>Run all</strong> or <strong>Explain</strong>. Choose text, number or NULL and leave out the quotes: CastorDB adds them for the connected database, so a value cannot change the rest of the query.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Values stay filled in until you close the workspace. The editor and the history keep the query as you wrote it.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-foreign-key.png" width="1920" height="1230" loading="lazy"
+           alt="Right-click menu of the order_items table with Open referenced row leading to products"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Follow a foreign key <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Open a table, right-click a foreign key value and choose <strong>Open referenced row</strong>. The row it points to opens in a new tab with its own filter.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Composite keys filter by every column, and PostgreSQL and SQL Server keys can lead to another schema.</p>
       </figcaption>
     </figure>
 
@@ -324,6 +348,7 @@
         <h3 class="text-xl font-bold">Instant charts on results</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Choose <strong>Chart</strong> in the results toolbar and plot loaded rows as bars, lines, pie or scatter, without rerunning SQL.
           Hover to see values and <strong>Export PNG</strong> to save a 1440 × 810 image.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span> Select two or more cells to see their count, NULLs, sum, average, minimum and maximum without running another query.</p>
       </figcaption>
     </figure>
 
@@ -410,6 +435,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
         <h3 class="mt-4 font-semibold">Compare schemas</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Compare tables, columns, types, nullability, primary keys and foreign keys across two connections, even SQLite against PostgreSQL, and export the differences as JSON.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span> See how many tables and columns were added, removed or changed, and save a readable Markdown report of all the differences or only the ones you filtered.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
@@ -430,6 +456,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg>
         <h3 class="mt-4 font-semibold">Query local files <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">New</span></h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Drop a Parquet, CSV or JSON file to preview its rows, analyze column statistics and query selected columns in a DuckDB workspace, without importing the data.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span> Tick several files of the same format and choose <strong>Combine</strong> to line up their columns by name, with an optional column for the source file.</p>
       </div>
     </div>
 
