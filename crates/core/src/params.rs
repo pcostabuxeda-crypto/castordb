@@ -64,11 +64,33 @@ pub fn is_number(text: &str) -> bool {
         && text.parse::<f64>().is_ok_and(f64::is_finite)
 }
 
-/// Byte ranges of `:name` outside strings, comments and quoted names.
 fn placeholders(kind: DriverKind, sql: &str) -> Vec<Range<usize>> {
-    use DriverKind::{DuckDb, MySql, Postgres, SqlServer, Sqlite};
+    scan(kind, sql).0
+}
+
+/// Ranges of the statements in a script, split with the quoting of its engine.
+pub(crate) fn statements(kind: DriverKind, sql: &str) -> Vec<Range<usize>> {
+    let ends = scan(kind, sql).1;
+    let mut start = 0;
+    let mut found = Vec::new();
+    for end in ends.into_iter().chain([sql.len()]) {
+        let piece = sql[start..end].trim();
+        // Leaves out the pieces that are empty or only a comment.
+        if !crate::sql::split_statements(piece).is_empty() {
+            let from = start + (sql[start..end].len() - sql[start..end].trim_start().len());
+            found.push(from..from + piece.len());
+        }
+        start = end + 1;
+    }
+    found
+}
+
+/// Byte ranges of `:name` and offsets of `;`, outside strings, comments and quoted names.
+fn scan(kind: DriverKind, sql: &str) -> (Vec<Range<usize>>, Vec<usize>) {
+    use DriverKind::{ClickHouse, DuckDb, MySql, Postgres, SqlServer, Sqlite};
     let postgres_like = matches!(kind, Postgres | DuckDb);
     let mut found = Vec::new();
+    let mut ends = Vec::new();
     let mut pos = 0;
     while let Some(c) = sql[pos..].chars().next() {
         let rest = &sql[pos..];
@@ -77,10 +99,10 @@ fn placeholders(kind: DriverKind, sql: &str) -> Vec<Range<usize>> {
             '\'' => quoted(
                 rest,
                 '\'',
-                kind == MySql || (postgres_like && escape_prefix(&sql[..pos])),
+                matches!(kind, MySql | ClickHouse) || (postgres_like && escape_prefix(&sql[..pos])),
             ),
-            '"' => quoted(rest, '"', kind == MySql),
-            '`' if matches!(kind, MySql | Sqlite) => quoted(rest, '`', false),
+            '"' => quoted(rest, '"', matches!(kind, MySql | ClickHouse)),
+            '`' if matches!(kind, MySql | Sqlite | ClickHouse) => quoted(rest, '`', kind == ClickHouse),
             '[' if kind == SqlServer => quoted(rest, ']', false),
             '[' if kind == Sqlite => rest.find(']').map_or(rest.len(), |end| end + 1),
             // MySQL reads `5--1` as a subtraction.
@@ -90,8 +112,9 @@ fn placeholders(kind: DriverKind, sql: &str) -> Vec<Range<usize>> {
                 line(rest)
             }
             '#' if kind == MySql => line(rest),
+            '#' if kind == ClickHouse && rest[1..].starts_with([' ', '!']) => line(rest),
             '/' if rest.starts_with("/*") => comment(rest, !matches!(kind, MySql | Sqlite)),
-            '$' if postgres_like && !is_word_char(before) => dollar_quoted(rest),
+            '$' if (postgres_like || kind == ClickHouse) && !is_word_char(before) => dollar_quoted(rest),
             // Glued to an operand it is a cast (`x::int`), a slice (`a[1:n]`),
             // a struct key (`{'k':v}`) or a label.
             ':' if rest[1..].starts_with(is_word_start)
@@ -102,11 +125,15 @@ fn placeholders(kind: DriverKind, sql: &str) -> Vec<Range<usize>> {
                 found.push(pos..pos + len);
                 len
             }
+            ';' => {
+                ends.push(pos);
+                1
+            }
             _ => c.len_utf8(),
         };
         pos += len;
     }
-    found
+    (found, ends)
 }
 
 fn word(text: &str) -> usize {

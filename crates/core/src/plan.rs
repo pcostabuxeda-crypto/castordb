@@ -46,6 +46,7 @@ pub(crate) fn command(kind: DriverKind, sql: &str) -> Result<String, DbError> {
         DriverKind::DuckDb | DriverKind::Postgres => "EXPLAIN (FORMAT JSON)",
         // The prepared protocol accepts one statement, and the session is read-only.
         DriverKind::MySql => "EXPLAIN FORMAT=JSON",
+        DriverKind::ClickHouse => "EXPLAIN json = 1, indexes = 1",
     };
     Ok(format!("{prefix} {statement}"))
 }
@@ -102,6 +103,54 @@ pub(crate) fn duckdb(json: &str) -> Result<Vec<Step>, DbError> {
     }
     if steps.is_empty() {
         return Err(DbError::InvalidConfig("DuckDB returned an empty plan.".into()));
+    }
+    Ok(steps)
+}
+
+/// ClickHouse estimates neither rows nor cost, but says how much of the table
+/// each index leaves to read.
+pub(crate) fn clickhouse(json: &str) -> Result<Vec<Step>, DbError> {
+    fn visit(node: &Value, depth: usize, steps: &mut Vec<Step>) {
+        let operation = node["Node Type"].as_str().unwrap_or("Step").to_owned();
+        let mut access = if operation.starts_with("ReadFrom") {
+            Access::Scan
+        } else {
+            Access::Other
+        };
+        let mut detail = vec![node["Description"].as_str().unwrap_or_default().to_owned()];
+        for index in node["Indexes"].as_array().into_iter().flatten() {
+            let count = |key: &str| index[key].as_u64();
+            let (Some(selected), Some(initial)) = (count("Selected Granules"), count("Initial Granules"))
+            else {
+                continue;
+            };
+            if selected < initial {
+                access = Access::Index;
+            }
+            let kind = index["Type"].as_str().unwrap_or("Index");
+            let name = index["Name"]
+                .as_str()
+                .map_or(String::new(), |name| format!(" {name}"));
+            detail.push(format!("{kind}{name}: {selected}/{initial} granules"));
+        }
+        detail.retain(|part| !part.is_empty());
+        steps.push(Step {
+            depth,
+            operation,
+            detail: detail.join(" · "),
+            access,
+            rows: None,
+            cost: None,
+        });
+        for child in node["Plans"].as_array().into_iter().flatten() {
+            visit(child, depth + 1, steps);
+        }
+    }
+    let roots: Vec<Value> = serde_json::from_str(json)
+        .map_err(|e| DbError::InvalidConfig(format!("Invalid ClickHouse plan: {e}")))?;
+    let mut steps = Vec::new();
+    for root in &roots {
+        visit(&root["Plan"], 0, &mut steps);
     }
     Ok(steps)
 }

@@ -176,6 +176,51 @@ async fn render_duckdb() -> Result<()> {
 }
 
 #[tokio::test]
+#[ignore = "generates a workspace image in target/readme, needs CASTORDB_CLICKHOUSE_URL"]
+async fn render_clickhouse() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let url = std::env::var("CASTORDB_CLICKHOUSE_URL")?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    let _ = app.update(Message::NewClickHouse);
+    let _ = app.update(Message::Form(FormMessage::PastedUrl(url.clone())));
+    let _ = app.update(Message::Form(FormMessage::Database("castor_demo".into())));
+    capture(&app, &mut renderer, "clickhouse-form")?;
+    // The editor would ask before running DROP.
+    let config = castordb_core::ClickHouseConfig::from_url(&url)?;
+    let server = castordb_core::connect(&castordb_core::ConnectionConfig::ClickHouse(config)).await?;
+    let setup = "DROP DATABASE IF EXISTS castor_demo;
+CREATE DATABASE castor_demo;
+USE castor_demo;
+CREATE TABLE page_views (at DateTime('UTC'), page LowCardinality(String), country FixedString(2),
+    visitor UInt64, ms UInt16, INDEX by_country country TYPE set(100) GRANULARITY 4)
+    ENGINE = MergeTree PARTITION BY toYYYYMM(at) ORDER BY (page, at);
+CREATE VIEW slow_pages AS SELECT page, quantile(0.95)(ms) AS p95 FROM page_views GROUP BY page;
+INSERT INTO page_views SELECT toDateTime('2026-11-01 00:00:00', 'UTC') + number * 5,
+    ['/home', '/pricing', '/docs', '/blog', '/login'][1 + sipHash64(number) % 5],
+    ['ES', 'FR', 'DE', 'US', 'BR'][1 + sipHash64(number, 1) % 5],
+    sipHash64(number, 2) % 90000, 40 + sipHash64(number, 3) % 900 FROM numbers(1000000);";
+    let mut cursor = server.execute(setup.into(), castordb_core::QueryOptions::new(10));
+    while cursor.next_page().await?.is_some() {}
+    let _ = app.update(Message::Connect);
+    receive(&mut app, &mut events).await?;
+    query(
+        &mut app,
+        "SELECT toStartOfHour(at) AS hour, page, count() AS views,
+       uniq(visitor) AS visitors, quantile(0.95)(ms) AS p95_ms
+FROM page_views
+WHERE country = 'ES'
+GROUP BY hour, page
+ORDER BY hour, views DESC;",
+    );
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "clickhouse")
+}
+
+#[tokio::test]
 #[ignore = "generates README images in target/readme"]
 async fn render_readme() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))

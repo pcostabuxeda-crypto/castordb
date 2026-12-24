@@ -21,7 +21,8 @@ pub mod structure;
 pub mod types;
 
 pub use config::{
-    ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SshAuth, SshConfig, SslMode,
+    ClickHouseConfig, ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SshAuth,
+    SshConfig, SslMode,
 };
 pub use driver::{connect, DatabaseDriver};
 pub use error::DbError;

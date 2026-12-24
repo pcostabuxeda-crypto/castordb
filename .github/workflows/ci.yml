@@ -107,7 +107,7 @@ jobs:
     steps:
       - *checkout
       - uses: dtolnay/rust-toolchain@stable
-      # All three server jobs build the same core dependencies. Reuse the
+      # All four server jobs build the same core dependencies. Reuse the
       # existing postgres key and let only that job write to it on develop.
       - &server-cache
         uses: Swatinem/rust-cache@v2
@@ -163,6 +163,30 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - *server-cache
       - run: cargo test -p castordb-core --test sqlserver --locked
+
+  clickhouse:
+    name: ClickHouse
+    runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8
+        env:
+          CLICKHOUSE_PASSWORD: castordb
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --password castordb --query 'SELECT 1'"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      CASTORDB_CLICKHOUSE_URL: clickhouse://default:castordb@127.0.0.1:8123/default
+    steps:
+      - *checkout
+      - uses: dtolnay/rust-toolchain@stable
+      - *server-cache
+      - run: cargo test -p castordb-core --test clickhouse --locked -- --include-ignored
 
   msrv:
     name: MSRV (Rust 1.94)

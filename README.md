@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  Browse SQLite, DuckDB, PostgreSQL, MySQL and SQL Server, run queries and export results on Windows, macOS and Linux.
+  Browse SQLite, DuckDB, PostgreSQL, MySQL, SQL Server and ClickHouse, run queries and export results on Windows, macOS and Linux.
 </p>
 
 <p align="center">
@@ -119,6 +119,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   MySQL, MariaDB or SQL Server, paste a URL or enter the host, port, database, user, password and SSL mode.
   SQL Server connections use a SQL Server login; Windows authentication and named
   instances (`host\instance`) are not supported, so give the instance's port.
+  The next release also connects to [ClickHouse](#clickhouse).
 - **[Query files with DuckDB](docs/assets/workspace-duckdb.png)**. Choose **Start DuckDB in memory** on Home.
   Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
   You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
@@ -149,7 +150,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   triggers and SQL definition.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
-  Cancelling stops the row stream and requests server-side cancellation on PostgreSQL, MySQL and SQL Server.
+  Cancelling stops the row stream and requests server-side cancellation on
+  PostgreSQL, MySQL, SQL Server and ClickHouse.
 - **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
   cells. A tinted background and italics distinguish `NULL` from text.
 - **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
@@ -381,7 +383,7 @@ In the next release, right-click a table or view in the explorer, or expand it a
 now, build the `develop` branch. The command palette offers **Show table structure** for the
 table you are previewing. Select part of the SQL or choose **Copy SQL** to take all of it.
 
-SQLite, DuckDB and MySQL return the definition they keep. PostgreSQL and SQL Server do not keep
+SQLite, DuckDB, MySQL and ClickHouse return the definition they keep. PostgreSQL and SQL Server do not keep
 one for tables, so CastorDB writes it from the catalog and says so below the SQL. That version
 leaves out comments, permissions and options such as storage parameters, so use the engine's own
 tools for backups. Unique keys are listed with the keys. The other indexes have their own section.
@@ -425,7 +427,8 @@ Press **Esc** or **Close plan** to return to the previous results.
 
 CastorDB requests an estimated plan without running the statement. It uses
 `EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN (FORMAT JSON)` on DuckDB and PostgreSQL,
-`EXPLAIN FORMAT=JSON` on MySQL and `SET SHOWPLAN_ALL ON` on SQL Server.
+`EXPLAIN FORMAT=JSON` on MySQL, `SET SHOWPLAN_ALL ON` on SQL Server and
+`EXPLAIN json = 1, indexes = 1` on ClickHouse.
 Select a single `SELECT`, `WITH`, `VALUES`, `INSERT`, `UPDATE` or `DELETE` statement
 without adding your own `EXPLAIN` options.
 
@@ -459,10 +462,37 @@ unsaved SQL. CastorDB asks about those tabs before closing a workspace or the wi
 
 ![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
 
+### ClickHouse
+
+In the next release, choose **ClickHouse** in the connection form or paste a
+`clickhouse://user@host/database` URL. To try it now, build the `develop` branch.
+CastorDB uses the HTTP interface: port 8123, or 8443 with TLS as on ClickHouse Cloud. With
+**prefer** it tries TLS first and uses plain HTTP if the port does not offer it; choose
+**require** when the server is not on your own network. As with the other engines, TLS
+encrypts the connection but does not verify the certificate. The native ports 9000 and 9440
+do not work here.
+
+Some things differ from the other engines, because ClickHouse has no transactions and
+several rows can share a primary key:
+
+- Table previews are read-only. To change data, write the SQL in the editor.
+- A CSV import into a new table removes the table again if a value does not fit. In an
+  existing table, rows are added in steps of about 16 MB and the earlier steps stay. The
+  error says how many rows were added.
+- A script runs in one session, so `SET`, `USE` and temporary tables work for the rest of
+  that script but not for the next one.
+- Query plans cover `SELECT` and show how much each index leaves to read, without estimated
+  rows or costs.
+
+In read-only mode the server itself refuses writes, with its `readonly` setting. Accounts
+that are already read-only can connect too. CastorDB is tested with ClickHouse 25.8 and 26.12.
+
+![Page views per hour from a ClickHouse table with a million rows](docs/assets/workspace-clickhouse.png)
+
 ### SSH tunnels
 
 For a database that only accepts connections from inside its network, open **SSH Tunnel** below
-the PostgreSQL, MySQL or SQL Server fields and check **Connect through an SSH server**. Enter the
+the PostgreSQL, MySQL, SQL Server or ClickHouse fields and check **Connect through an SSH server**. Enter the
 SSH host, port (22 by default) and user, then choose **Password** or **Private key**. Keys can be
 OpenSSH, PEM or PKCS#8 files, such as `~/.ssh/id_ed25519`; enter a passphrase only for encrypted
 keys. SSH agents and jump chains are not supported. **Host** and **Port** above stay the database
@@ -488,7 +518,7 @@ settings. Click **Connect** to apply them. The sidebar and status bar show the
 live environment and access mode even while you edit the form.
 
 In read-only mode, run one `SELECT`, `WITH` or `VALUES` statement at a time.
-DuckDB, PostgreSQL and MySQL also accept `SHOW` and `TABLE`. Browsing and exports stay available.
+DuckDB, PostgreSQL, MySQL and ClickHouse also accept `SHOW` and `TABLE`. Browsing and exports stay available.
 DuckDB requires an existing file in read-only mode and disables external file access.
 CastorDB disables grid edits and CSV imports, opens SQLite files read-only with
 [`query_only`](https://www.sqlite.org/pragma.html#pragma_query_only) enabled and
@@ -526,8 +556,8 @@ The comparison only reads metadata visible to each connection. Permissions
 can affect the results. It checks tables, columns, declared types, nullability,
 primary key membership and visible foreign key column pairs. It skips data,
 views, indexes, defaults, constraint names and key order. A whole table added
-or removed counts once. When comparing engines, SQLite and DuckDB `main`, the MySQL database and SQL Server
-`dbo` map to PostgreSQL `public` and types keep their native names.
+or removed counts once. When comparing engines, SQLite and DuckDB `main`, the MySQL or ClickHouse
+database and SQL Server `dbo` map to PostgreSQL `public` and types keep their native names.
 
 ![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
 
@@ -664,7 +694,7 @@ cargo run --release --locked -p castordb-ui
 ```
 
 The executable is in `target/release/`. You can also launch it with a SQLite file, a DuckDB file (`.duckdb` or `.ddb`), `:memory:` or a
-PostgreSQL, MySQL or SQL Server URL, for example `castordb shop.db` or
+PostgreSQL, MySQL, SQL Server or ClickHouse URL, for example `castordb shop.db` or
 `castordb sqlserver://sa@localhost/shop`.
 
 ## Contributing
@@ -704,6 +734,7 @@ crates/
       driver/postgres.rs   PostgreSQL driver
       driver/mysql.rs      MySQL and MariaDB driver
       driver/sqlserver.rs  SQL Server driver (TDS via tiberius)
+      driver/clickhouse.rs ClickHouse driver (HTTP interface via hyper)
       driver/ssh.rs        SSH tunnels (russh) and the driver that closes them
       query.rs             QueryCursor (paged, cancellable) + generic row pump
       export.rs            streaming CSV, JSON, JSON Lines, Excel and Parquet export
@@ -718,6 +749,7 @@ crates/
     tests/postgres.rs      end-to-end tests (PostgreSQL, opt-in)
     tests/mysql.rs         end-to-end tests (MySQL and MariaDB, opt-in)
     tests/sqlserver.rs     end-to-end tests (SQL Server, opt-in)
+    tests/clickhouse.rs    end-to-end tests (ClickHouse, opt-in)
     tests/ssh.rs           SSH tunnels against an in-process SSH server
     tests/sample.rs        sample database content and integrity
   ui/                      castordb-ui: Iced front-end, binary `castordb`
@@ -764,6 +796,15 @@ SQL Server tests skip when `CASTORDB_MSSQL_URL` is unset:
 docker run -d --name castordb-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Castor_db1 \
     -p 127.0.0.1:51433:1433 mcr.microsoft.com/mssql/server:2022-latest
 CASTORDB_MSSQL_URL=sqlserver://sa:Castor_db1@127.0.0.1:51433/master cargo test --workspace --locked
+```
+
+ClickHouse tests skip when `CASTORDB_CLICKHOUSE_URL` is unset:
+
+```sh
+docker run -d --name castordb-clickhouse -e CLICKHOUSE_PASSWORD=castordb \
+    -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
+    -p 127.0.0.1:18123:8123 clickhouse/clickhouse-server:25.8
+CASTORDB_CLICKHOUSE_URL=clickhouse://default:castordb@127.0.0.1:18123/default cargo test --workspace --locked
 ```
 
 SSH tunnel tests start their own SSH server and need no setup. With `CASTORDB_PG_URL` set,

@@ -9,6 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Connect to ClickHouse over its HTTP interface, with TLS or an SSH tunnel. Browse,
+  filter and export tables, run scripts, cancel queries, see plans, structure and
+  diagrams, compare schemas and import CSV files. ClickHouse has no transactions, so
+  table previews are read-only there and a failed import into an existing table can
+  leave rows behind; the import wizard says so.
+- The core API adds `DriverKind::ClickHouse`, `ClickHouseConfig` and `ClickHouseDriver`.
 - Light theme. Choose **Dark**, **Light** or **System** on the home page or in the
   command palette. The change applies at once, and charts and diagrams are exported
   with the colors on screen. CastorDB still starts dark until you choose another.
@@ -36,7 +42,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   simple column references and `AS` aliases without executing the query.
 - Query parameters. Write `:name` in a query and CastorDB asks for the value
   before **Run**, **Run all** or **Explain**. Values can be text, numbers or
-  `NULL`, are quoted for each of the five engines and stay filled in until you
+  `NULL`, are quoted for each engine and stay filled in until you
   close the workspace. The editor and query history keep the query as written.
 - Select multiple result cells to see counts, NULLs, sum, average, minimum
   and maximum without running another query. Overlapping ranges count each
@@ -91,7 +97,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   positions and sidebars across workspaces without reconnecting or running SQL.
 - Save SQL snippets in folders and search them with Ctrl/Cmd+Shift+K. Fill in
   reusable variables, preview the SQL and insert it without running it. Includes
-  examples for all five drivers and JSON import and export.
+  examples for every engine and JSON import and export.
 - Explore local Parquet, CSV and JSON files in a writable DuckDB workspace.
   Preview rows, analyze column statistics and open a query for selected columns
   in a new tab without importing the data.

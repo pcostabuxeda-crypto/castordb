@@ -72,6 +72,13 @@ pub fn view(busy: bool, session_enabled: Option<bool>) -> Element<'static, Messa
             (!busy).then_some(Message::NewSqlServer)
         ),
         shortcut(
+            Icon::Database,
+            ui::ORANGE,
+            "Connect to ClickHouse",
+            "HTTP interface, ports 8123 or 8443",
+            (!busy).then_some(Message::NewClickHouse)
+        ),
+        shortcut(
             Icon::Edit,
             ui::ORANGE,
             "Open SQL file",
