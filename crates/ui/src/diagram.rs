@@ -85,6 +85,9 @@ fn find(schema: &Schema, search: &str) -> Vec<Hit> {
     hits.into_iter().map(|(_, hit)| hit).collect()
 }
 
+/// Up to this many tables fit on screen, where an open minimap would only cover one.
+const SMALL: usize = 9;
+
 struct Scene {
     schema: Arc<Schema>,
     positions: Vec<Point>,
@@ -131,7 +134,7 @@ impl Scene {
             linked: vec![false; schema.tables.len()],
             foreign,
             backdrop: canvas::Cache::new(),
-            minimap: true,
+            minimap: schema.tables.len() > SMALL,
             overview: canvas::Cache::new(),
             hits: find(&schema, ""),
             schema,
@@ -472,11 +475,16 @@ impl Diagram {
             .width(229)
             .height(Fill)
             .style(ui::surface(ui::PANEL));
+            let minimap = scene.minimap;
             let canvas = Element::new(scene);
             let note = self
                 .notice
                 .as_deref()
-                .unwrap_or("Drag a table to move it  ·  Drag the background to pan  ·  Scroll to zoom  ·  Click or drag the minimap to move around");
+                .unwrap_or(if minimap {
+                    "Drag a table to move it  ·  Drag the background to pan  ·  Scroll to zoom  ·  Click or drag the minimap to move around"
+                } else {
+                    "Drag a table to move it  ·  Drag the background to pan  ·  Scroll to zoom"
+                });
             body = row![
                 panel,
                 column![
