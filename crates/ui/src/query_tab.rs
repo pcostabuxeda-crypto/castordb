@@ -285,9 +285,9 @@ impl QueryTab {
             .style(|_, _| text_editor::Style {
                 background: ui::BASE.into(),
                 border: Default::default(),
-                placeholder: ui::MUTED,
-                value: ui::TEXT,
-                selection: iced::color!(0x295970),
+                placeholder: ui::MUTED.get(),
+                value: ui::TEXT.get(),
+                selection: ui::SELECTION.get(),
             })
             .height(if expanded {
                 Fill

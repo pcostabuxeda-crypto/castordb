@@ -140,14 +140,14 @@ fn visible<'a>(steps: &'a [Step], collapsed: &'a HashSet<usize>) -> impl Iterato
     })
 }
 
-fn badge(label: String, color: iced::Color) -> Element<'static, Message> {
+fn badge(label: String, color: ui::Tone) -> Element<'static, Message> {
     container(text(label).size(12).color(color))
         .padding([3, 8])
         .style(ui::frame(color.scale_alpha(0.09), color.scale_alpha(0.2)))
         .into()
 }
 
-fn message(label: &str, color: iced::Color) -> Element<'_, Message> {
+fn message(label: &str, color: ui::Tone) -> Element<'_, Message> {
     scrollable(
         container(text(label).size(14).color(color))
             .padding(18)

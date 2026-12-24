@@ -312,6 +312,15 @@ impl Palette {
                 Message::SetSession(!enabled),
             );
         }
+        for (appearance, title, detail) in [
+            (ui::Appearance::Dark, "Use dark theme", "Appearance"),
+            (ui::Appearance::Light, "Use light theme", "Appearance"),
+            (ui::Appearance::System, "Match system theme", "Light or dark"),
+        ] {
+            if appearance != ui::appearance() {
+                command(title, Icon::Settings, detail, Message::SetTheme(appearance));
+            }
+        }
         match app.renderer {
             crate::rendering::Renderer::Software => command(
                 "Use GPU rendering",

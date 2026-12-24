@@ -2,11 +2,14 @@
 //! 12 MiB where the GPU driver takes about 200 MiB (docs/benchmarks.md); the
 //! GPU (wgpu) uses less CPU while scrolling on large screens. Iced reads the
 //! choice from `ICED_BACKEND` once at startup, so a change applies after a restart.
+//! The same file keeps the light or dark theme, which applies at once.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
+
+use crate::design::{self, Appearance};
 
 const VARIABLE: &str = "ICED_BACKEND";
 const FILE_NAME: &str = "rendering.toml";
@@ -45,15 +48,16 @@ impl Renderer {
 
 /// Runs in `main` before the window opens. An `ICED_BACKEND` the user set wins.
 pub fn apply() {
+    // shortcut: an unreadable file falls back to the defaults silently,
+    // since there is no window yet to show a notice in.
+    let (renderer, appearance) = Store::default_location()
+        .and_then(|store| store.load().ok())
+        .unwrap_or_default();
+    design::set_appearance(appearance);
     if std::env::var_os(VARIABLE).is_some() {
         SET_BY_USER.store(true, Ordering::Relaxed);
         return;
     }
-    // shortcut: an unreadable file falls back to software rendering silently,
-    // since there is no window yet to show a notice in.
-    let renderer = Store::default_location()
-        .and_then(|store| store.load().ok())
-        .unwrap_or_default();
     std::env::set_var(VARIABLE, renderer.backends());
 }
 
@@ -64,7 +68,10 @@ pub fn overridden() -> bool {
 
 #[derive(Serialize, Deserialize)]
 struct File {
+    #[serde(default)]
     renderer: String,
+    #[serde(default)]
+    theme: String,
 }
 
 /// `<config dir>/CastorDB/rendering.toml`.
@@ -83,22 +90,28 @@ impl Store {
         Self { path }
     }
 
-    /// The saved choice; a missing file or an unknown value means software.
-    pub fn load(&self) -> std::io::Result<Renderer> {
+    /// The saved choices; a missing file or an unknown value means software and dark.
+    pub fn load(&self) -> std::io::Result<(Renderer, Appearance)> {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Renderer::default()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
             Err(error) => return Err(error),
         };
         let file: File = toml::from_str(&text).map_err(std::io::Error::other)?;
-        Ok(match file.renderer.as_str() {
+        let renderer = match file.renderer.as_str() {
             "gpu" => Renderer::Gpu,
             _ => Renderer::Software,
-        })
+        };
+        let appearance = match file.theme.as_str() {
+            "light" => Appearance::Light,
+            "system" => Appearance::System,
+            _ => Appearance::Dark,
+        };
+        Ok((renderer, appearance))
     }
 
     /// Writes a temporary file and renames it, so the file is never half written.
-    pub fn save(&self, renderer: Renderer) -> std::io::Result<()> {
+    pub fn save(&self, renderer: Renderer, appearance: Appearance) -> std::io::Result<()> {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -106,6 +119,12 @@ impl Store {
             renderer: match renderer {
                 Renderer::Software => "software",
                 Renderer::Gpu => "gpu",
+            }
+            .into(),
+            theme: match appearance {
+                Appearance::Dark => "dark",
+                Appearance::Light => "light",
+                Appearance::System => "system",
             }
             .into(),
         };
@@ -121,15 +140,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn choice_survives_a_restart_and_bad_values_fall_back() {
+    fn choices_survive_a_restart_and_bad_values_fall_back() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("CastorDB").join(FILE_NAME);
         let store = Store::at(path.clone());
-        assert_eq!(store.load().unwrap(), Renderer::Software);
-        store.save(Renderer::Gpu).unwrap();
-        assert_eq!(store.load().unwrap(), Renderer::Gpu);
-        std::fs::write(&path, "renderer = \"vulkan\"\n").unwrap();
-        assert_eq!(store.load().unwrap(), Renderer::Software);
+        let defaults = (Renderer::Software, Appearance::Dark);
+        assert_eq!(store.load().unwrap(), defaults);
+        for appearance in [Appearance::Light, Appearance::System, Appearance::Dark] {
+            store.save(Renderer::Gpu, appearance).unwrap();
+            assert_eq!(store.load().unwrap(), (Renderer::Gpu, appearance));
+        }
+        // Versions before the light theme saved only the renderer.
+        std::fs::write(&path, "renderer = \"gpu\"\n").unwrap();
+        assert_eq!(store.load().unwrap(), (Renderer::Gpu, Appearance::Dark));
+        std::fs::write(&path, "renderer = \"vulkan\"\ntheme = \"sepia\"\n").unwrap();
+        assert_eq!(store.load().unwrap(), defaults);
     }
 
     #[test]
