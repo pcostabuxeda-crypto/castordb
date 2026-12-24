@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Summarize a schema comparison with counts of added, removed and changed tables
+  and columns. **Export Markdown** saves all differences as a readable report, and
+  **Export filtered** saves only those that match the search and category. The JSON
+  export is unchanged.
+- The core API adds `Counts`, `Summary` and `summarize` to `schema::compare`.
 - Combine CSV, Parquet or JSON files of one format in the DuckDB data file
   explorer. Tick the files and choose **Combine** to line up their columns by
   name with `union_by_name`, preview rows from several of them and open the SQL in

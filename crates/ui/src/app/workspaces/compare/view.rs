@@ -1,4 +1,4 @@
-use super::{label, Action, Command, Comparison, Difference, Kind, Source, State};
+use super::{label, summarize, Action, Command, Comparison, Counts, Difference, Export, Kind, Source, State};
 use crate::design::{self as ui, Icon};
 use iced::widget::{
     button, column, container, pick_list, row, scrollable, space, text, text_input, Column, Row,
@@ -44,6 +44,12 @@ fn info(message: &str, color: Color) -> Element<'_, Action> {
 }
 
 impl Comparison {
+    fn export(&self, title: &'static str, export: Export) -> iced::widget::Button<'static, Action> {
+        let ready = matches!(self.state, State::Ready(_)) && !self.saving;
+        control(Icon::Download, title, Command::Export(export))
+            .on_press_maybe(ready.then_some(cmd(Command::Export(export))))
+    }
+
     pub(in super::super) fn view(&self, sources: Vec<Source>) -> Element<'_, Action> {
         let title = row![
             Icon::Columns.draw(21.0, ui::ACCENT),
@@ -53,9 +59,8 @@ impl Comparison {
                 .padding([4, 8]),
             space().width(Fill),
             control(Icon::Refresh, "Refresh", Command::Refresh),
-            control(Icon::Download, "Export JSON", Command::Export).on_press_maybe(
-                (matches!(self.state, State::Ready(_)) && !self.saving).then_some(cmd(Command::Export))
-            ),
+            self.export("Export JSON", Export::Json),
+            self.export("Export Markdown", Export::Markdown),
             control(Icon::Close, "Close", Command::Close).style(ui::quiet)
         ]
         .spacing(10)
@@ -99,10 +104,11 @@ impl Comparison {
             ),
             State::Ready(report) => self.results(report),
         };
-        let footer = self
-            .notice
-            .as_deref()
-            .unwrap_or("Only visible schema metadata is compared. Export includes all differences.");
+        let footer = self.notice.as_deref().unwrap_or(if self.is_filtered() {
+            "Export filtered saves every match as Markdown. The other exports include all differences."
+        } else {
+            "Only visible schema metadata is compared. Export includes all differences."
+        });
         column![
             container(top)
                 .padding([18, 24])
@@ -142,7 +148,16 @@ impl Comparison {
             .size(13)
             .padding(9)
             .width(Fill);
-        let toolbar = row![filters, space().width(18), search].align_y(Center);
+        let mut toolbar = row![filters, search].spacing(18).align_y(Center);
+        if self.is_filtered() && self.matches(report).next().is_some() {
+            toolbar = toolbar.push(self.export("Export filtered", Export::Filtered));
+        }
+        let summary = summarize(report);
+        let summary = row![
+            counts("TABLES", summary.tables),
+            counts("COLUMNS", summary.columns)
+        ]
+        .spacing(36);
         let headings = row![
             ui::heading("CHANGE").width(104),
             ui::heading("OBJECT").width(Length::FillPortion(3)),
@@ -177,7 +192,9 @@ impl Comparison {
             );
         }
         column![
-            container(toolbar).padding([14, 24]).width(Fill),
+            container(column![summary, toolbar].spacing(12))
+                .padding([14, 24])
+                .width(Fill),
             container(headings)
                 .width(Fill)
                 .padding([12, 24])
@@ -200,6 +217,23 @@ impl Comparison {
                         .is_some_and(|c| c.to_lowercase().contains(&query)))
         })
     }
+}
+
+fn counts(title: &'static str, counts: Counts) -> Element<'static, Action> {
+    let count = |n: usize, kind: Kind| {
+        text(format!("{n} {}", label(kind).to_lowercase()))
+            .size(13)
+            .color(if n == 0 { ui::MUTED } else { color(kind) })
+    };
+    row![
+        ui::heading(title),
+        count(counts.added, Kind::Added),
+        count(counts.removed, Kind::Removed),
+        count(counts.changed, Kind::Changed),
+    ]
+    .spacing(12)
+    .align_y(Center)
+    .into()
 }
 
 fn change(d: &Difference) -> Element<'_, Action> {
