@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::import::{self, ImportBatch, Next};
+use crate::structure::{self, Item, Structure};
 use crate::{
     ColumnInfo, DatabaseDriver, DbError, DriverKind, QueryCursor, QueryOptions, TableInfo, TableKind,
     TableRef, Value,
@@ -200,6 +201,52 @@ impl DatabaseDriver for DuckDbDriver {
                 );
             }
             Ok(builder.finish())
+        })
+        .await
+    }
+
+    async fn structure(&self, table: &TableRef) -> Result<Structure, DbError> {
+        let table = table.clone();
+        self.run(move |db| {
+            let tx = db.transaction()?;
+            let schema = table.schema.as_deref().unwrap_or("main");
+            let args = [schema, table.name.as_str()];
+            let items = |sql: &str| -> Result<Vec<(String, String, String)>, DbError> {
+                let mut stmt = tx.prepare(sql)?;
+                let rows = stmt.query_map(args, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+                Ok(rows.collect::<duckdb::Result<_>>()?)
+            };
+            let mut out = Structure::default();
+            for (_, _, sql) in items(
+                "SELECT '', '', sql FROM duckdb_tables()
+                 WHERE database_name=current_database() AND schema_name=$1 AND table_name=$2
+                 UNION ALL SELECT '', '', sql FROM duckdb_views()
+                 WHERE database_name=current_database() AND schema_name=$1 AND view_name=$2",
+            )? {
+                out.push_sql(&sql);
+            }
+            if out.sql.is_empty() {
+                return Err(structure::missing(&table));
+            }
+            for (name, detail, _) in items(
+                "SELECT COALESCE(constraint_name, ''), constraint_text, '' FROM duckdb_constraints()
+                 WHERE database_name=current_database() AND schema_name=$1 AND table_name=$2
+                 AND constraint_type IN ('PRIMARY KEY','UNIQUE','FOREIGN KEY')
+                 ORDER BY list_position(['PRIMARY KEY','UNIQUE','FOREIGN KEY'], constraint_type),
+                 constraint_index",
+            )? {
+                out.keys.push(Item { name, detail });
+            }
+            for (name, detail, sql) in items(
+                "SELECT index_name, CASE WHEN is_unique THEN 'UNIQUE ' ELSE '' END
+                 || '(' || replace(replace(trim(expressions, '[]'), '''\"', ''), '\"''', '') || ')', sql FROM duckdb_indexes()
+                 WHERE database_name=current_database() AND schema_name=$1 AND table_name=$2
+                 ORDER BY index_name",
+            )? {
+                out.push_sql(&sql);
+                out.indexes.push(Item { name, detail });
+            }
+            Ok(out)
         })
         .await
     }
