@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use castordb_core::{
     connect, ConnectionConfig, DatabaseDriver, DbError, DriverKind, Page, QueryOptions, SqlServerConfig,
-    TableKind, TableRef, Value,
+    SslMode, TableKind, TableRef, Value,
 };
 
 const ROWS: i64 = 1234;
@@ -374,6 +374,16 @@ async fn cancel_stops_the_query_on_the_server() {
 
 /// CSV import inserts every row in one transaction: a new table gets the
 /// detected types, and a row the server rejects rolls back every row.
+/// The container signs its own certificate, so nobody can vouch for it.
+#[tokio::test]
+async fn verify_full_refuses_a_self_signed_certificate() {
+    let url = require_mssql!();
+    let mut config = config(&url, "master");
+    config.ssl_mode = SslMode::VerifyFull;
+    let error = connect(&ConnectionConfig::SqlServer(config)).await.err();
+    assert!(matches!(error, Some(DbError::Certificate(_))), "{error:?}");
+}
+
 #[tokio::test]
 async fn csv_import_inserts_rows_and_rolls_back_on_error() {
     use castordb_core::import::{self, ImportColumn, ImportPlan};

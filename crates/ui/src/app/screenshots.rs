@@ -384,6 +384,27 @@ ORDER BY units DESC;",
 }
 
 #[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_certificates() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::NewPostgres);
+    for message in [
+        FormMessage::Name("Orders (cloud)".into()),
+        FormMessage::Host("orders.db.example.com".into()),
+        FormMessage::Database("orders".into()),
+        FormMessage::User("reporting".into()),
+        FormMessage::SslMode(castordb_core::SslMode::VerifyFull),
+        FormMessage::CaFile("~/certs/company-ca.pem".into()),
+    ] {
+        let _ = app.update(Message::Form(message));
+    }
+    capture(&app, &mut renderer, "certificates")
+}
+
+#[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
 async fn render_ssh() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))

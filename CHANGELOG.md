@@ -9,6 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **verify-full** SSL mode for PostgreSQL, MySQL, MariaDB, SQL Server and ClickHouse. It
+  refuses a server whose certificate has expired, names another host or comes from an
+  unknown authority, also through an SSH tunnel. CastorDB trusts the system's certificates
+  and, if you choose one, your own CA file.
+- The core API adds `SslMode::VerifyFull`, `DbError::Certificate` and a `ca_file` field in
+  the four server configurations.
 - Connect to ClickHouse over its HTTP interface, with TLS or an SSH tunnel. Browse,
   filter and export tables, run scripts, cancel queries, see plans, structure and
   diagrams, compare schemas and import CSV files. ClickHouse has no transactions, so
@@ -51,6 +57,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   value to open the row it points to in a new tab. Composite keys filter by
   every column, and keys can lead to another schema. The entry is disabled when
   the key is NULL, and does not appear in the results of your own queries.
+
+### Changed
+
+- PostgreSQL URLs with `sslmode=verify-ca` or `verify-full`, or with `require` and
+  `sslrootcert`, now check the certificate. CastorDB used to connect without checking it.
 
 ### Fixed
 

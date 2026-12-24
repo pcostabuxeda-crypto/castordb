@@ -21,7 +21,7 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use tokio_util::sync::CancellationToken;
 
-use super::DatabaseDriver;
+use super::{tls, DatabaseDriver};
 use crate::config::{DriverKind, SqlServerConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
@@ -50,12 +50,13 @@ pub struct SqlServerDriver {
 
 impl SqlServerDriver {
     pub async fn connect(config: &SqlServerConfig) -> Result<Self, DbError> {
-        Self::connect_with_access(config, false).await
+        Self::connect_with_access(config, false, None).await
     }
 
     pub(super) async fn connect_with_access(
         config: &SqlServerConfig,
         read_only: bool,
+        tunnel: Option<u16>,
     ) -> Result<Self, DbError> {
         let mut options = Config::new();
         options.host(&config.host);
@@ -66,7 +67,7 @@ impl SqlServerDriver {
             &config.user,
             config.password.as_deref().unwrap_or_default(),
         ));
-        // Like libpq's prefer and require: encrypt, but do not verify the
+        // Like libpq, prefer and require encrypt, but do not verify the
         // certificate, which is self-signed on most installations.
         match config.ssl_mode {
             SslMode::Disable => options.encryption(EncryptionLevel::NotSupported),
@@ -78,8 +79,18 @@ impl SqlServerDriver {
                 options.encryption(EncryptionLevel::Required);
                 options.trust_cert();
             }
+            SslMode::VerifyFull => {
+                options.encryption(EncryptionLevel::Required);
+                if let Some(pem) = tls::ca_bundle(config.ssl_mode, config.ca_file.as_deref()).await? {
+                    options.trust_cert_ca_bundle(pem);
+                }
+            }
         }
         let pool = Pool {
+            address: match tunnel {
+                Some(port) => format!("127.0.0.1:{port}"),
+                None => options.get_addr(),
+            },
             config: options,
             idle: Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
@@ -99,6 +110,8 @@ impl SqlServerDriver {
 /// clean finish; on any error or cancellation it is dropped, closing the socket.
 struct Pool {
     config: Config,
+    /// Not the host of `config` when an SSH tunnel leads to it.
+    address: String,
     idle: Mutex<Vec<(Connection, Instant)>>,
     permits: Arc<Semaphore>,
 }
@@ -123,7 +136,7 @@ impl Pool {
         };
         let client = match reusable {
             Some(client) => client,
-            None => tokio::time::timeout(CONNECT_TIMEOUT, open(&self.config))
+            None => tokio::time::timeout(CONNECT_TIMEOUT, open(&self.config, &self.address))
                 .await
                 .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??,
         };
@@ -140,8 +153,8 @@ impl Pool {
     }
 }
 
-async fn open(config: &Config) -> Result<Connection, DbError> {
-    let tcp = TcpStream::connect(config.get_addr()).await?;
+async fn open(config: &Config, address: &str) -> Result<Connection, DbError> {
+    let tcp = TcpStream::connect(address).await?;
     tcp.set_nodelay(true)?;
     Ok(Client::connect(config.clone(), tcp.compat_write()).await?)
 }
