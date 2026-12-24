@@ -8,6 +8,7 @@ pub use drawing::label;
 use castordb_core::schema::Schema;
 use iced::widget::{button, canvas, column, container, row, scrollable, space, text, text_input, Column};
 use iced::{Center, Element, Fill, Point, Size, Task, Vector};
+use std::cell::Cell;
 use std::sync::Arc;
 
 use crate::app::Message;
@@ -22,6 +23,7 @@ pub enum Action {
     Open,
     Close,
     Search(String),
+    /// Centers a table and highlights its columns that match the search.
     Focus(usize),
     Zoom(f32),
     Wheel(f32, Vector),
@@ -50,10 +52,48 @@ pub struct Diagram {
     exporting: bool,
 }
 
+/// A table that matches the search by its name or by any of its columns.
+#[derive(Debug, PartialEq)]
+struct Hit {
+    table: usize,
+    /// Matching columns, best match first. Empty without a search.
+    columns: Vec<usize>,
+}
+
+/// Case-insensitive search. Lists each table once, table name matches first.
+fn find(schema: &Schema, search: &str) -> Vec<Hit> {
+    let needle = search.trim().to_lowercase();
+    let mut hits = Vec::new();
+    for (table, t) in schema.tables.iter().enumerate() {
+        let named = t.table.display_name().to_lowercase().contains(&needle);
+        let mut columns = Vec::new();
+        if !needle.is_empty() {
+            for (i, column) in t.columns.iter().enumerate() {
+                let name = column.name.to_lowercase();
+                if name.contains(&needle) {
+                    columns.push((name != needle, i));
+                }
+            }
+            columns.sort();
+        }
+        if named || !columns.is_empty() {
+            let columns = columns.into_iter().map(|(_, i)| i).collect();
+            hits.push((!named, Hit { table, columns }));
+        }
+    }
+    hits.sort_by_key(|(by_column, _)| *by_column);
+    hits.into_iter().map(|(_, hit)| hit).collect()
+}
+
 struct Scene {
     schema: Arc<Schema>,
     positions: Vec<Point>,
+    hits: Vec<Hit>,
     selected: Option<usize>,
+    /// Highlighted columns of the selected table.
+    marked: Vec<usize>,
+    /// Canvas size of the last layout, so centering knows what fits on screen.
+    canvas: Cell<Size>,
     center: Point,
     extent: Size,
     zoom: f32,
@@ -93,9 +133,12 @@ impl Scene {
             backdrop: canvas::Cache::new(),
             minimap: true,
             overview: canvas::Cache::new(),
+            hits: find(&schema, ""),
             schema,
             positions: vec![],
             selected: None,
+            marked: vec![],
+            canvas: Cell::new(Size::new(880.0, 640.0)),
             center: Point::ORIGIN,
             extent: Size::ZERO,
             zoom: 1.0,
@@ -174,12 +217,22 @@ impl Scene {
 
     fn focus(&mut self, i: usize) {
         if let Some(&p) = self.positions.get(i) {
-            self.select(Some(i));
+            let hit = self.hits.iter().find(|hit| hit.table == i);
+            let columns = hit.map_or_else(Vec::new, |hit| hit.columns.clone());
             self.pan = Vector::ZERO;
-            self.center = p + Vector::new(WIDTH / 2.0, height(self.schema.tables[i].columns.len()) / 2.0);
             self.zoom = (self.extent.width / 880.0)
                 .max(self.extent.height / 640.0)
                 .max(1.0);
+            let mut y = height(self.schema.tables[i].columns.len()) / 2.0;
+            if let Some(&column) = columns.first() {
+                // In a table taller than the canvas, stay close enough to show the column.
+                let canvas = self.canvas.get();
+                let reach = (canvas.height / self.scale(canvas) / 2.0 - 2.0 * ROW).max(0.0);
+                let row = HEADER + (column as f32 + 0.5) * ROW;
+                y = y.clamp(row - reach, row + reach);
+            }
+            self.center = p + Vector::new(WIDTH / 2.0, y);
+            self.highlight(Some(i), columns);
         }
     }
 
@@ -190,10 +243,18 @@ impl Scene {
     }
 
     fn select(&mut self, selected: Option<usize>) {
-        if self.selected == selected {
+        // Pressing the selected table to drag it keeps its highlight and cached cards.
+        if self.selected != selected {
+            self.highlight(selected, vec![]);
+        }
+    }
+
+    fn highlight(&mut self, selected: Option<usize>, marked: Vec<usize>) {
+        if self.selected == selected && self.marked == marked {
             return;
         }
         self.selected = selected;
+        self.marked = marked;
         self.linked.fill(false);
         for link in &self.schema.links {
             if Some(link.from.table) == selected || Some(link.to.table) == selected {
@@ -261,20 +322,9 @@ impl Diagram {
         match action {
             Action::Search(s) => {
                 self.search = s;
-                let needle = self.search.trim().to_lowercase();
-                if needle.is_empty() {
-                    scene.select(None);
-                    scene.fit();
-                } else if let Some(i) = scene
-                    .schema
-                    .tables
-                    .iter()
-                    .position(|t| t.table.display_name().to_lowercase().contains(&needle))
-                {
-                    scene.focus(i);
-                } else {
-                    scene.select(None);
-                }
+                scene.hits = find(&scene.schema, &self.search);
+                // The view stays put: only choosing a result moves it.
+                scene.select(None);
             }
             Action::Focus(i) => scene.focus(i),
             Action::Zoom(z) => scene.zoom(z, Vector::ZERO),
@@ -356,21 +406,31 @@ impl Diagram {
                     )
                     .style(ui::secondary),
                 );
-            let needle = self.search.trim().to_lowercase();
             let mut list = Column::new().spacing(4);
-            let mut found = false;
-            for (i, t) in scene.schema.tables.iter().enumerate() {
-                let name = t.table.display_name();
-                if !name.to_lowercase().contains(&needle) {
-                    continue;
-                }
-                found = true;
+            for hit in &scene.hits {
+                let i = hit.table;
+                let t = &scene.schema.tables[i];
                 let active = scene.selected == Some(i);
+                let mut label = column![text(t.table.display_name()).size(13)]
+                    .spacing(2)
+                    .width(Fill);
+                if let Some(&first) = hit.columns.first() {
+                    let more = match hit.columns.len() - 1 {
+                        0 => String::new(),
+                        n => format!(" +{n}"),
+                    };
+                    label = label.push(
+                        text(format!("{}{more}", t.columns[first].name))
+                            .size(12)
+                            .color(ui::ACCENT)
+                            .wrapping(text::Wrapping::WordOrGlyph),
+                    );
+                }
                 list = list.push(
                     button(
                         row![
                             Icon::Table.draw(15.0, if active { ui::ACCENT } else { ui::BLUE }),
-                            text(name).size(13).width(Fill),
+                            label,
                             text(t.columns.len().to_string()).size(12).color(ui::MUTED)
                         ]
                         .spacing(8)
@@ -382,14 +442,15 @@ impl Diagram {
                     .on_press(msg(Action::Focus(i))),
                 );
             }
-            if !found {
-                list = list.push(text("No matching tables").size(13).color(ui::MUTED));
+            if scene.hits.is_empty() {
+                list = list.push(text("No matching tables or columns").size(13).color(ui::MUTED));
             }
             let panel = container(
                 column![
                     ui::heading("TABLES"),
-                    text_input("Find a table…", &self.search)
+                    text_input("Find a table or column…", &self.search)
                         .on_input(|s| msg(Action::Search(s)))
+                        .on_submit_maybe(scene.hits.first().map(|hit| msg(Action::Focus(hit.table))))
                         .style(ui::input)
                         .size(13)
                         .padding(9),
@@ -438,5 +499,116 @@ impl Diagram {
         ]
         .height(Fill)
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use castordb_core::{schema::Entity, ColumnInfo, TableRef};
+
+    fn diagram(tables: &[(&str, &[&str])]) -> Diagram {
+        let tables = tables
+            .iter()
+            .map(|(name, columns)| Entity {
+                table: TableRef {
+                    schema: None,
+                    name: (*name).into(),
+                },
+                columns: columns
+                    .iter()
+                    .map(|name| ColumnInfo {
+                        name: (*name).into(),
+                        data_type: "INT".into(),
+                        primary_key: false,
+                        nullable: false,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let mut diagram = Diagram::loading(1);
+        diagram.loaded(Ok(Arc::new(Schema {
+            tables,
+            links: vec![],
+            keys: vec![],
+        })));
+        diagram
+    }
+
+    fn hits(diagram: &Diagram) -> Vec<(usize, Vec<usize>)> {
+        let scene = diagram.scene.as_ref().expect("scene");
+        scene
+            .hits
+            .iter()
+            .map(|hit| (hit.table, hit.columns.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn search_lists_each_table_once_with_its_matching_columns() {
+        let mut diagram = diagram(&[
+            ("orders", &["id", "billing_customer_id", "Customer_ID"]),
+            ("invoices", &["id", "CUSTOMER_ID"]),
+            ("customers", &["id", "ADREÇA"]),
+        ]);
+        assert_eq!(hits(&diagram), [(0, vec![]), (1, vec![]), (2, vec![])]);
+        let mut search = |text: &str| {
+            let _ = diagram.update(Action::Search(text.into()));
+            hits(&diagram)
+        };
+        // The exact name comes before a longer one in the same table.
+        assert_eq!(search(" customer_id "), [(0, vec![2, 1]), (1, vec![1])]);
+        // Table names come before tables that only match by column.
+        assert_eq!(search("CUSTOMER"), [(2, vec![]), (0, vec![1, 2]), (1, vec![1])]);
+        assert_eq!(search("adreça"), [(2, vec![1])]);
+        assert_eq!(search("missing"), []);
+        assert_eq!(search("  ").len(), 3);
+    }
+
+    #[test]
+    fn clearing_the_search_only_removes_the_highlight() {
+        let mut diagram = diagram(&[("orders", &["id", "customer_id"]), ("customers", &["id"])]);
+        let plain = diagram.scene.as_ref().expect("scene").export();
+        let _ = diagram.update(Action::Search("customer_id".into()));
+        let _ = diagram.update(Action::Focus(0));
+        {
+            let scene = diagram.scene.as_ref().expect("scene");
+            assert_eq!((scene.selected, scene.marked.as_slice()), (Some(0), &[1][..]));
+            let middle = scene.positions[0] + Vector::new(WIDTH / 2.0, height(2) / 2.0);
+            assert_eq!(scene.center, middle);
+            assert_eq!(scene.export(), plain, "the export has no search marks");
+        }
+        // Pressing the table to drag it keeps the highlight.
+        let _ = diagram.update(Action::Select(Some(0)));
+        let _ = diagram.update(Action::Dragged(Some(0), Vector::new(70.0, 30.0)));
+        let _ = diagram.update(Action::Zoom(1.25));
+        let _ = diagram.update(Action::Dragged(None, Vector::new(-15.0, 40.0)));
+        let state = |diagram: &Diagram| {
+            let scene = diagram.scene.as_ref().expect("scene");
+            (scene.positions.clone(), scene.zoom, scene.pan, scene.center)
+        };
+        let before = state(&diagram);
+        assert_eq!(diagram.scene.as_ref().expect("scene").marked, [1]);
+        let _ = diagram.update(Action::Search(String::new()));
+        assert_eq!(state(&diagram), before);
+        let scene = diagram.scene.as_ref().expect("scene");
+        assert_eq!((scene.selected, scene.marked.len()), (None, 0));
+    }
+
+    #[test]
+    fn a_match_deep_in_a_tall_table_stays_on_screen() {
+        let names: Vec<_> = (0..300).map(|i| format!("c{i}")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let mut diagram = diagram(&[("wide", &names)]);
+        for column in [0, 150, 299] {
+            let _ = diagram.update(Action::Search(format!("c{column}")));
+            let _ = diagram.update(Action::Focus(0));
+            let scene = diagram.scene.as_ref().expect("scene");
+            assert_eq!(scene.marked[0], column);
+            let canvas = scene.canvas.get();
+            let row = scene.positions[0].y + HEADER + (column as f32 + 0.5) * ROW;
+            let visible = canvas.height / scene.scale(canvas) / 2.0;
+            assert!((row - scene.center.y).abs() < visible - ROW, "column {column}");
+        }
     }
 }

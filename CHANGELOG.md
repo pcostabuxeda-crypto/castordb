@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Search the schema diagram by column as well as by table. Each matching table
+  is listed once with the column that matches; choosing it centers the table and
+  highlights the column. Typing no longer moves the view, and clearing the search
+  keeps the zoom and position. Exported SVG files leave the highlight out.
 - Summarize a schema comparison with counts of added, removed and changed tables
   and columns. **Export Markdown** saves all differences as a readable report, and
   **Export filtered** saves only those that match the search and category. The JSON

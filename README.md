@@ -518,14 +518,22 @@ or removed counts once. When comparing engines, SQLite and DuckDB `main`, the My
 ### Schema diagram
 
 Open **Schema diagram** in Explorer with any connection.
-Find a table by name or click its card to highlight foreign keys. Drag cards to
+Click a card to highlight its foreign keys. Drag cards to
 rearrange them, drag the background to pan, and scroll to zoom. The minimap in
 the bottom-right corner shows every table and the visible area: click or drag
 it to move around, or fold it away. **Export SVG** saves the full layout,
-including tables outside the viewport, without the minimap. The diagram
+including tables outside the viewport, without the minimap or search highlights. The diagram
 contains schema names and column metadata, so review it before sharing.
 
+The search box finds tables by name. In the next release, it also finds columns, in
+upper or lower case. Each matching table is listed once with the column that matches,
+and `+2` means two more columns do. Choose a result, or press **Enter** for the first
+one, to center its table and highlight the matching columns. Clearing the search
+removes the highlight and leaves the view as it is.
+
 ![Sample database with the orders table and its relationships highlighted](docs/assets/workspace-diagram.png)
+
+![A search for customer_id lists the orders table and highlights the column in its card](docs/assets/workspace-diagram-search.png)
 
 ## Shortcuts
 
