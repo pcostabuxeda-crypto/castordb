@@ -1124,6 +1124,17 @@ async fn diagram_motion_stays_local_until_release() -> Result<()> {
 #[tokio::test]
 async fn minimap_moves_the_view_and_folds() -> Result<()> {
     let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    // The small sample starts folded. Open it with its button in the corner.
+    driver.moved(&mut app, iced::Point::new(1253.0, 764.0));
+    let press = driver.press(&mut app, mouse::Button::Left);
+    assert!(
+        matches!(
+            press.as_slice(),
+            [Message::Diagram(diagram::Action::Minimap(true))]
+        ),
+        "{press:?}"
+    );
+    driver.release(&mut app, mouse::Button::Left);
     let before = driver.frame(&app);
     // The minimap sits in the canvas's bottom-right corner.
     let start = iced::Point::new(1100.0, 700.0);

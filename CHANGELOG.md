@@ -41,6 +41,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The schema diagram's minimap no longer covers a table in small schemas. With up to
+  nine tables it starts folded; its button in the corner opens it.
 - The grid menu no longer turns black when the pointer moves over the **JSON**,
   **CSV** and **Markdown** buttons.
 - The Windows app starts on PCs without the Microsoft Visual C++ Redistributable.

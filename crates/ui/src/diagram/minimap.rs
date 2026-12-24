@@ -267,6 +267,12 @@ mod tests {
     }
 
     #[test]
+    fn a_small_schema_starts_with_the_minimap_folded() {
+        assert!(!Scene::new(schema(9)).minimap);
+        assert!(Scene::new(schema(10)).minimap);
+    }
+
+    #[test]
     fn without_tables_there_is_no_map_and_the_controls_stay_in_the_canvas() {
         let scene = Scene::new(schema(0));
         assert_eq!(scene.content(|i| scene.positions[i]), None);

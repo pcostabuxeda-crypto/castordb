@@ -521,7 +521,8 @@ Open **Schema diagram** in Explorer with any connection.
 Click a card to highlight its foreign keys. Drag cards to
 rearrange them, drag the background to pan, and scroll to zoom. The minimap in
 the bottom-right corner shows every table and the visible area: click or drag
-it to move around, or fold it away. **Export SVG** saves the full layout,
+it to move around, or fold it away. In the next release it starts folded with up to
+nine tables, so it does not cover them. **Export SVG** saves the full layout,
 including tables outside the viewport, without the minimap or search highlights. The diagram
 contains schema names and column metadata, so review it before sharing.
 
