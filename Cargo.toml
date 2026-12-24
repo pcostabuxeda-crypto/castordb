@@ -31,6 +31,11 @@ sqlx = { version = "0.9", default-features = false, features = [
 ] }
 # SQL Server (TDS 7.3+, SQL Server 2008 and later). sqlx has no SQL Server driver.
 tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls"] }
+# ClickHouse, over its HTTP interface: a plain HTTP/1.1 client on the TLS stack tiberius already builds.
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 # SSH tunnels. `ring` instead of the default aws-lc-rs keeps CMake and NASM out of the build.
 russh = { version = "0.66", default-features = false, features = [
     "ring",

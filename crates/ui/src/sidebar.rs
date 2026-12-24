@@ -211,6 +211,7 @@ impl<'a> SidebarView<'a> {
                     DriverKind::Postgres => "PostgreSQL",
                     DriverKind::MySql => "MySQL",
                     DriverKind::SqlServer => "SQL Server",
+                    DriverKind::ClickHouse => "ClickHouse",
                 };
                 let open = button(
                     column![

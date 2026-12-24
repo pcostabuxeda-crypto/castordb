@@ -469,10 +469,12 @@ pub async fn exercise_structure(
     let statements: Vec<String> = match kind {
         DriverKind::SqlServer => sql.split("\nGO\n").map(str::to_owned).collect(),
         DriverKind::Sqlite | DriverKind::DuckDb => vec![sql.clone()],
-        DriverKind::MySql | DriverKind::Postgres => castordb_core::sql::split_statements(sql)
-            .into_iter()
-            .map(|range| sql[range].to_owned())
-            .collect(),
+        DriverKind::MySql | DriverKind::Postgres | DriverKind::ClickHouse => {
+            castordb_core::sql::split_statements(sql)
+                .into_iter()
+                .map(|range| sql[range].to_owned())
+                .collect()
+        }
     };
     for statement in statements {
         run(statement).await?;

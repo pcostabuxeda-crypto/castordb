@@ -14,6 +14,7 @@ pub enum DriverKind {
     Postgres,
     MySql,
     SqlServer,
+    ClickHouse,
 }
 
 impl fmt::Display for DriverKind {
@@ -24,6 +25,7 @@ impl fmt::Display for DriverKind {
             Self::Postgres => "PostgreSQL",
             Self::MySql => "MySQL",
             Self::SqlServer => "SQL Server",
+            Self::ClickHouse => "ClickHouse",
         })
     }
 }
@@ -43,6 +45,7 @@ pub enum ConnectionConfig {
     Postgres(PostgresConfig),
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
+    ClickHouse(ClickHouseConfig),
 }
 
 impl ConnectionConfig {
@@ -53,6 +56,7 @@ impl ConnectionConfig {
             Self::Postgres(_) => DriverKind::Postgres,
             Self::MySql(_) => DriverKind::MySql,
             Self::SqlServer(_) => DriverKind::SqlServer,
+            Self::ClickHouse(_) => DriverKind::ClickHouse,
         }
     }
 
@@ -62,6 +66,7 @@ impl ConnectionConfig {
             Self::Postgres(c) => (&c.ssh, &c.host, c.port),
             Self::MySql(c) => (&c.ssh, &c.host, c.port),
             Self::SqlServer(c) => (&c.ssh, &c.host, c.port),
+            Self::ClickHouse(c) => (&c.ssh, &c.host, c.port),
             Self::Sqlite { .. } | Self::DuckDb { .. } => return None,
         };
         ssh.as_ref().map(|ssh| (ssh, host.as_str(), port))
@@ -74,6 +79,7 @@ impl ConnectionConfig {
             Self::Postgres(c) => (&mut c.host, &mut c.port, &mut c.ssh),
             Self::MySql(c) => (&mut c.host, &mut c.port, &mut c.ssh),
             Self::SqlServer(c) => (&mut c.host, &mut c.port, &mut c.ssh),
+            Self::ClickHouse(c) => (&mut c.host, &mut c.port, &mut c.ssh),
             Self::Sqlite { .. } | Self::DuckDb { .. } => return config,
         };
         *h = host.to_owned();
@@ -89,6 +95,7 @@ impl ConnectionConfig {
             Self::Postgres(c) => c.label(),
             Self::MySql(c) => c.label(),
             Self::SqlServer(c) => c.label(),
+            Self::ClickHouse(c) => c.label(),
         }
     }
 }
@@ -425,6 +432,82 @@ impl SqlServerConfig {
 
     pub fn label(&self) -> String {
         format!("{}@{}:{}/{}", self.user, self.host, self.port, self.database)
+    }
+}
+
+/// The HTTP interface of a ClickHouse server, one database per session. TLS
+/// has its own port; `prefer` tries it and falls back to plain HTTP.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClickHouseConfig {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: Option<String>,
+    pub ssl_mode: SslMode,
+    pub ssh: Option<SshConfig>,
+}
+
+impl Default for ClickHouseConfig {
+    fn default() -> Self {
+        Self {
+            host: "localhost".into(),
+            port: Self::DEFAULT_PORT,
+            database: "default".into(),
+            user: "default".into(),
+            password: None,
+            ssl_mode: SslMode::Prefer,
+            ssh: None,
+        }
+    }
+}
+
+impl ClickHouseConfig {
+    pub const DEFAULT_PORT: u16 = 8123;
+    pub const DEFAULT_TLS_PORT: u16 = 8443;
+
+    pub fn from_url(input: &str) -> Result<Self, DbError> {
+        let defaults = MySqlConfig {
+            port: 0,
+            user: "default".into(),
+            ..MySqlConfig::default()
+        };
+        let MySqlConfig {
+            host,
+            port,
+            database,
+            user,
+            password,
+            ssl_mode,
+            ..
+        } = server_url(input, ["clickhouse", "ch"], "ClickHouse", defaults)?;
+        Ok(Self {
+            host,
+            port: match (port, ssl_mode) {
+                (0, SslMode::Require) => Self::DEFAULT_TLS_PORT,
+                (0, _) => Self::DEFAULT_PORT,
+                _ => port,
+            },
+            database,
+            user,
+            password,
+            ssl_mode,
+            ssh: None,
+        })
+    }
+
+    pub fn label(&self) -> String {
+        format!("{}@{}:{}/{}", self.user, self.host, self.port, self.database)
+    }
+}
+
+impl fmt::Debug for ClickHouseConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClickHouseConfig")
+            .field("target", &self.label())
+            .field("ssl_mode", &self.ssl_mode)
+            .field("ssh", &self.ssh)
+            .finish_non_exhaustive()
     }
 }
 

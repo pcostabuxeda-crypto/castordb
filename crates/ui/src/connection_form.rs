@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use castordb_core::{ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SslMode};
+use castordb_core::{
+    ClickHouseConfig, ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SslMode,
+};
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input, TextInput};
 use iced::{Element, Fill};
 
@@ -160,6 +162,20 @@ impl ConnectionForm {
         }
     }
 
+    /// A form filled from a ClickHouse configuration (e.g. a command-line URL).
+    pub fn from_clickhouse(config: ClickHouseConfig) -> Self {
+        Self {
+            kind: DriverKind::ClickHouse,
+            host: config.host,
+            port: config.port.to_string(),
+            database: config.database,
+            user: config.user,
+            password: config.password.unwrap_or_default(),
+            ssl_mode: config.ssl_mode,
+            ..Self::default()
+        }
+    }
+
     pub fn from_profile(profile: &Profile) -> Self {
         let mut form = Self {
             profile_id: Some(profile.id.clone()),
@@ -188,6 +204,14 @@ impl ConnectionForm {
                 ssh,
             }
             | Target::Sqlserver {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+                ssh,
+            }
+            | Target::Clickhouse {
                 host,
                 port,
                 database,
@@ -240,6 +264,7 @@ impl ConnectionForm {
                 let defaults = |kind| match kind {
                     DriverKind::MySql => Some((MySqlConfig::DEFAULT_PORT, "root", "")),
                     DriverKind::SqlServer => Some((SqlServerConfig::DEFAULT_PORT, "sa", "")),
+                    DriverKind::ClickHouse => Some((ClickHouseConfig::DEFAULT_PORT, "default", "default")),
                     DriverKind::Postgres => Some((PostgresConfig::default().port, "postgres", "postgres")),
                     DriverKind::Sqlite | DriverKind::DuckDb => None,
                 };
@@ -318,10 +343,22 @@ impl ConnectionForm {
     }
 
     /// Fills the server fields from a pasted `postgres://`, `mysql://`,
-    /// `mariadb://`, `sqlserver://` or `mssql://` URL.
+    /// `mariadb://`, `sqlserver://`, `mssql://`, `clickhouse://` or `ch://` URL.
     fn apply_url(&mut self) -> String {
         let url = self.url.trim();
-        let parsed = if url.starts_with("sqlserver://") || url.starts_with("mssql://") {
+        let parsed = if url.starts_with("clickhouse://") || url.starts_with("ch://") {
+            ClickHouseConfig::from_url(url).map(|c| {
+                (
+                    DriverKind::ClickHouse,
+                    c.host,
+                    c.port,
+                    c.database,
+                    c.user,
+                    c.password,
+                    c.ssl_mode,
+                )
+            })
+        } else if url.starts_with("sqlserver://") || url.starts_with("mssql://") {
             SqlServerConfig::from_url(url).map(|c| {
                 (
                     DriverKind::SqlServer,
@@ -492,6 +529,20 @@ impl ConnectionForm {
                     ssh: self.ssh_tunnel()?,
                 })
             }
+            DriverKind::ClickHouse => {
+                let host = self.host.trim();
+                if host.is_empty() {
+                    return Err(String::from("Host is required"));
+                }
+                Ok(Target::Clickhouse {
+                    host: host.to_owned(),
+                    port: self.port()?,
+                    database: non_empty_or(&self.database, "default"),
+                    user: non_empty_or(&self.user, "default"),
+                    ssl_mode: self.ssl_mode,
+                    ssh: self.ssh_tunnel()?,
+                })
+            }
         }
     }
 
@@ -570,7 +621,11 @@ impl ConnectionForm {
             row![
                 option(DriverKind::Postgres, "PostgreSQL"),
                 option(DriverKind::MySql, "MySQL"),
-                option(DriverKind::SqlServer, "SQL Server")
+            ]
+            .spacing(4),
+            row![
+                option(DriverKind::SqlServer, "SQL Server"),
+                option(DriverKind::ClickHouse, "ClickHouse")
             ]
             .spacing(4)
         ]
@@ -613,10 +668,11 @@ impl ConnectionForm {
                 ]
                 .spacing(4),
             ),
-            DriverKind::Postgres | DriverKind::MySql | DriverKind::SqlServer => {
+            DriverKind::Postgres | DriverKind::MySql | DriverKind::SqlServer | DriverKind::ClickHouse => {
                 let (port, database, user, url) = match self.kind {
                     DriverKind::MySql => ("3306", "database", "root", "mysql://host/db"),
                     DriverKind::SqlServer => ("1433", "master", "sa", "sqlserver://host/db"),
+                    DriverKind::ClickHouse => ("8123", "default", "default", "clickhouse://host/db"),
                     _ => ("5432", "postgres", "postgres", "postgres://host/db"),
                 };
                 let remember = checkbox(self.save_password)

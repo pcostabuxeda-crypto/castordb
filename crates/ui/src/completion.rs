@@ -61,6 +61,21 @@ const POSTGRES: &[&str] = &[
     "TO_CHAR",
 ];
 
+// Unlike in the other engines, most function names are case-sensitive.
+const CLICKHOUSE: &[&str] = &[
+    "arrayJoin",
+    "countIf",
+    "formatReadableSize",
+    "groupArray",
+    "numbers",
+    "quantile",
+    "toDate",
+    "toDateTime",
+    "toStartOfHour",
+    "toStartOfInterval",
+    "toString",
+    "uniq",
+];
 const SQL_SERVER: &[&str] = &[
     "CHARINDEX",
     "CONVERT",
@@ -314,6 +329,7 @@ impl Menu {
                 Some(DriverKind::Postgres) => POSTGRES,
                 Some(DriverKind::MySql) => MYSQL,
                 Some(DriverKind::SqlServer) => SQL_SERVER,
+                Some(DriverKind::ClickHouse) => CLICKHOUSE,
                 Some(DriverKind::Sqlite) => SQLITE,
                 Some(DriverKind::DuckDb) => DUCKDB,
                 None => &[],
