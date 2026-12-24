@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use castordb_core::{
-    ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SshAuth, SshConfig, SslMode,
+    ClickHouseConfig, ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SshAuth,
+    SshConfig, SslMode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -87,6 +88,16 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh: Option<SshTunnel>,
     },
+    Clickhouse {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        #[serde(default, with = "SslModeDef")]
+        ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ssh: Option<SshTunnel>,
+    },
 }
 
 /// An SSH tunnel to reach a server. Its password or key passphrase lives in
@@ -140,6 +151,7 @@ impl Profile {
             Target::Postgres { .. } => DriverKind::Postgres,
             Target::Mysql { .. } => DriverKind::MySql,
             Target::Sqlserver { .. } => DriverKind::SqlServer,
+            Target::Clickhouse { .. } => DriverKind::ClickHouse,
         }
     }
 
@@ -173,6 +185,14 @@ impl Profile {
                 user,
                 ssh,
                 ..
+            }
+            | Target::Clickhouse {
+                host,
+                port,
+                database,
+                user,
+                ssh,
+                ..
             } => match ssh {
                 Some(ssh) => format!("{user}@{host}:{port}/{database} via {}", ssh.host),
                 None => format!("{user}@{host}:{port}/{database}"),
@@ -183,9 +203,10 @@ impl Profile {
     /// The SSH tunnel, for server targets that use one.
     pub fn ssh(&self) -> Option<&SshTunnel> {
         match &self.target {
-            Target::Postgres { ssh, .. } | Target::Mysql { ssh, .. } | Target::Sqlserver { ssh, .. } => {
-                ssh.as_ref()
-            }
+            Target::Postgres { ssh, .. }
+            | Target::Mysql { ssh, .. }
+            | Target::Sqlserver { ssh, .. }
+            | Target::Clickhouse { ssh, .. } => ssh.as_ref(),
             Target::Sqlite { .. } | Target::DuckDb { .. } => None,
         }
     }
@@ -236,6 +257,22 @@ impl Profile {
                 ssl_mode,
                 ..
             } => ConnectionConfig::SqlServer(SqlServerConfig {
+                host: host.clone(),
+                port: *port,
+                database: database.clone(),
+                user: user.clone(),
+                password,
+                ssl_mode: *ssl_mode,
+                ssh,
+            }),
+            Target::Clickhouse {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+                ..
+            } => ConnectionConfig::ClickHouse(ClickHouseConfig {
                 host: host.clone(),
                 port: *port,
                 database: database.clone(),
@@ -445,6 +482,20 @@ mod tests {
                 },
                 save_password: false,
             },
+            Profile {
+                id: "c5".into(),
+                safety: Default::default(),
+                name: "Logs".into(),
+                target: Target::Clickhouse {
+                    host: "logs.example.com".into(),
+                    port: 8443,
+                    database: "default".into(),
+                    user: "default".into(),
+                    ssl_mode: SslMode::Require,
+                    ssh: None,
+                },
+                save_password: false,
+            },
         ]
     }
 
@@ -476,6 +527,11 @@ mod tests {
         assert!(matches!(
             samples()[3].to_config(None, None),
             ConnectionConfig::SqlServer(_)
+        ));
+        assert!(text.contains("kind = \"clickhouse\""), "{text}");
+        assert!(matches!(
+            samples()[4].to_config(None, None),
+            ConnectionConfig::ClickHouse(_)
         ));
         assert!(text.contains("ssl_mode = \"require\""), "{text}");
         assert!(text.contains("key_path = "), "{text}");

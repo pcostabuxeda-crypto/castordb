@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::DriverKind;
 use crate::driver::DatabaseDriver;
 use crate::error::DbError;
-use crate::types::{Row, TableRef, Value};
+use crate::types::{base_type, Row, TableRef, Value};
 use source::Source;
 
 /// Rows shown in the preview (besides the header).
@@ -70,6 +70,12 @@ impl ColumnType {
             (DriverKind::SqlServer, Self::Boolean) => "BIT",
             (DriverKind::SqlServer, Self::Date) => "DATE",
             (DriverKind::SqlServer, Self::DateTime) => "DATETIME2",
+            (DriverKind::ClickHouse, Self::Text) => "String",
+            (DriverKind::ClickHouse, Self::Integer) => "Nullable(Int64)",
+            (DriverKind::ClickHouse, Self::Decimal) => "Nullable(Float64)",
+            (DriverKind::ClickHouse, Self::Boolean) => "Nullable(Bool)",
+            (DriverKind::ClickHouse, Self::Date) => "Nullable(Date32)",
+            (DriverKind::ClickHouse, Self::DateTime) => "Nullable(DateTime64(6))",
             (DriverKind::DuckDb | DriverKind::Postgres, Self::Text) => "text",
             (DriverKind::DuckDb | DriverKind::Postgres, Self::Integer) => "bigint",
             (DriverKind::DuckDb | DriverKind::Postgres, Self::Decimal) => "double precision",
@@ -118,14 +124,20 @@ impl ColumnType {
 
     /// The conversion for an existing column declared as `sql_type`.
     pub fn for_sql_type(sql_type: &str) -> Self {
-        let name = sql_type.to_ascii_lowercase();
-        if name.contains("bool") {
+        let name = base_type(sql_type).to_ascii_lowercase();
+        if ["array(", "map(", "tuple(", "enum"]
+            .iter()
+            .any(|kind| name.starts_with(kind))
+        {
+            // `Array(Int32)` and `enum('int')` are not numbers.
+            Self::Text
+        } else if name.contains("bool") {
             Self::Boolean
         } else if name.contains("int") && !name.contains("interval") && !name.contains("point") {
             Self::Integer
         } else if name.contains("timestamp") || name.contains("datetime") {
             Self::DateTime
-        } else if name == "date" {
+        } else if name == "date" || name == "date32" {
             Self::Date
         } else if ["real", "floa", "doub", "numeric", "decimal", "money"]
             .iter()
@@ -394,8 +406,14 @@ impl ImportPlan {
             .iter()
             .map(|column| format!("{} {}", driver.quote(&column.name), column.kind.sql_type(driver)))
             .collect();
+        // ClickHouse needs to know how to store and sort the rows: here, in file order.
+        let storage = if driver == DriverKind::ClickHouse {
+            " ENGINE = MergeTree ORDER BY tuple()"
+        } else {
+            ""
+        };
         format!(
-            "CREATE TABLE {} ({})",
+            "CREATE TABLE {} ({}){storage}",
             self.table.sql_name_for(driver),
             columns.join(", ")
         )
@@ -726,6 +744,12 @@ mod tests {
             ("DATETIME", DateTime),
             ("interval", Text),
             ("character varying", Text),
+            ("Nullable(Int64)", Integer),
+            ("LowCardinality(Nullable(String))", Text),
+            ("Nullable(DateTime64(3, 'UTC'))", DateTime),
+            ("Date32", Date),
+            ("Array(Int32)", Text),
+            ("Enum8('int' = 1)", Text),
             ("", Text),
         ];
         for (sql_type, kind) in cases {

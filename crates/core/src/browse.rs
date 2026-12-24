@@ -101,6 +101,9 @@ impl Browse {
                         "instr(lower(CAST({field} AS CHAR CHARACTER SET utf8mb4)), lower({value})) > 0"
                     )
                 }
+                DriverKind::ClickHouse => {
+                    return format!("positionCaseInsensitiveUTF8(toString({field}), {value}) > 0")
+                }
                 DriverKind::SqlServer => {
                     return format!("CHARINDEX(lower({value}), lower(CAST({field} AS NVARCHAR(MAX)))) > 0")
                 }
@@ -169,6 +172,7 @@ pub(crate) fn literal(kind: DriverKind, input: &str) -> Result<String, &'static 
         DriverKind::Sqlite | DriverKind::DuckDb => format!("'{quoted}'"),
         // T-SQL has no backslash escapes; N keeps non-Latin text intact.
         DriverKind::SqlServer => format!("N'{quoted}'"),
+        DriverKind::ClickHouse => format!("'{}'", quoted.replace('\\', "\\\\")),
         DriverKind::Postgres => format!("E'{}'", quoted.replace('\\', "\\\\")),
     })
 }
@@ -245,6 +249,10 @@ ORDER BY "a""bc" ASC"#
             (
                 DriverKind::SqlServer,
                 r#"[id] = 7 AND [co"de] = N'a''\b' AND [raw] = 0xff"#,
+            ),
+            (
+                DriverKind::ClickHouse,
+                r#""id" = 7 AND "co""de" = 'a''\\b' AND "raw" = unhex('ff')"#,
             ),
         ] {
             let sql = view.sql(&table, kind, &[]).unwrap().replace("\n  AND ", " AND ");

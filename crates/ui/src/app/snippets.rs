@@ -124,6 +124,7 @@ fn examples(driver: Option<DriverKind>) -> Vec<Snippet> {
         (Postgres, "Largest tables", "Find the ten largest user tables in PostgreSQL.", "SELECT schemaname, relname,\n       pg_size_pretty(pg_total_relation_size(relid)) AS size\nFROM pg_stat_user_tables\nORDER BY pg_total_relation_size(relid) DESC\nLIMIT 10;"),
         (MySql, "Tables in this database", "List table engines and estimated rows in MySQL or MariaDB.", "SELECT table_name, engine, table_rows\nFROM information_schema.tables\nWHERE table_schema = DATABASE()\nORDER BY table_rows DESC;"),
         (SqlServer, "Recent tables", "Find recently created tables in SQL Server.", "SELECT TOP (10) SCHEMA_NAME(schema_id) AS [schema],\n       name, create_date\nFROM sys.tables\nORDER BY create_date DESC;"),
+        (ClickHouse, "Largest tables", "Find the ten largest tables in a ClickHouse database.", "SELECT name, engine, total_rows,\n       formatReadableSize(total_bytes) AS size\nFROM system.tables\nWHERE database = currentDatabase()\nORDER BY total_bytes DESC NULLS LAST\nLIMIT 10;"),
     ];
     samples.sort_by_key(|(kind, ..)| Some(*kind) != driver);
     let common = Snippet {

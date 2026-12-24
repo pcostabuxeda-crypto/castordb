@@ -148,7 +148,9 @@ fn index(schema: &Schema, kind: DriverKind, sqlite: bool, mixed: bool) -> BTreeM
         let name = qualified(table);
         let dbo = kind == DriverKind::SqlServer && table.schema.as_deref() == Some("dbo");
         let duck_main = kind == DriverKind::DuckDb && table.schema.as_deref() == Some("main");
-        if kind == DriverKind::MySql || (mixed && (kind == DriverKind::Sqlite || duck_main || dbo)) {
+        if matches!(kind, DriverKind::MySql | DriverKind::ClickHouse)
+            || (mixed && (kind == DriverKind::Sqlite || duck_main || dbo))
+        {
             format!("public.{}", identifier(&table.name))
         } else {
             normalize(&name)
