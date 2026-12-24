@@ -287,6 +287,7 @@
         <p class="mt-3 leading-relaxed text-ink/80">Jeder Tab hat seinen eigenen Editor mit Syntaxhervorhebung und schemabasierter Autovervollständigung (<kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl+Space</kbd>). Die virtualisierte Tabelle lädt beim Scrollen Seiten mit 500 Zeilen und zeichnet nur sichtbare Zellen. Ziehe Spaltenköpfe, um Spalten umzuordnen, fixiere oder verstecke sie, und markiere Bereiche mit Shift+Klick, um sie in Tabellenkalkulationen einzufügen. Bearbeite eine Tabellenvorschau, prüfe die Anweisungen mit <strong>Review SQL</strong> und übernimm sie in einer einzigen Transaktion.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Klicke mit der rechten Maustaste auf einen markierten Bereich und wähle <strong>Copy selection as</strong> CSV, JSON oder Markdown. Die Kopie berücksichtigt Filter, Sortierung, Spaltenreihenfolge und versteckte Spalten, und NULL wird nie zu leerem Text.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Suchen und Ersetzen kann nur <strong>ganze Wörter</strong> finden, sodass <code>id</code> nicht auf <code>customer_id</code> passt, oder sich auf <strong>die Auswahl</strong> beschränken. <strong>Replace all</strong> ändert dann nur diesen Block, und ein einziges Ctrl+Z macht es rückgängig.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Die Autovervollständigung kennt auch Common Table Expressions (CTEs). Tippe den Namen einer CTE nach <code>FROM</code> oder <code>JOIN</code> oder ihren Alias und einen Punkt, um ihre Spalten auszuwählen, ohne die Abfrage auszuführen.</p>
       </figcaption>
     </figure>
 
@@ -298,6 +299,29 @@
         <h3 class="text-xl font-bold">Interaktive Schemadiagramme</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Erkunde die Fremdschlüssel jeder Verbindung in einem durchsuchbaren Diagramm. Klicke auf eine Tabelle, um ihre Beziehungen hervorzuheben, verschiebe Karten, zoome und speichere mit <strong>Export SVG</strong> das ganze Diagramm.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Eine einklappbare Minikarte zeigt alle Tabellen und den sichtbaren Bereich. Klicke darauf oder ziehe sie, um dich in großen Schemas zu bewegen.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Die Suche findet auch Spalten. Wähle einen Treffer, um seine Tabelle zu zentrieren und die Spalte hervorzuheben.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-parameters.png" width="1920" height="1230" loading="lazy"
+           alt="Dialog für Abfrageparameter mit Text-, Zahlen- und NULL-Werten in der Beispieldatenbank"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Abfrageparameter <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Schreibe <code>:name</code> an die Stelle eines Werts, und CastorDB fragt vor <strong>Run</strong>, <strong>Run all</strong> oder <strong>Explain</strong> danach. Wähle Text, Zahl oder NULL und lass die Anführungszeichen weg: CastorDB ergänzt sie passend zur verbundenen Datenbank, sodass ein Wert den Rest der Abfrage nicht verändern kann.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Die Werte bleiben ausgefüllt, bis du den Arbeitsbereich schließt. Editor und Verlauf behalten die Abfrage so, wie du sie geschrieben hast.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-foreign-key.png" width="1920" height="1230" loading="lazy"
+           alt="Kontextmenü der Tabelle order_items mit Open referenced row, das zu products führt"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Einem Fremdschlüssel folgen <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Öffne eine Tabelle, klicke mit der rechten Maustaste auf einen Fremdschlüsselwert und wähle <strong>Open referenced row</strong>. Die Zeile, auf die er verweist, öffnet sich in einem neuen Tab mit eigenem Filter.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Zusammengesetzte Schlüssel filtern nach allen Spalten, und Schlüssel in PostgreSQL und SQL Server können in ein anderes Schema führen.</p>
       </figcaption>
     </figure>
 
@@ -308,6 +332,7 @@
       <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">Diagramme auf Knopfdruck</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Wähle <strong>Chart</strong> in der Ergebnisleiste und stelle geladene Zeilen als Balken, Linien, Kreis oder Punkte dar, ohne das SQL erneut auszuführen. Fahre mit der Maus darüber, um Werte zu sehen, und speichere mit <strong>Export PNG</strong> ein Bild mit 1440 × 810 Pixeln.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Markiere zwei oder mehr Zellen, um Anzahl, NULL-Werte, Summe, Durchschnitt, Minimum und Maximum zu sehen, ohne eine weitere Abfrage auszuführen.</p>
       </figcaption>
     </figure>
 
@@ -390,6 +415,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
         <h3 class="mt-4 font-semibold">Schemas vergleichen</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Vergleiche Tabellen, Spalten, Typen, NULL-Zulässigkeit, Primär- und Fremdschlüssel zweier Verbindungen, sogar SQLite mit PostgreSQL, und exportiere die Unterschiede als JSON.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Sieh, wie viele Tabellen und Spalten hinzugefügt, entfernt oder geändert wurden, und speichere einen lesbaren Markdown-Bericht mit allen oder nur den gefilterten Unterschieden.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
@@ -410,6 +436,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg>
         <h3 class="mt-4 font-semibold">Lokale Dateien abfragen <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Zieh eine Parquet-, CSV- oder JSON-Datei hinein, um Zeilen anzusehen, Spaltenstatistiken auszuwerten und ausgewählte Spalten in einem DuckDB-Arbeitsbereich abzufragen, ohne die Daten zu importieren.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Hake mehrere Dateien desselben Formats an und wähle <strong>Combine</strong>, um ihre Spalten nach Namen zusammenzuführen, auf Wunsch mit einer Spalte für die Quelldatei.</p>
       </div>
     </div>
 

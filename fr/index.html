@@ -287,6 +287,7 @@
         <p class="mt-3 leading-relaxed text-ink/80">Chaque onglet a son propre éditeur avec coloration syntaxique et autocomplétion selon le schéma (<kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl+Space</kbd>). La grille virtualisée charge des pages de 500 lignes au fil du défilement et n’affiche que les cellules visibles. Faites glisser les en-têtes pour réordonner les colonnes, épinglez-les ou masquez-les, et sélectionnez des plages avec Shift+clic pour les coller dans un tableur. Modifiez l’aperçu d’une table, choisissez <strong>Review SQL</strong> pour vérifier les instructions, puis validez-les en une seule transaction.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Faites un clic droit sur une plage sélectionnée et choisissez <strong>Copy selection as</strong> CSV, JSON ou Markdown. La copie respecte les filtres, le tri, l’ordre des colonnes et les colonnes masquées, et NULL ne devient jamais un texte vide.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Rechercher et remplacer peut chercher un <strong>mot entier</strong>, de sorte que <code>id</code> ignore <code>customer_id</code>, ou se limiter <strong>à la sélection</strong>. <strong>Replace all</strong> ne modifie alors que ce bloc et s’annule avec un seul Ctrl+Z.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span> L'autocomplétion connaît aussi les expressions de table communes (CTE). Saisissez le nom d'une CTE après <code>FROM</code> ou <code>JOIN</code>, ou son alias suivi d'un point, pour choisir ses colonnes sans exécuter la requête.</p>
       </figcaption>
     </figure>
 
@@ -298,6 +299,29 @@
         <h3 class="text-xl font-bold">Diagrammes de schéma interactifs</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Explorez les clés étrangères de n’importe quelle connexion dans un diagramme avec recherche. Cliquez sur une table pour mettre ses liens en évidence, déplacez les cartes, faites défiler, zoomez et utilisez <strong>Export SVG</strong> pour enregistrer le diagramme complet.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Une mini-carte repliable montre toutes les tables et la zone visible. Cliquez dessus ou faites-la glisser pour parcourir les grands schémas.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span> La recherche trouve aussi les colonnes. Choisissez un résultat pour centrer sa table et mettre la colonne en évidence.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-parameters.png" width="1920" height="1230" loading="lazy"
+           alt="Fenêtre des paramètres de requête avec des valeurs texte, nombre et NULL dans la base d'exemple"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Paramètres de requête <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Écrivez <code>:name</code> à la place d'une valeur et CastorDB vous la demande avant <strong>Run</strong>, <strong>Run all</strong> ou <strong>Explain</strong>. Choisissez texte, nombre ou NULL et ne mettez pas de guillemets : CastorDB les ajoute selon la base connectée, si bien qu'une valeur ne peut pas modifier le reste de la requête.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Les valeurs restent remplies jusqu'à la fermeture de l'espace de travail. L'éditeur et l'historique gardent la requête telle que vous l'avez écrite.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-foreign-key.png" width="1920" height="1230" loading="lazy"
+           alt="Menu contextuel de la table order_items avec Open referenced row, qui mène à products"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Suivre une clé étrangère <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Ouvrez une table, faites un clic droit sur une valeur de clé étrangère et choisissez <strong>Open referenced row</strong>. La ligne vers laquelle elle pointe s'ouvre dans un nouvel onglet avec son propre filtre.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Les clés composites filtrent sur toutes leurs colonnes, et celles de PostgreSQL et SQL Server peuvent mener à un autre schéma.</p>
       </figcaption>
     </figure>
 
@@ -308,6 +332,7 @@
       <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">Des graphiques immédiats</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Choisissez <strong>Chart</strong> dans la barre des résultats et représentez les lignes chargées en barres, courbes, secteurs ou nuage de points, sans relancer le SQL. Survolez le graphique pour voir les valeurs et utilisez <strong>Export PNG</strong> pour enregistrer une image de 1440 × 810.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span> Sélectionnez au moins deux cellules pour voir leur nombre, les NULL, la somme, la moyenne, le minimum et le maximum sans lancer d'autre requête.</p>
       </figcaption>
     </figure>
 
@@ -390,6 +415,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
         <h3 class="mt-4 font-semibold">Comparer des schémas</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Comparez tables, colonnes, types, nullabilité, clés primaires et clés étrangères entre deux connexions, même SQLite et PostgreSQL, et exportez les différences en JSON.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span> Voyez combien de tables et de colonnes ont été ajoutées, supprimées ou modifiées, et enregistrez un rapport Markdown lisible avec toutes les différences ou seulement celles que vous avez filtrées.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
@@ -410,6 +436,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg>
         <h3 class="mt-4 font-semibold">Interroger des fichiers locaux <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Nouveau</span></h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Déposez un fichier Parquet, CSV ou JSON pour voir ses lignes, analyser les statistiques des colonnes et interroger les colonnes choisies dans un espace de travail DuckDB, sans importer les données.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span> Cochez plusieurs fichiers du même format et choisissez <strong>Combine</strong> pour aligner leurs colonnes par nom, avec une colonne facultative pour le fichier d'origine.</p>
       </div>
     </div>
 
