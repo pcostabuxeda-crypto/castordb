@@ -6,6 +6,9 @@ use std::{collections::BTreeMap, fmt};
 use crate::browse::literal;
 use crate::{ColumnInfo, DatabaseDriver, DbError, DriverKind, Row, TableKind, TableRef, Value};
 
+pub(crate) const NO_CLICKHOUSE_EDITS: &str =
+    "CastorDB does not edit ClickHouse rows: it has no transactions, and several rows can share a primary key.";
+
 /// Missing fields keep their old value on updates and their default on inserts.
 pub type Fields = BTreeMap<usize, Value>;
 
@@ -44,6 +47,7 @@ impl EditPlan {
             (DriverKind::Sqlite, None) => format!("main.{}", table.sql_name()),
             (DriverKind::DuckDb | DriverKind::Postgres | DriverKind::SqlServer, Some(_))
             | (DriverKind::MySql, _) => table.sql_name_for(kind),
+            (DriverKind::ClickHouse, _) => return Err(DbError::Edit(NO_CLICKHOUSE_EDITS)),
             _ => return Err(DbError::Edit("Invalid table schema.")),
         };
         if target.contains('\0') || columns.iter().any(|c| c.name.contains('\0')) {
@@ -176,7 +180,9 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
             (DriverKind::Postgres, Value::Text(_)) => format!(r#"{name}::text COLLATE "C" = {old}"#),
             (DriverKind::Postgres, _) => format!("{name} = {old}"),
             // The literal converts to the column's type, so dates and decimals compare as values.
-            (DriverKind::DuckDb | DriverKind::SqlServer, _) => format!("{name} = {old}"),
+            (DriverKind::DuckDb | DriverKind::SqlServer | DriverKind::ClickHouse, _) => {
+                format!("{name} = {old}")
+            }
         });
     }
     Ok(clauses.join("\n  AND "))
@@ -199,6 +205,7 @@ pub(crate) fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError>
                 DriverKind::DuckDb => format!("from_hex('{digits}')"),
                 DriverKind::Postgres => format!("decode('{digits}', 'hex')"),
                 DriverKind::SqlServer => format!("0x{digits}"),
+                DriverKind::ClickHouse => format!("unhex('{digits}')"),
             }
         }
     })

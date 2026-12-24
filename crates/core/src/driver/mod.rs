@@ -1,6 +1,7 @@
 //! The common driver interface and the factory that builds a driver from a
 //! [`ConnectionConfig`].
 
+mod clickhouse;
 mod duckdb;
 mod mysql;
 mod postgres;
@@ -14,6 +15,7 @@ use async_trait::async_trait;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+pub use clickhouse::ClickHouseDriver;
 pub use duckdb::DuckDbDriver;
 pub use mysql::MySqlDriver;
 pub use postgres::PostgresDriver;
@@ -83,6 +85,7 @@ pub trait DatabaseDriver: Send + Sync + 'static {
     /// every batch from `rows` into `columns` of `table`. Commits only when
     /// the reader sends [`ImportBatch::Done`]; any error, a reader that
     /// stops early or `cancel` rolls everything back. Returns the rows written.
+    /// ClickHouse has no transactions: there, rows already sent stay.
     async fn import(
         &self,
         setup: Option<String>,
@@ -135,6 +138,9 @@ async fn connect_direct(
         )),
         ConnectionConfig::SqlServer(config) => Ok(Arc::new(
             SqlServerDriver::connect_with_access(config, read_only).await?,
+        )),
+        ConnectionConfig::ClickHouse(config) => Ok(Arc::new(
+            ClickHouseDriver::connect_with_access(config, read_only).await?,
         )),
         ConnectionConfig::Postgres(config) => Ok(Arc::new(
             PostgresDriver::connect_with_access(config, read_only).await?,

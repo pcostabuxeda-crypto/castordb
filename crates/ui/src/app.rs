@@ -23,7 +23,7 @@ use castordb_core::browse::Browse;
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
 use castordb_core::sample::SAMPLE_FILE_NAME;
 use castordb_core::schema::{Reference, Schema};
-use castordb_core::{ExportFormat, MySqlConfig, PostgresConfig, SqlServerConfig, TableRef};
+use castordb_core::{ClickHouseConfig, ExportFormat, MySqlConfig, PostgresConfig, SqlServerConfig, TableRef};
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
@@ -74,6 +74,7 @@ pub enum Message {
     NewPostgres,
     NewMySql,
     NewSqlServer,
+    NewClickHouse,
     Home,
     ToggleSidebar,
     SetSession(bool),
@@ -257,14 +258,15 @@ enum Keys {
 }
 
 /// A database given on the command line: `castordb file.db` or
-/// `castordb postgres://user@host/db`, `castordb mysql://user@host/db` or
-/// `castordb sqlserver://user@host/db`.
+/// `castordb postgres://user@host/db`, `castordb mysql://user@host/db`,
+/// `castordb sqlserver://user@host/db` or `castordb clickhouse://user@host/db`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Startup {
     Local(PathBuf),
     Postgres(PostgresConfig),
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
+    ClickHouse(ClickHouseConfig),
 }
 
 impl Startup {
@@ -281,6 +283,10 @@ impl Startup {
         } else if text.starts_with("sqlserver://") || text.starts_with("mssql://") {
             SqlServerConfig::from_url(&text)
                 .map(Self::SqlServer)
+                .map_err(|error| error.to_string())
+        } else if text.starts_with("clickhouse://") || text.starts_with("ch://") {
+            ClickHouseConfig::from_url(&text)
+                .map(Self::ClickHouse)
                 .map_err(|error| error.to_string())
         } else {
             Ok(Self::Local(PathBuf::from(argument)))
@@ -496,6 +502,7 @@ impl App {
                     | Message::NewPostgres
                     | Message::NewMySql
                     | Message::NewSqlServer
+                    | Message::NewClickHouse
                     | Message::OpenSample
                     | Message::FileDropped(_)
                     | Message::FilePicked(_)
@@ -725,6 +732,10 @@ impl App {
                         self.form = ConnectionForm::from_sql_server(config);
                         self.connect()
                     }
+                    Some(Startup::ClickHouse(config)) => {
+                        self.form = ConnectionForm::from_clickhouse(config);
+                        self.connect()
+                    }
                     None => Task::none(),
                 }
             }
@@ -842,12 +853,13 @@ impl App {
                 self.filter = filter;
                 Task::none()
             }
-            Message::NewPostgres | Message::NewMySql | Message::NewSqlServer => {
+            Message::NewPostgres | Message::NewMySql | Message::NewSqlServer | Message::NewClickHouse => {
                 self.sidebar_open = true;
                 self.form_open = true;
                 self.form = match message {
                     Message::NewMySql => ConnectionForm::from_mysql(MySqlConfig::default()),
                     Message::NewSqlServer => ConnectionForm::from_sql_server(SqlServerConfig::default()),
+                    Message::NewClickHouse => ConnectionForm::from_clickhouse(ClickHouseConfig::default()),
                     _ => ConnectionForm::from_postgres(PostgresConfig::default()),
                 };
                 self.pending_delete = None;
@@ -1452,7 +1464,10 @@ impl App {
         {
             return Task::none();
         }
-        if !self
+        if kind == castordb_core::DriverKind::ClickHouse {
+            // Its primary keys can repeat, so a key does not identify a row.
+            self.notice = Some("Read-only preview. CastorDB does not edit ClickHouse rows.".into());
+        } else if !self
             .tables
             .iter()
             .any(|n| n.info.table == *table && n.info.kind == castordb_core::TableKind::Table)
@@ -4158,6 +4173,16 @@ mod startup_tests {
             panic!("expected a SQL Server target");
         };
         assert_eq!((config.port, config.database.as_str()), (1433, "sales"));
+        for (url, port) in [
+            ("clickhouse://me@db.local/logs", 8123),
+            ("ch://me@db.local/logs?sslmode=require", 8443),
+            ("clickhouse://me@db.local:9999/logs?sslmode=require", 9999),
+        ] {
+            let Ok(Startup::ClickHouse(config)) = Startup::parse(OsStr::new(url)) else {
+                panic!("expected a ClickHouse target");
+            };
+            assert_eq!((config.port, config.database.as_str()), (port, "logs"));
+        }
     }
 
     #[test]
@@ -4180,6 +4205,12 @@ mod startup_tests {
         };
         assert_eq!((config.port, config.database.as_str()), (51433, "sales"));
         assert_eq!(config.password.as_deref(), Some("secret"));
+        form.update(FormMessage::PastedUrl("ch://app:secret@db.local/logs".into()));
+        assert_eq!(form.kind, DriverKind::ClickHouse);
+        let Ok(ConnectionConfig::ClickHouse(config)) = form.to_config(None, None) else {
+            panic!("expected a ClickHouse config");
+        };
+        assert_eq!((config.port, config.database.as_str()), (8123, "logs"));
     }
 
     #[test]
