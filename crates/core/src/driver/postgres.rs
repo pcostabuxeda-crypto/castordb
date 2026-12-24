@@ -230,7 +230,7 @@ impl DatabaseDriver for PostgresDriver {
         let links = sqlx::query(
             "
             SELECT sn.nspname::text, s.relname::text, a.attname::text,
-                   dn.nspname::text, d.relname::text, b.attname::text
+                   dn.nspname::text, d.relname::text, b.attname::text, fk.oid::text
             FROM pg_catalog.pg_constraint fk
             JOIN pg_catalog.pg_class s ON s.oid = fk.conrelid
             JOIN pg_catalog.pg_namespace sn ON sn.oid = s.relnamespace
@@ -239,13 +239,18 @@ impl DatabaseDriver for PostgresDriver {
             CROSS JOIN LATERAL unnest(fk.conkey, fk.confkey) AS pair(src, dst)
             JOIN pg_catalog.pg_attribute a ON a.attrelid = s.oid AND a.attnum = pair.src
             JOIN pg_catalog.pg_attribute b ON b.attrelid = d.oid AND b.attnum = pair.dst
-            WHERE fk.contype = 'f' ORDER BY fk.oid",
+            WHERE fk.contype = 'f'
+              -- PostgreSQL repeats a key for each partition of the referenced table.
+              AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint parent
+                              WHERE parent.oid = fk.conparentid AND parent.conrelid = fk.conrelid)
+            ORDER BY fk.oid",
         )
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
         for row in links {
             builder.link(
+                row.try_get(6)?,
                 table(row.try_get(0)?, row.try_get(1)?),
                 row.try_get(2)?,
                 table(row.try_get(3)?, row.try_get(4)?),

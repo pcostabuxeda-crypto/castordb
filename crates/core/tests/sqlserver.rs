@@ -258,6 +258,7 @@ async fn browse_uses_typed_predicates_and_literal_search() {
             column: 0,
             descending: true,
         }),
+        ..Browse::default()
     };
     let sql = |v: &Browse| v.sql(&people(), DriverKind::SqlServer, &page[0].columns).unwrap();
     let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
@@ -292,6 +293,14 @@ async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbEr
     let pages = run_all(&driver, "SELECT COUNT(*) FROM people", 10).await?;
     assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
     Ok(())
+}
+
+#[tokio::test]
+async fn foreign_keys_lead_to_their_rows() -> Result<(), DbError> {
+    let Some(url) = mssql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_references").await;
+    run_all(&driver, "CREATE SCHEMA geo", 10).await?;
+    common::exercise_references(driver.as_ref(), Some("dbo".into()), Some("geo".into())).await
 }
 
 #[tokio::test]
@@ -497,4 +506,10 @@ fn into_scores_plan(csv: &std::path::Path) -> castordb_core::import::ImportPlan 
 async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
     let driver = fixture(&require_mssql!(), "castor_export").await;
     common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, N'Café ☕ 東京' AS name, CAST(2.5 AS FLOAT) AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, N'second', -1.25, NULL, '@sum' ORDER BY id").await;
+}
+
+#[tokio::test]
+async fn query_parameters_keep_their_values() {
+    let driver = fixture(&require_mssql!(), "castor_params").await;
+    common::parameters_keep_values(driver.as_ref()).await;
 }

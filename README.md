@@ -131,6 +131,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
 - **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
+- **[Query parameters](#query-parameters)**. Write `:name` in a query and fill in the value each time you run it.
 - **[SQL snippets](#sql-snippets)**. Save queries in folders, search your
   library and fill in reusable templates with **Ctrl/Cmd+Shift+K**.
 - **[Session restore](#session-restore)**. Recover SQL tabs and unsaved drafts
@@ -284,6 +285,32 @@ copies and stops the entire import if a name in the same folder has different co
 
 ![SQL snippet library showing variables and a query preview](docs/assets/workspace-snippets.png)
 
+### Query parameters
+
+In the next release, write `:name` where a value goes and CastorDB asks for it when you
+choose **Run**, **Run all** or **Explain**. To try it now, build the `develop` branch.
+
+```sql
+SELECT * FROM orders
+WHERE customer_id = :customer AND (:status IS NULL OR status = :status);
+```
+
+Numbers are sent as numbers and anything else as text. Choose **Text** for digits that
+belong to a text column, such as a phone number, or **NULL** for no value. Leave out the
+quotes: CastorDB adds them for the connected database, so a value cannot change the
+rest of the query. Each parameter holds one value, not a list or a table name; use a
+[snippet](#sql-snippets) for those.
+
+Values stay filled in until you close the workspace. The editor and query history keep
+the query as written, without the values, although a database error saved in history
+can quote one.
+
+Strings, comments, quoted names and casts such as `x::int` are left alone. For a
+PostgreSQL or DuckDB slice that starts with a colon, add a space: `items[: n]`.
+Other placeholders, such as `?`, `$1` and `@name`, are sent unchanged.
+
+![A query with three parameters and the panel that asks for their values](docs/assets/workspace-parameters.png)
+
 ### Find and replace
 
 Press **Ctrl+H** (**Cmd+Option+F** on macOS) or run **Find and replace** from the
@@ -344,6 +371,21 @@ results are approximate. CastorDB uses the filtered rows and visible columns
 in their displayed order, counts overlaps once and runs no extra query.
 
 ![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
+
+### Follow a foreign key
+
+In the next release, open a table from the explorer, right-click a value in a
+foreign key column and choose **Open referenced row**. The row it points to
+opens in a new tab with its own filter; **Clear** shows the whole table. To try
+it with the sample database, open `order_items` and right-click a `product_id`.
+
+Composite keys filter by every column of the key, and PostgreSQL and SQL Server
+keys can lead to another schema. When any part of the key is NULL there is no
+row to open, so the entry is disabled. It does not appear in the results of your
+own queries, where a column may not come from the table. MySQL keys that point
+to another database are not followed. After changing keys, refresh the tables.
+
+![The result grid menu of order_items with Open referenced row leading to products](docs/assets/workspace-foreign-key.png)
 
 ### Visual query plans
 
@@ -634,6 +676,7 @@ crates/
       import.rs            CSV sniffing, preview and transactional import
       sample.rs            generated sample SQLite database
       sql.rs               dependency-free SQL lexer and statement splitter
+      params.rs            `:name` query parameters, quoted for each engine
       engine.rs            Request/Event channels used by front-ends
     tests/sqlite.rs        end-to-end tests (SQLite)
     tests/import.rs        CSV import into SQLite: types, mapping, rollback

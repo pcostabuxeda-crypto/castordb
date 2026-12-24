@@ -229,7 +229,8 @@ impl DatabaseDriver for SqlServerDriver {
                 "SELECT OBJECT_SCHEMA_NAME(k.parent_object_id), OBJECT_NAME(k.parent_object_id), \
                         COL_NAME(k.parent_object_id, k.parent_column_id), \
                         OBJECT_SCHEMA_NAME(k.referenced_object_id), OBJECT_NAME(k.referenced_object_id), \
-                        COL_NAME(k.referenced_object_id, k.referenced_column_id) \
+                        COL_NAME(k.referenced_object_id, k.referenced_column_id), \
+                        CONVERT(NVARCHAR(20), k.constraint_object_id) \
                  FROM sys.foreign_key_columns k \
                  ORDER BY k.constraint_object_id, k.constraint_column_id",
                 &[],
@@ -237,6 +238,7 @@ impl DatabaseDriver for SqlServerDriver {
             .await?;
         for row in &links {
             builder.link(
+                text(row, 6)?,
                 table(text(row, 0)?, text(row, 1)?),
                 text(row, 2)?,
                 table(text(row, 3)?, text(row, 4)?),

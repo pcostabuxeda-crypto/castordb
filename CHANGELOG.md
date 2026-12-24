@@ -23,9 +23,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Complete common table expressions (CTEs) in the SQL editor. Type a CTE name
   after `FROM` or `JOIN`, or type its alias and a dot to see declared columns,
   simple column references and `AS` aliases without executing the query.
+- Query parameters. Write `:name` in a query and CastorDB asks for the value
+  before **Run**, **Run all** or **Explain**. Values can be text, numbers or
+  `NULL`, are quoted for each of the five engines and stay filled in until you
+  close the workspace. The editor and query history keep the query as written.
 - Select multiple result cells to see counts, NULLs, sum, average, minimum
   and maximum without running another query. Overlapping ranges count each
   cell once, and large selections are summarized in the background.
+- **Open referenced row** in the grid menu of a table. Right-click a foreign key
+  value to open the row it points to in a new tab. Composite keys filter by
+  every column, and keys can lead to another schema. The entry is disabled when
+  the key is NULL, and does not appear in the results of your own queries.
 
 ### Fixed
 

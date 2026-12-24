@@ -190,7 +190,8 @@ impl DatabaseDriver for MySqlDriver {
         // Only keys inside this database: the session cannot browse the others.
         let links = sqlx::query(
             "SELECT CAST(TABLE_NAME AS CHAR), CAST(COLUMN_NAME AS CHAR), \
-                    CAST(REFERENCED_TABLE_NAME AS CHAR), CAST(REFERENCED_COLUMN_NAME AS CHAR) \
+                    CAST(REFERENCED_TABLE_NAME AS CHAR), CAST(REFERENCED_COLUMN_NAME AS CHAR), \
+                    CAST(CONSTRAINT_NAME AS CHAR) \
              FROM information_schema.KEY_COLUMN_USAGE \
              WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_SCHEMA = DATABASE() \
              ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION",
@@ -212,6 +213,7 @@ impl DatabaseDriver for MySqlDriver {
         }
         for row in links? {
             builder.link(
+                row.try_get(4)?,
                 table(row.try_get(0)?),
                 row.try_get(1)?,
                 table(row.try_get(2)?),

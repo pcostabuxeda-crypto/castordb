@@ -179,13 +179,14 @@ impl DatabaseDriver for DuckDbDriver {
             }
             let mut stmt = tx.prepare(
                 "SELECT schema_name,table_name,unnest(constraint_column_names),
-                referenced_table,unnest(referenced_column_names) FROM duckdb_constraints()
+                referenced_table,unnest(referenced_column_names),constraint_index FROM duckdb_constraints()
                 WHERE database_name=current_database() AND constraint_type='FOREIGN KEY'",
             )?;
             let mut rows = stmt.query([])?;
             while let Some(row) = rows.next()? {
                 let schema = Some(row.get::<_, String>(0)?);
                 builder.link(
+                    row.get::<_, i64>(5)?.to_string(),
                     TableRef {
                         schema: schema.clone(),
                         name: row.get(1)?,

@@ -2,7 +2,7 @@ use super::{height, Scene, HEADER, ROW, WIDTH};
 use iced::Point;
 use std::fmt::Write;
 
-pub(super) fn label(s: &str, max: usize) -> String {
+pub fn label(s: &str, max: usize) -> String {
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i == max {
@@ -148,7 +148,7 @@ mod tests {
                     nullable: false,
                 }],
             }],
-            links: vec![],
+            ..Schema::default()
         }));
         let size = iced::Size::new(960.0, 720.0);
         let hit = scene.hit(size, Point::new(480.0, 360.0));

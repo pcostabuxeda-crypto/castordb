@@ -249,3 +249,109 @@ fn check_parquet(path: &std::path::Path) {
         .as_string::<i32>();
     assert_eq!(formula.value(1), "@sum");
 }
+
+/// Follows composite, self-referencing, repeated and NULL foreign keys from
+/// `fk_shops` in `child` to `fk_areas` in `parent`. Both schemas must exist.
+pub async fn exercise_references(
+    driver: &dyn DatabaseDriver,
+    child: Option<String>,
+    parent: Option<String>,
+) -> Result<(), castordb_core::DbError> {
+    use castordb_core::browse::Browse;
+    async fn run(driver: &dyn DatabaseDriver, sql: String) -> Result<Vec<Row>, castordb_core::DbError> {
+        let mut cursor = driver.execute(sql, QueryOptions::new(100));
+        let mut rows = Vec::new();
+        while let Some(page) = cursor.next_page().await? {
+            rows.extend(page.rows);
+        }
+        Ok(rows)
+    }
+    let table = |schema: &Option<String>, name: &str| TableRef {
+        schema: schema.clone(),
+        name: name.into(),
+    };
+    let (shops, areas) = (table(&child, "fk_shops"), table(&parent, "fk_areas"));
+    let kind = driver.kind();
+    let (s, a) = (shops.sql_name_for(kind), areas.sql_name_for(kind));
+    for sql in [
+        format!(
+            "CREATE TABLE {a} (country VARCHAR(10) NOT NULL, code INT NOT NULL, PRIMARY KEY (country, code))"
+        ),
+        // Each key lists its columns in another order than the table does.
+        format!(
+            "CREATE TABLE {s} (id INT NOT NULL PRIMARY KEY, area INT, land VARCHAR(10), old_area INT,
+             old_land VARCHAR(10), boss INT,
+             FOREIGN KEY (land, area) REFERENCES {a} (country, code),
+             FOREIGN KEY (old_land, old_area) REFERENCES {a} (country, code),
+             FOREIGN KEY (boss) REFERENCES {s} (id))"
+        ),
+        format!("INSERT INTO {a} VALUES ('it''s', 1), ('it''s', 2), ('b', 1)"),
+        format!("INSERT INTO {s} VALUES (1, 2, 'it''s', 1, 'b', NULL)"),
+        format!("INSERT INTO {s} VALUES (2, NULL, 'it''s', NULL, NULL, 1)"),
+    ] {
+        run(driver, sql).await?;
+    }
+    let schema = driver.schema().await?;
+    let known = driver.list_tables().await?;
+    let rows = run(driver, format!("SELECT * FROM {s} ORDER BY id")).await?;
+    let columns = ["id", "area", "land", "old_area", "old_land", "boss"];
+    let follow = |row: usize, column: &str| {
+        let found = schema.references(&shops, column, |name| {
+            let index = columns.iter().position(|c| *c == name)?;
+            rows[row].get(index).cloned()
+        });
+        assert!(found.iter().all(|r| known.iter().any(|t| t.table == r.table)));
+        assert!(found.len() < 2, "{found:?}");
+        found.into_iter().next()
+    };
+    assert!(follow(0, "id").is_none());
+    for column in ["area", "land"] {
+        assert!(follow(1, column).is_some_and(|r| r.is_null()));
+    }
+    assert!(follow(0, "boss").is_some_and(|r| r.is_null()));
+    let text = |s: &str| Value::Text(s.into());
+    for (row, column, target, expected) in [
+        (0, "area", &areas, vec![text("it's"), Value::Int(2)]),
+        (0, "land", &areas, vec![text("it's"), Value::Int(2)]),
+        (0, "old_area", &areas, vec![text("b"), Value::Int(1)]),
+        (1, "boss", &shops, rows[0].clone()),
+    ] {
+        let reference = follow(row, column).expect("a foreign key");
+        assert_eq!(&reference.table, target);
+        let view = Browse {
+            key: reference.key,
+            ..Browse::default()
+        };
+        let sql = view.sql(target, kind, &[]).expect("a key filter");
+        assert_eq!(run(driver, sql).await?, [expected]);
+    }
+    Ok(())
+}
+
+/// Runs a query with parameters of each type and checks that the values come
+/// back intact, whatever they contain.
+pub async fn parameters_keep_values(driver: &dyn DatabaseDriver) {
+    use castordb_core::params::{bind, Param};
+    let hostile = r#"O'Neil\'; DROP TABLE t; -- "☕" :id"#;
+    let params = [
+        ("text", Param::Text(hostile.into())),
+        ("id", Param::Number("-7".into())),
+        ("digits", Param::Text("42".into())),
+        ("none", Param::Null),
+    ]
+    .map(|(name, value)| (name.to_owned(), value))
+    .into();
+    // Text converts to the type it is compared with, as in the grid's filters.
+    let sql = "SELECT CASE WHEN x.id = :digits THEN 1 ELSE 0 END AS same, 1-:id AS n, :text AS body, \
+               ':text' AS kept, CASE WHEN :none IS NULL THEN 1 ELSE 0 END AS missing -- :other\n\
+               FROM (SELECT CAST(42 AS DECIMAL(9, 0)) AS id) AS x";
+    let sql = bind(driver.kind(), sql, &params).unwrap();
+    let mut cursor = driver.execute(sql.clone(), QueryOptions::new(10));
+    let page = cursor
+        .next_page()
+        .await
+        .unwrap_or_else(|error| panic!("{error}\n{sql}"))
+        .unwrap();
+    let row: Vec<_> = page.rows[0].iter().map(|value| value.to_text()).collect();
+    assert_eq!(row, ["1", "8", hostile, ":text", "1"], "{sql}");
+}
