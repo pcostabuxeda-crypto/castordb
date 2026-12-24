@@ -109,6 +109,15 @@ impl Desktop {
 
     pub fn update(&mut self, action: Action) -> Task<Action> {
         match action {
+            Action::System(mode) => {
+                ui::set_system(mode);
+                for workspace in &self.workspaces {
+                    if let Some(diagram) = &workspace.app.diagram {
+                        diagram.repaint();
+                    }
+                }
+                return Task::none();
+            }
             Action::Session(command) => return self.session_command(command),
             Action::Current(Message::Cancel) if self.session.confirm.is_some() => {
                 self.session.confirm = None;

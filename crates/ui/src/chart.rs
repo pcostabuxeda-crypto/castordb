@@ -257,10 +257,7 @@ impl Chart {
         ]
         .align_y(Center)
         .spacing(10);
-        for (i, color) in [ui::ACCENT, ui::BLUE, ui::ORANGE, ui::RED]
-            .into_iter()
-            .enumerate()
-        {
+        for (i, color) in drawing::COLORS.into_iter().take(4).enumerate() {
             fields = fields.push(
                 button(
                     text(if i == self.color { "◉" } else { "●" })

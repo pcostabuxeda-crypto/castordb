@@ -170,7 +170,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   **Import CSV**. A first line such as `sep=;` sets the separator and stays out of the data.
   Quoted values can contain separators, quotes and line breaks.
 
-Version 0.5.0 does not support SSH agents or jump chains, advanced SSL certificate settings, themes or plugins.
+Version 0.5.0 does not support SSH agents or jump chains, advanced SSL certificate settings, a light theme or plugins.
 
 ### Explore data files with DuckDB
 
@@ -535,6 +535,15 @@ removes the highlight and leaves the view as it is.
 ![Sample database with the orders table and its relationships highlighted](docs/assets/workspace-diagram.png)
 
 ![A search for customer_id lists the orders table and highlights the column in its card](docs/assets/workspace-diagram-search.png)
+
+## Light and dark themes
+
+In the next release, choose **Dark**, **Light** or **System** at the bottom of the home page, or
+search for `theme` in the command palette. The change applies at once and CastorDB remembers it.
+**System** follows the operating system while the app is open. To try it now, build the `develop`
+branch. Charts and diagrams are exported with the colors you see.
+
+![Query results in the light theme](docs/assets/workspace-light.png)
 
 ## Shortcuts
 

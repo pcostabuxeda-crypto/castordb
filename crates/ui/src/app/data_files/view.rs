@@ -27,7 +27,7 @@ fn table<'a>(rows: Column<'a, Message>) -> Element<'a, Message> {
     .into()
 }
 
-fn label(value: impl Into<String>, width: u32, color: iced::Color) -> Element<'static, Message> {
+fn label(value: impl Into<String>, width: u32, color: ui::Tone) -> Element<'static, Message> {
     let value = value.into();
     let limit = (width as usize).saturating_sub(20) / 8;
     let display = short(&value, limit);

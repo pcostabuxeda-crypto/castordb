@@ -4,6 +4,7 @@ mod minimap;
 mod viewport;
 
 pub use drawing::label;
+mod palette;
 
 use castordb_core::schema::Schema;
 use iced::widget::{button, canvas, column, container, row, scrollable, space, text, text_input, Column};
@@ -149,6 +150,12 @@ impl Scene {
         };
         scene.arrange();
         scene
+    }
+
+    fn repaint(&self) {
+        self.backdrop.clear();
+        self.overview.clear();
+        self.cards.iter().for_each(canvas::Cache::clear);
     }
 
     fn arrange(&mut self) {
@@ -297,6 +304,11 @@ impl Scene {
 }
 
 impl Diagram {
+    /// Drops everything drawn with the colours of the previous theme.
+    pub fn repaint(&self) {
+        self.scene.iter().for_each(Scene::repaint);
+    }
+
     pub fn loading(id: u64) -> Self {
         Self {
             id,

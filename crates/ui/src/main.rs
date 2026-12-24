@@ -38,6 +38,7 @@ fn main() -> iced::Result {
         .title(Desktop::title)
         .subscription(Desktop::subscription)
         .theme(Desktop::theme)
+        .style(Desktop::style)
         .window(iced::window::Settings {
             exit_on_close_request: false,
             size: iced::Size::new(1240.0, 780.0),

@@ -3,7 +3,7 @@
 use castordb_core::{ColumnMeta, Row, Value};
 use iced::widget::text::{Span, Wrapping};
 use iced::widget::{button, column, container, rich_text, row, scrollable, space, text, Column};
-use iced::{Center, Color, Element, Fill, Font, Task};
+use iced::{Center, Element, Fill, Font, Task};
 
 use crate::app::Message;
 use crate::design::{self as ui, Icon};
@@ -136,7 +136,7 @@ impl Inspector {
                 .into(),
             _ => {
                 let (s, color) = match value {
-                    Value::Null => ("NULL".into(), iced::color!(0xc9aedc)),
+                    Value::Null => ("NULL".into(), ui::PURPLE),
                     Value::Text(s) if s.is_empty() => ("Empty string".into(), ui::MUTED),
                     _ => (value.to_text(), ui::TEXT),
                 };
@@ -207,11 +207,7 @@ fn row_details<'a>(index: usize, columns: &'a [ColumnMeta], values: &'a Row) -> 
             Value::Text(s) if s.is_empty() => "Empty string".into(),
             _ => value.preview(120),
         };
-        let color = if value.is_null() {
-            iced::color!(0xc9aedc)
-        } else {
-            ui::ACCENT
-        };
+        let color = if value.is_null() { ui::PURPLE } else { ui::ACCENT };
         let field = column![
             field_name(meta, value),
             text(preview)
@@ -281,7 +277,7 @@ fn highlight_json(source: &str) -> Option<Vec<Span<'static>>> {
         } else if previous == b':' {
             fragment.push(' ');
         }
-        let color: Color = match first {
+        let color: ui::Tone = match first {
             b'{' | b'[' => {
                 depth += 1;
                 ui::SOFT
@@ -289,7 +285,7 @@ fn highlight_json(source: &str) -> Option<Vec<Span<'static>>> {
             b']' | b'}' | b',' | b':' => ui::SOFT,
             b'"' if rest.starts_with(':') => ui::BLUE,
             b'"' => ui::ACCENT,
-            b't' | b'f' | b'n' => iced::color!(0xc9aedc),
+            b't' | b'f' | b'n' => ui::PURPLE,
             _ => ui::ORANGE,
         };
         fragment.push_str(token);
@@ -333,9 +329,9 @@ mod tests {
   "a": {}
 }"#
         );
-        assert_eq!(spans[1].color, Some(ui::BLUE));
-        assert_eq!(spans[3].color, Some(ui::ACCENT));
-        assert!(spans.iter().any(|s| s.color == Some(ui::ORANGE)));
+        assert_eq!(spans[1].color, Some(ui::BLUE.get()));
+        assert_eq!(spans[3].color, Some(ui::ACCENT.get()));
+        assert!(spans.iter().any(|s| s.color == Some(ui::ORANGE.get())));
     }
 
     #[test]

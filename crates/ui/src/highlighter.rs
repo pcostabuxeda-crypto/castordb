@@ -150,6 +150,29 @@ mod tests {
     }
 
     #[test]
+    fn every_colour_is_readable_in_both_themes() {
+        use crate::design::{set_appearance, theme, Appearance, BASE};
+        for choice in [Appearance::Dark, Appearance::Light] {
+            set_appearance(choice);
+            let marks = [
+                TokenKind::Keyword,
+                TokenKind::Type,
+                TokenKind::String,
+                TokenKind::Number,
+                TokenKind::Comment,
+                TokenKind::Parameter,
+                TokenKind::QuotedIdentifier,
+            ]
+            .map(Mark::Token);
+            for mark in marks.into_iter().chain([Mark::Match, Mark::Current]) {
+                let color = format(&mark, &theme()).color.unwrap();
+                let ratio = color.relative_contrast(BASE.get());
+                assert!(ratio >= 4.5, "{choice:?} {mark:?}: {ratio}");
+            }
+        }
+    }
+
+    #[test]
     fn carries_block_comments_across_lines_and_reacts_to_edits() {
         let mut h = SqlHighlighter::new(&Search::default());
         assert_eq!(

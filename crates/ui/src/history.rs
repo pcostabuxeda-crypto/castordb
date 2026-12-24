@@ -13,7 +13,7 @@ use castordb_core::sql::{tokenize, LexState, TokenKind};
 use iced::widget::{
     button, checkbox, column, container, pick_list, row, space, text, text_input, tooltip, Column,
 };
-use iced::{Border, Color, Element, Fill, Font, Theme};
+use iced::{Border, Element, Fill, Font, Theme};
 use serde::{Deserialize, Serialize};
 
 use crate::app::Message;
@@ -578,7 +578,7 @@ fn entry_card(entry: &Entry, now: u64) -> Element<'_, Message> {
         .into()
 }
 
-fn status_dot(color: Color) -> Element<'static, Message> {
+fn status_dot(color: ui::Tone) -> Element<'static, Message> {
     let dot = container(space())
         .width(8)
         .height(8)

@@ -208,7 +208,7 @@ pub fn view(grid: &ResultGrid, target: MenuTarget, at: Point, bounds: Size) -> E
                                         style.background = Some(ui::BASE.into());
                                     }
                                     style.border = iced::Border {
-                                        color: ui::LINE,
+                                        color: ui::LINE.get(),
                                         width: 1.0,
                                         radius: 4.0.into(),
                                     };

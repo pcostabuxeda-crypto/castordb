@@ -3,13 +3,13 @@ use crate::design::{self as ui, Icon};
 use iced::widget::{
     button, column, container, pick_list, row, scrollable, space, text, text_input, Column, Row,
 };
-use iced::{Center, Color, Element, Fill, Length, Padding};
+use iced::{Center, Element, Fill, Length, Padding};
 
 fn cmd(command: Command) -> Action {
     Action::Compare(command)
 }
 
-fn color(kind: Kind) -> Color {
+fn color(kind: Kind) -> ui::Tone {
     match kind {
         Kind::Added => ui::ACCENT,
         Kind::Removed => ui::RED,
@@ -36,7 +36,7 @@ fn divider() -> Element<'static, Action> {
         .into()
 }
 
-fn info(message: &str, color: Color) -> Element<'_, Action> {
+fn info(message: &str, color: ui::Tone) -> Element<'_, Action> {
     container(text(message).size(15).color(color).center())
         .padding(24)
         .center(Fill)

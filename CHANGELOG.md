@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Light theme. Choose **Dark**, **Light** or **System** on the home page or in the
+  command palette. The change applies at once, and charts and diagrams are exported
+  with the colors on screen. CastorDB still starts dark until you choose another.
 - Search the schema diagram by column as well as by table. Each matching table
   is listed once with the column that matches; choosing it centers the table and
   highlights the column. Typing no longer moves the view, and clearing the search

@@ -1019,7 +1019,7 @@ impl ImportWizard {
     }
 }
 
-fn outcome<'a>(icon: Icon, color: iced::Color, title: String, detail: &'a str) -> Element<'a, Message> {
+fn outcome<'a>(icon: Icon, color: ui::Tone, title: String, detail: &'a str) -> Element<'a, Message> {
     row![
         icon.draw(22.0, color),
         column![
@@ -1032,7 +1032,7 @@ fn outcome<'a>(icon: Icon, color: iced::Color, title: String, detail: &'a str) -
     .into()
 }
 
-fn note<'a>(message: impl text::IntoFragment<'a>, color: iced::Color) -> iced::widget::Text<'a> {
+fn note<'a>(message: impl text::IntoFragment<'a>, color: ui::Tone) -> iced::widget::Text<'a> {
     text(message).size(13).color(color)
 }
 
