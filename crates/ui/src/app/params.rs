@@ -123,6 +123,7 @@ impl App {
         for name in &names {
             self.params.entry(name.clone()).or_default();
         }
+        let first = input_id(self.first_input(&names));
         self.notice = None;
         self.prompt = Some(Prompt {
             sql,
@@ -130,7 +131,19 @@ impl App {
             names,
             error: None,
         });
-        operation::focus(input_id(0)).chain(operation::select_all(input_id(0)))
+        operation::focus(first.clone()).chain(operation::select_all(first))
+    }
+
+    /// A NULL field takes focus too, but shows no cursor and ignores typing.
+    fn first_input(&self, names: &[String]) -> usize {
+        names
+            .iter()
+            .position(|name| {
+                self.params
+                    .get(name)
+                    .is_some_and(|field| field.kind() != Kind::Null)
+            })
+            .unwrap_or(0)
     }
 
     fn run_bound(&mut self, sql: String, bound: String, scope: Option<RunScope>) -> Task<Message> {
