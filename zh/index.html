@@ -153,7 +153,7 @@
 <section id="engines" class="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
   <h2 class="text-center text-3xl font-bold tracking-tight text-brand">五种数据库，一个小巧的应用</h2>
   <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">在每种数据库上，查询、执行计划、编辑、导入、比较和关系图的用法都一样。v0.5.0 新增：DuckDB。</p>
-  <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+  <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
     <div class="rounded-2xl border border-line bg-white p-5">
       <h3 class="font-semibold">SQLite</h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">打开 <code>.db</code> 文件，或将其拖到窗口中。已内置支持，无需另行安装。</p>
@@ -173,6 +173,10 @@
     <div class="rounded-2xl border border-line bg-white p-5">
       <h3 class="font-semibold">DuckDB <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">打开 <code>.duckdb</code> 文件或内存会话，直接查询本地的 Parquet、CSV 和 JSON 文件。</p>
+    </div>
+    <div class="rounded-2xl border border-line bg-white p-5">
+      <h3 class="font-semibold">ClickHouse <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+      <p class="mt-2 text-sm leading-relaxed text-ink/80">通过 HTTP 或 HTTPS 连接。表预览为只读：请在编辑器中用 SQL 修改数据。</p>
     </div>
   </div>
 </section>
@@ -322,6 +326,28 @@
         <h3 class="text-xl font-bold">跟随外键 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">打开一个表，右键点击外键值并选择 <strong>Open referenced row</strong>。它所指向的行会在新标签页中打开，并带有自己的筛选条件。</p>
         <p class="mt-3 leading-relaxed text-ink/80">复合键会按所有列筛选，PostgreSQL 和 SQL Server 的外键还可以指向另一个 schema。</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-structure.png" width="1920" height="1230" loading="lazy"
+           alt="示例数据库中 order_items 的键、索引和 CREATE TABLE 语句"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">表结构 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">右键点击表或视图并选择 <strong>Structure</strong>，即可查看它的键、索引和触发器，旁边是创建它的 SQL。<strong>Copy SQL</strong> 可复制全部内容。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">PostgreSQL 和 SQL Server 不保存表的这段 SQL，因此 CastorDB 会根据系统目录生成，并给出提示。</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-light.png" width="1920" height="1230" loading="lazy"
+           alt="浅色主题下示例数据库的查询结果"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">浅色和深色主题 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">在主页或命令面板中选择 <strong>Dark</strong>、<strong>Light</strong> 或 <strong>System</strong>。更改立即生效，选择 <strong>System</strong> 时，应用打开期间会跟随操作系统。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">图表和关系图会按你看到的颜色导出。</p>
       </figcaption>
     </figure>
 
