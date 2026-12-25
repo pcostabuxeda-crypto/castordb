@@ -142,6 +142,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
+- **[Active queries](#active-queries)**. See what the server is running and stop a query that
+  takes too long or blocks others.
 - **[Connect through SSH](#ssh-tunnels)**. Reach PostgreSQL, MySQL, MariaDB or SQL Server behind
   a bastion host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
@@ -389,6 +391,29 @@ leaves out comments, permissions and options such as storage parameters, so use 
 tools for backups. Unique keys are listed with the keys. The other indexes have their own section.
 
 ![The keys, indexes and SQL definition of order_items in the sample database](docs/assets/workspace-structure.png)
+
+### Active queries
+
+In the next release, click **Active queries** in the explorer to see what a PostgreSQL, MySQL,
+MariaDB, SQL Server or ClickHouse server is running now: who runs each query, from which program,
+for how long and, where the server says so, what blocks it. The longest come first and the list
+updates every two seconds. To try it now, build the `develop` branch.
+
+**Stop** asks first, then tells the server to cancel that query. CastorDB checks that the same
+query is still running, because servers reuse their ids. In SQL Server this ends the whole session
+and rolls back its transaction; the others keep the connection open. Read-only connections can look
+but not stop anything.
+
+What you see depends on your user:
+
+| Server | To see everyone's queries |
+|---|---|
+| PostgreSQL 10 or later | the `pg_monitor` role; otherwise only yours |
+| MySQL and MariaDB | the `PROCESS` privilege; otherwise only yours |
+| SQL Server | `VIEW SERVER STATE`; without it you see an error |
+| ClickHouse | access to `system.processes`; only the server you are connected to |
+
+![Four active queries on a PostgreSQL server, two of them blocked](docs/assets/workspace-active-queries.png)
 
 ### Follow a foreign key
 
@@ -740,6 +765,7 @@ crates/
       export.rs            streaming CSV, JSON, JSON Lines, Excel and Parquet export
       import.rs            CSV sniffing, preview and transactional import
       sample.rs            generated sample SQLite database
+      activity.rs          queries running on the server
       structure.rs         keys, indexes, triggers and SQL definition of a table
       sql.rs               dependency-free SQL lexer and statement splitter
       params.rs            `:name` query parameters, quoted for each engine

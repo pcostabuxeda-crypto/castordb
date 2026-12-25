@@ -72,6 +72,21 @@ pub trait DatabaseDriver: Send + Sync + 'static {
         ))
     }
 
+    /// Queries running on the server now, the longest first, without this
+    /// one. A user with few permissions sees only their own.
+    async fn running_queries(&self) -> Result<Vec<crate::activity::Running>, DbError> {
+        Err(DbError::InvalidConfig(
+            "Active queries are unavailable for this driver.".into(),
+        ))
+    }
+
+    /// Asks the server to stop a query from [`Self::running_queries`].
+    async fn stop_query(&self, _id: &str) -> Result<(), DbError> {
+        Err(DbError::InvalidConfig(
+            "Active queries are unavailable for this driver.".into(),
+        ))
+    }
+
     /// Commits the entire reviewed batch or rolls it back on the first failure.
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError>;
 

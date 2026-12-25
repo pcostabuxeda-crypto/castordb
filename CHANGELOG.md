@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- See the **Active queries** of a PostgreSQL, MySQL, MariaDB, SQL Server or ClickHouse
+  server: user, program, time, SQL and what blocks each one. **Stop** cancels one after
+  asking. Read-only connections cannot stop queries.
+- The core API adds the `activity` module, `DatabaseDriver::running_queries` and
+  `DatabaseDriver::stop_query`, and `DbError::Finished`.
 - Connect to ClickHouse over its HTTP interface, with TLS or an SSH tunnel. Browse,
   filter and export tables, run scripts, cancel queries, see plans, structure and
   diagrams, compare schemas and import CSV files. ClickHouse has no transactions, so

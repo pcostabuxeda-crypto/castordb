@@ -454,3 +454,13 @@ async fn structure_can_be_run_again() -> Result<(), DbError> {
     assert_eq!(detail("st_words"), Some("FULLTEXT (body)"));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_running_query_is_listed_and_stopped() {
+    let driver = fixture(&require_mysql!(), "castor_activity").await;
+    common::a_running_query_is_listed_and_stopped(
+        driver.as_ref(),
+        "SELECT /* castor_slow */ COUNT(*) FROM information_schema.COLUMNS a, information_schema.COLUMNS b, information_schema.COLUMNS c",
+    )
+    .await;
+}

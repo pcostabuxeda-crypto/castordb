@@ -43,6 +43,10 @@ pub enum DbError {
     #[error("could not reach the server within {0} seconds")]
     ConnectTimeout(u64),
 
+    /// The query to stop has already ended, or its id belongs to another one.
+    #[error("That query has already finished.")]
+    Finished,
+
     #[error("query cancelled")]
     Cancelled,
 

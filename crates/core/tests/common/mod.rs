@@ -482,3 +482,47 @@ pub async fn exercise_structure(
     assert_eq!(driver.structure(&shops).await?, before);
     Ok(before)
 }
+
+/// Starts `slow`, which must run for long and contain `castor_slow`, finds it
+/// in the list of active queries and stops it.
+pub async fn a_running_query_is_listed_and_stopped(driver: &dyn DatabaseDriver, slow: &str) {
+    use castordb_core::{activity, activity::Running, DbError};
+    use std::time::{Duration, Instant};
+
+    async fn find(driver: &dyn DatabaseDriver) -> Option<Running> {
+        let running = driver.running_queries().await.expect("list");
+        running
+            .into_iter()
+            .find(|query| query.sql.contains("castor_slow"))
+    }
+    let mut cursor = driver.execute(slow.into(), QueryOptions::new(10));
+    let started = Instant::now();
+    let query = loop {
+        if let Some(query) = find(driver).await {
+            break query;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "never listed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(!query.id.is_empty() && !query.user.is_empty(), "{query:?}");
+    assert!((0.0..10.0).contains(&query.seconds), "{query:?}");
+
+    // The same id, but the query seen before had been running for longer.
+    let older = Running {
+        seconds: query.seconds + 60.0,
+        ..query.clone()
+    };
+    assert!(matches!(
+        activity::stop(driver, &older).await,
+        Err(DbError::Finished)
+    ));
+    assert!(find(driver).await.is_some());
+
+    activity::stop(driver, &query).await.expect("stop");
+    let result = tokio::time::timeout(Duration::from_secs(5), cursor.next_page()).await;
+    assert!(result.expect("stopped in time").is_err());
+    assert!(matches!(
+        activity::stop(driver, &query).await,
+        Err(DbError::Finished)
+    ));
+}

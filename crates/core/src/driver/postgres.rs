@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::DatabaseDriver;
+use crate::activity::{Running, MAX_SQL};
 use crate::config::{DriverKind, PostgresConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
@@ -121,6 +122,48 @@ impl DatabaseDriver for PostgresDriver {
 
     fn label(&self) -> &str {
         &self.label
+    }
+
+    async fn running_queries(&self) -> Result<Vec<Running>, DbError> {
+        let rows = sqlx::query(AssertSqlSafe(format!(
+            "SELECT pid::text, coalesce(usename::text, ''), coalesce(datname::text, ''), \
+               concat_ws(' · ', nullif(application_name, ''), host(client_addr)), \
+               extract(epoch FROM clock_timestamp() - query_start)::float8, \
+               CASE WHEN wait_event_type = 'Lock' \
+                 THEN 'Blocked by ' || array_to_string(pg_blocking_pids(pid), ', ') \
+                 ELSE coalesce(wait_event_type || ' ' || wait_event, '') END, \
+               left(query, {MAX_SQL}) \
+             FROM pg_stat_activity \
+             WHERE state = 'active' AND backend_type = 'client backend' AND pid <> pg_backend_pid() \
+             ORDER BY query_start"
+        )))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Running {
+                    id: row.try_get(0)?,
+                    user: row.try_get(1)?,
+                    database: row.try_get(2)?,
+                    client: row.try_get(3)?,
+                    seconds: row.try_get(4)?,
+                    state: row.try_get(5)?,
+                    sql: row.try_get(6)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn stop_query(&self, id: &str) -> Result<(), DbError> {
+        let found: bool = sqlx::query_scalar("SELECT pg_cancel_backend($1::int)")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+        if found {
+            Ok(())
+        } else {
+            Err(DbError::Finished)
+        }
     }
 
     async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {

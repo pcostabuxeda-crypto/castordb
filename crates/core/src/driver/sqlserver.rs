@@ -22,6 +22,7 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use tokio_util::sync::CancellationToken;
 
 use super::DatabaseDriver;
+use crate::activity::{Running, MAX_SQL};
 use crate::config::{DriverKind, SqlServerConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
@@ -158,6 +159,42 @@ impl DatabaseDriver for SqlServerDriver {
 
     fn label(&self) -> &str {
         &self.label
+    }
+
+    async fn running_queries(&self) -> Result<Vec<Running>, DbError> {
+        let sql = format!(
+            "SELECT CAST(r.session_id AS nvarchar(20)), s.login_name, COALESCE(DB_NAME(r.database_id), N''), \
+               CONCAT(s.program_name, N' · ' + s.host_name), \
+               CAST(r.total_elapsed_time / 1000.0 AS nvarchar(40)), \
+               CASE WHEN r.blocking_session_id <> 0 \
+                 THEN CONCAT(N'Blocked by ', r.blocking_session_id) ELSE COALESCE(r.wait_type, N'') END, \
+               COALESCE(LEFT(t.text, {MAX_SQL}), N'') \
+             FROM sys.dm_exec_requests r \
+             JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id \
+             OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t \
+             WHERE s.is_user_process = 1 AND r.session_id <> @@SPID \
+             ORDER BY r.total_elapsed_time DESC"
+        );
+        let rows = self.rows(&sql, &[]).await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Running {
+                    id: text(row, 0)?,
+                    user: text(row, 1)?,
+                    database: text(row, 2)?,
+                    client: text(row, 3)?,
+                    seconds: text(row, 4)?.parse().unwrap_or_default(),
+                    state: text(row, 5)?,
+                    sql: text(row, 6)?,
+                })
+            })
+            .collect()
+    }
+
+    /// T-SQL can only end a whole session, which rolls its transaction back.
+    async fn stop_query(&self, id: &str) -> Result<(), DbError> {
+        let id: u16 = id.parse().map_err(|_| DbError::Finished)?;
+        self.rows(&format!("KILL {id}"), &[]).await.map(drop)
     }
 
     async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {
