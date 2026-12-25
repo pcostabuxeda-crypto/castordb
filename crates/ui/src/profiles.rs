@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use castordb_core::{
-    ClickHouseConfig, ConnectionConfig, DriverKind, MySqlConfig, OracleConfig, PostgresConfig,
+    ClickHouseConfig, ConnectionConfig, DriverKind, LibSqlConfig, MySqlConfig, OracleConfig, PostgresConfig,
     SqlServerConfig, SshAuth, SshConfig, SslMode,
 };
 use serde::{Deserialize, Serialize};
@@ -119,6 +119,17 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh: Option<SshTunnel>,
     },
+    /// Its password is the auth token.
+    Libsql {
+        host: String,
+        port: u16,
+        #[serde(default, with = "SslModeDef")]
+        ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ssh: Option<SshTunnel>,
+    },
 }
 
 /// An SSH tunnel to reach a server. Its password or key passphrase lives in
@@ -176,6 +187,7 @@ impl Profile {
             Target::Sqlserver { .. } => DriverKind::SqlServer,
             Target::Clickhouse { .. } => DriverKind::ClickHouse,
             Target::Oracle { .. } => DriverKind::Oracle,
+            Target::Libsql { .. } => DriverKind::LibSql,
         }
     }
 
@@ -229,6 +241,16 @@ impl Profile {
                 Some(ssh) => format!("{user}@{host}:{port}/{database} via {}", ssh.host),
                 None => format!("{user}@{host}:{port}/{database}"),
             },
+            Target::Libsql { host, port, ssh, .. } => {
+                let port = match *port {
+                    LibSqlConfig::DEFAULT_PORT => String::new(),
+                    port => format!(":{port}"),
+                };
+                match ssh {
+                    Some(ssh) => format!("{host}{port} via {}", ssh.host),
+                    None => format!("{host}{port}"),
+                }
+            }
         }
     }
 
@@ -239,7 +261,8 @@ impl Profile {
             | Target::Mysql { ssh, .. }
             | Target::Sqlserver { ssh, .. }
             | Target::Clickhouse { ssh, .. }
-            | Target::Oracle { ssh, .. } => ssh.as_ref(),
+            | Target::Oracle { ssh, .. }
+            | Target::Libsql { ssh, .. } => ssh.as_ref(),
             Target::Sqlite { .. } | Target::DuckDb { .. } => None,
         }
     }
@@ -336,6 +359,20 @@ impl Profile {
                 database: database.clone(),
                 user: user.clone(),
                 password,
+                ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
+                ssh,
+            }),
+            Target::Libsql {
+                host,
+                port,
+                ssl_mode,
+                ca_file,
+                ..
+            } => ConnectionConfig::LibSql(LibSqlConfig {
+                host: host.clone(),
+                port: *port,
+                token: password,
                 ssl_mode: *ssl_mode,
                 ca_file: ca_file.clone(),
                 ssh,
@@ -574,6 +611,19 @@ mod tests {
                 },
                 save_password: false,
             },
+            Profile {
+                id: "c7".into(),
+                safety: Default::default(),
+                name: "Edge".into(),
+                target: Target::Libsql {
+                    host: "shop-acme.turso.io".into(),
+                    port: 443,
+                    ssl_mode: SslMode::VerifyFull,
+                    ca_file: None,
+                    ssh: None,
+                },
+                save_password: true,
+            },
         ]
     }
 
@@ -615,6 +665,11 @@ mod tests {
         assert!(matches!(
             samples()[5].to_config(None, None),
             ConnectionConfig::Oracle(_)
+        ));
+        assert!(text.contains("kind = \"libsql\""), "{text}");
+        assert!(matches!(
+            samples()[6].to_config(Some("token".into()), None),
+            ConnectionConfig::LibSql(config) if config.token.as_deref() == Some("token")
         ));
         assert!(text.contains("ssl_mode = \"require\""), "{text}");
         assert!(text.contains("ssl_mode = \"verify-full\""), "{text}");

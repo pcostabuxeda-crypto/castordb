@@ -94,7 +94,7 @@ impl Browse {
         };
         let contains = |field: &str, value: &str| {
             let function = match kind {
-                DriverKind::Sqlite | DriverKind::DuckDb => "instr",
+                DriverKind::Sqlite | DriverKind::LibSql | DriverKind::DuckDb => "instr",
                 DriverKind::Postgres => "strpos",
                 DriverKind::MySql => {
                     return format!(
@@ -171,7 +171,9 @@ pub(crate) fn literal(kind: DriverKind, input: &str) -> Result<String, &'static 
             "CONVERT(X'{}' USING utf8mb4)",
             &crate::types::hex(input.as_bytes())[2..]
         ),
-        DriverKind::Sqlite | DriverKind::DuckDb | DriverKind::Oracle => format!("'{quoted}'"),
+        DriverKind::Sqlite | DriverKind::LibSql | DriverKind::DuckDb | DriverKind::Oracle => {
+            format!("'{quoted}'")
+        }
         // In T-SQL a backslash before a line break removes both, so split the text there.
         DriverKind::SqlServer if quoted.contains("\\\n") || quoted.contains("\\\r\n") => format!(
             "(CAST(N'' AS nvarchar(max)) + N'{}')",

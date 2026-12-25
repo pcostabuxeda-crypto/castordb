@@ -127,6 +127,7 @@ fn examples(driver: Option<DriverKind>) -> Vec<Snippet> {
         (ClickHouse, "Largest tables", "Find the ten largest tables in a ClickHouse database.", "SELECT name, engine, total_rows,\n       formatReadableSize(total_bytes) AS size\nFROM system.tables\nWHERE database = currentDatabase()\nORDER BY total_bytes DESC NULLS LAST\nLIMIT 10;"),
         (Oracle, "Largest tables", "Find your ten largest tables in Oracle.", "SELECT segment_name, segment_type,\n       ROUND(SUM(bytes) / 1024 / 1024, 1) AS size_mb\nFROM user_segments\nWHERE segment_type LIKE 'TABLE%'\nGROUP BY segment_name, segment_type\nORDER BY size_mb DESC\nFETCH FIRST 10 ROWS ONLY;"),
     ];
+    let driver = driver.map(|kind| if kind.is_sqlite() { Sqlite } else { kind });
     samples.sort_by_key(|(kind, ..)| Some(*kind) != driver);
     let common = Snippet {
         name: "Count rows by category".into(), folder: "All engines".into(),

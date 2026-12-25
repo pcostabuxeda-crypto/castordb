@@ -41,7 +41,11 @@ fn word_char(c: char) -> bool {
 // In SQL Server and SQLite keep the entire quoted name, even across spaces.
 fn tokens_for(text: &str, state: &mut LexState, driver: Option<DriverKind>) -> Vec<Token> {
     let mut tokens = tokenize(text, state);
-    if matches!(driver, Some(DriverKind::SqlServer | DriverKind::Sqlite)) && text.contains('[') {
+    if matches!(
+        driver,
+        Some(DriverKind::SqlServer | DriverKind::Sqlite | DriverKind::LibSql)
+    ) && text.contains('[')
+    {
         let mut end = 0;
         tokens.retain_mut(|token| {
             if token.range.start < end {

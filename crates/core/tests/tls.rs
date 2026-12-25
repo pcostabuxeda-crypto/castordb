@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use castordb_core::{
-    connect, ClickHouseConfig, ConnectionConfig, DbError, DriverKind, MySqlConfig, OracleConfig,
-    PostgresConfig, SshAuth, SshConfig, SslMode,
+    connect, ClickHouseConfig, ConnectionConfig, DbError, DriverKind, LibSqlConfig, MySqlConfig,
+    OracleConfig, PostgresConfig, SshAuth, SshConfig, SslMode,
 };
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -23,11 +23,12 @@ use tokio_rustls::TlsAcceptor;
 
 type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 
-const ENGINES: [DriverKind; 4] = [
+const ENGINES: [DriverKind; 5] = [
     DriverKind::Postgres,
     DriverKind::MySql,
     DriverKind::ClickHouse,
     DriverKind::Oracle,
+    DriverKind::LibSql,
 ];
 
 /// A CA, its PEM file and a certificate it issued for `localhost`.
@@ -133,6 +134,14 @@ fn config(
             ca_file,
             ssh,
             ..OracleConfig::default()
+        }),
+        DriverKind::LibSql => ConnectionConfig::LibSql(LibSqlConfig {
+            host,
+            port,
+            token: None,
+            ssl_mode,
+            ca_file,
+            ssh,
         }),
         _ => ConnectionConfig::ClickHouse(ClickHouseConfig {
             host,

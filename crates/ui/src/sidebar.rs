@@ -222,6 +222,7 @@ impl<'a> SidebarView<'a> {
                     DriverKind::SqlServer => "SQL Server",
                     DriverKind::ClickHouse => "ClickHouse",
                     DriverKind::Oracle => "Oracle",
+                    DriverKind::LibSql => "libSQL",
                 };
                 let open = button(
                     column![

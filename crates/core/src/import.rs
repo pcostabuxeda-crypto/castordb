@@ -52,12 +52,12 @@ impl ColumnType {
     /// Column type for `CREATE TABLE` on `driver`.
     pub fn sql_type(self, driver: DriverKind) -> &'static str {
         match (driver, self) {
-            (DriverKind::Sqlite, Self::Text) => "TEXT",
-            (DriverKind::Sqlite, Self::Integer) => "INTEGER",
-            (DriverKind::Sqlite, Self::Decimal) => "REAL",
-            (DriverKind::Sqlite, Self::Boolean) => "BOOLEAN",
-            (DriverKind::Sqlite, Self::Date) => "DATE",
-            (DriverKind::Sqlite, Self::DateTime) => "DATETIME",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::Text) => "TEXT",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::Integer) => "INTEGER",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::Decimal) => "REAL",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::Boolean) => "BOOLEAN",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::Date) => "DATE",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::DateTime) => "DATETIME",
             (DriverKind::MySql, Self::Text) => "LONGTEXT",
             (DriverKind::MySql, Self::Integer) => "BIGINT",
             (DriverKind::MySql, Self::Decimal) => "DOUBLE",

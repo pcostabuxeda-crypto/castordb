@@ -41,7 +41,7 @@ pub(crate) fn command(kind: DriverKind, sql: &str) -> Result<String, DbError> {
     let prefix = match kind {
         // The driver turns on SHOWPLAN_ALL for the batch instead of a prefix.
         DriverKind::SqlServer => return Ok(statement.to_owned()),
-        DriverKind::Sqlite => "EXPLAIN QUERY PLAN",
+        DriverKind::Sqlite | DriverKind::LibSql => "EXPLAIN QUERY PLAN",
         // PostgreSQL's extended protocol parses exactly one statement.
         DriverKind::DuckDb | DriverKind::Postgres => "EXPLAIN (FORMAT JSON)",
         // The prepared protocol accepts one statement, and the session is read-only.

@@ -21,6 +21,10 @@ pub enum DbError {
     #[error("{0}")]
     Oracle(String),
 
+    /// A libSQL error, with the server's own message when it sent one.
+    #[error("{0}")]
+    LibSql(String),
+
     #[error("database file not found: {}", .0.display())]
     FileNotFound(PathBuf),
 
