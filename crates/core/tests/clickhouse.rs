@@ -631,3 +631,27 @@ async fn connection_problems_are_explained() -> Result<(), DbError> {
     assert!(error.contains("does not use TLS"), "{error}");
     Ok(())
 }
+
+#[tokio::test]
+async fn insert_export_rebuilds_the_table() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_insert").await?;
+    let columns = "(id UInt64, `na\\\\me` String, score Nullable(Float64), price Nullable(Decimal(20, 4)), day Nullable(Date), \
+                   at Nullable(DateTime64(6)), flag Bool, tags Array(Nullable(String)), pairs Map(String, UInt8), \
+                   both Tuple(String, Int8), who Nullable(UUID), net Nullable(IPv4), kind Enum('a' = 1, 'b' = 2), \
+                   low LowCardinality(String)) ENGINE = MergeTree ORDER BY id";
+    common::inserts_rebuild_a_table(
+        driver.as_ref(),
+        &format!(
+            "CREATE TABLE source {columns}; CREATE TABLE copy {columns};
+             INSERT INTO source VALUES
+               (1, 'O\\'Neil \\\\ ☕\\n', 0.1, 12345.6789, '2026-01-02', '2026-01-02 03:04:05.678901', true,
+                ['a,b', NULL, '\\'\\\\'], {{'k': 1}}, ('x', -1), '00000000-0000-0000-0000-000000000001', '10.0.0.1', 'b', 'l'),
+               (2, '', NULL, NULL, NULL, NULL, false, [], {{}}, ('', 0), NULL, NULL, 'a', ''),
+               (18446744073709551615, 'x', -inf, -1, '1970-01-01', '1970-01-01', false, [], {{}}, ('', 0), NULL, NULL, 'a', '');"
+        ),
+        TableRef { schema: None, name: "copy".into() },
+    )
+    .await;
+    Ok(())
+}

@@ -454,3 +454,23 @@ async fn structure_can_be_run_again() -> Result<(), DbError> {
     assert_eq!(detail("st_words"), Some("FULLTEXT (body)"));
     Ok(())
 }
+
+#[tokio::test]
+async fn insert_export_rebuilds_the_table() {
+    let driver = fixture(&require_mysql!(), "castor_insert").await;
+    let columns = "(id BIGINT UNSIGNED PRIMARY KEY, `na``me` TEXT, score DOUBLE, price DECIMAL(20,4), raw VARBINARY(9), \
+                   day DATE, at DATETIME(6), hour TIME, flag BOOL, bits BIT(9), doc JSON, kind ENUM('a','b'), place POINT)";
+    common::inserts_rebuild_a_table(
+        driver.as_ref(),
+        &format!(
+            "CREATE TABLE source {columns}; CREATE TABLE copy {columns};
+             INSERT INTO source VALUES
+               (1, 'O''Neil \\\\ ☕\n', 0.1, 12345.6789, X'00FF', '2026-01-02', '2026-01-02 03:04:05.678901', '-01:02:03',
+                true, b'101', '{{\"a\": \"x\\\\\\\\y\"}}', 'b', ST_GeomFromText('POINT(1 2)')),
+               (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+               (18446744073709551615, '', 1e300, -1, X'', '1000-01-01', '1000-01-01', '00:00:00', false, b'0', '[]', 'a', NULL);"
+        ),
+        castordb_core::TableRef { schema: None, name: "copy".into() },
+    )
+    .await;
+}
