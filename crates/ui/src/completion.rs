@@ -76,6 +76,20 @@ const CLICKHOUSE: &[&str] = &[
     "toString",
     "uniq",
 ];
+const ORACLE: &[&str] = &[
+    "ADD_MONTHS",
+    "DECODE",
+    "LISTAGG",
+    "MONTHS_BETWEEN",
+    "NVL",
+    "REGEXP_LIKE",
+    "ROWNUM",
+    "SYSDATE",
+    "TO_CHAR",
+    "TO_DATE",
+    "TO_NUMBER",
+    "TRUNC",
+];
 const SQL_SERVER: &[&str] = &[
     "CHARINDEX",
     "CONVERT",
@@ -152,10 +166,13 @@ fn matches_name(name: &str, reference: &str) -> bool {
 }
 
 fn identifier(name: &str, driver: Option<DriverKind>) -> String {
-    if name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    // Oracle folds bare names to uppercase, the others to lowercase or not at all.
+    let folded = |c: char| match driver {
+        Some(DriverKind::Oracle) => c.is_ascii_uppercase(),
+        _ => c.is_ascii_lowercase() || c == '_',
+    };
+    if name.starts_with(folded)
+        && name.chars().all(|c| folded(c) || c.is_ascii_digit() || c == '_')
         && !KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(name))
     {
         name.to_owned()
@@ -330,6 +347,7 @@ impl Menu {
                 Some(DriverKind::MySql) => MYSQL,
                 Some(DriverKind::SqlServer) => SQL_SERVER,
                 Some(DriverKind::ClickHouse) => CLICKHOUSE,
+                Some(DriverKind::Oracle) => ORACLE,
                 Some(DriverKind::Sqlite) => SQLITE,
                 Some(DriverKind::DuckDb) => DUCKDB,
                 None => &[],

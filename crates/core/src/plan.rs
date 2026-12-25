@@ -46,6 +46,8 @@ pub(crate) fn command(kind: DriverKind, sql: &str) -> Result<String, DbError> {
         DriverKind::DuckDb | DriverKind::Postgres => "EXPLAIN (FORMAT JSON)",
         // The prepared protocol accepts one statement, and the session is read-only.
         DriverKind::MySql => "EXPLAIN FORMAT=JSON",
+        // The driver reads the estimates back from PLAN_TABLE.
+        DriverKind::Oracle => "EXPLAIN PLAN SET STATEMENT_ID = 'CASTORDB' FOR",
         DriverKind::ClickHouse => "EXPLAIN json = 1, indexes = 1",
     };
     Ok(format!("{prefix} {statement}"))
@@ -267,6 +269,45 @@ pub(crate) fn sql_server(rows: Vec<ShowplanRow>) -> Vec<Step> {
                 operation: row.operation,
                 access,
                 rows: row.rows.map(|rows| rows.round() as u64),
+                cost: row.cost,
+            }
+        })
+        .collect()
+}
+
+/// One row of Oracle's `PLAN_TABLE`.
+pub(crate) struct PlanRow {
+    pub id: i64,
+    pub parent: Option<i64>,
+    pub operation: String,
+    pub detail: String,
+    pub rows: Option<u64>,
+    pub cost: Option<f64>,
+}
+
+/// Rows arrive parent first, as in `PLAN_TABLE` order.
+pub(crate) fn oracle(rows: Vec<PlanRow>) -> Vec<Step> {
+    let mut depths = HashMap::new();
+    rows.into_iter()
+        .map(|row| {
+            let depth = row
+                .parent
+                .and_then(|parent| depths.get(&parent))
+                .map_or(0, |level: &usize| level + 1);
+            depths.insert(row.id, depth);
+            let access = if row.operation.starts_with("INDEX") || row.operation.contains("BY INDEX ROWID") {
+                Access::Index
+            } else if row.operation.starts_with("TABLE ACCESS") && row.operation.ends_with("FULL") {
+                Access::Scan
+            } else {
+                Access::Other
+            };
+            Step {
+                depth,
+                operation: row.operation,
+                detail: row.detail,
+                access,
+                rows: row.rows,
                 cost: row.cost,
             }
         })

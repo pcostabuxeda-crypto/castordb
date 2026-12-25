@@ -24,10 +24,7 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
-use tokio_rustls::rustls::{
-    self,
-    pki_types::{pem::PemObject, CertificateDer, ServerName},
-};
+use tokio_rustls::rustls::{self, pki_types::ServerName};
 use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
 
@@ -530,15 +527,7 @@ impl Client {
             headers,
             tls: match config.ssl_mode {
                 SslMode::Disable => None,
-                SslMode::Prefer | SslMode::Require => Some(tls_connector(None)?),
-                SslMode::VerifyFull => {
-                    let mut roots = rustls::RootCertStore::empty();
-                    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-                    if let Some(pem) = tls::ca_bundle(config.ssl_mode, config.ca_file.as_deref()).await? {
-                        roots.add_parsable_certificates(CertificateDer::pem_slice_iter(&pem).flatten());
-                    }
-                    Some(tls_connector(Some(roots))?)
-                }
+                mode => Some(tls::connector(mode, config.ca_file.as_deref()).await?),
             },
             limited: false,
         };
@@ -964,61 +953,6 @@ fn escape(bytes: &[u8], out: &mut Vec<u8>) {
             b'\\' => out.extend_from_slice(br"\\"),
             byte => out.push(byte),
         }
-    }
-}
-
-/// Accepts any certificate without `roots`.
-fn tls_connector(roots: Option<rustls::RootCertStore>) -> Result<TlsConnector, DbError> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
-        .with_safe_default_protocol_versions()
-        .map_err(|error| DbError::Internal(error.to_string()))?;
-    let config = match roots {
-        Some(roots) => config.with_root_certificates(roots),
-        None => config
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AnyCertificate(provider))),
-    };
-    Ok(TlsConnector::from(Arc::new(config.with_no_client_auth())))
-}
-
-/// For `prefer` and `require`, like the other engines and libpq: encrypt, but
-/// accept any certificate, since most installations have a self-signed one.
-#[derive(Debug)]
-struct AnyCertificate(Arc<rustls::crypto::CryptoProvider>);
-
-impl rustls::client::danger::ServerCertVerifier for AnyCertificate {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
     }
 }
 

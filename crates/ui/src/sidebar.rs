@@ -21,6 +21,15 @@ pub enum ConnectionState {
     Connected { label: String, kind: DriverKind },
 }
 
+impl ConnectionState {
+    pub fn driver(&self) -> Option<DriverKind> {
+        match self {
+            Self::Connected { kind, .. } => Some(*kind),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum ColumnsState {
     NotLoaded,
@@ -212,6 +221,7 @@ impl<'a> SidebarView<'a> {
                     DriverKind::MySql => "MySQL",
                     DriverKind::SqlServer => "SQL Server",
                     DriverKind::ClickHouse => "ClickHouse",
+                    DriverKind::Oracle => "Oracle",
                 };
                 let open = button(
                     column![

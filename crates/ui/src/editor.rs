@@ -1,7 +1,7 @@
 //! Decides what SQL to run from the editor's text, selection and cursor, and
 //! keeps the editor's undo history (Iced's text editor has none).
 
-use castordb_core::sql::statement_at;
+use castordb_core::{params::statement_at, DriverKind};
 use iced::widget::text_editor::{Action, Content, Cursor, Edit, LineEnding, Position};
 
 mod lines;
@@ -190,12 +190,18 @@ fn floor_char_boundary(text: &str, index: usize) -> usize {
 }
 
 /// The SQL to send for `scope`, or `None` if there is nothing to run.
-pub fn sql_to_run(text: &str, selection: Option<String>, cursor: usize, scope: RunScope) -> Option<String> {
+pub fn sql_to_run(
+    driver: Option<DriverKind>,
+    text: &str,
+    selection: Option<String>,
+    cursor: usize,
+    scope: RunScope,
+) -> Option<String> {
     let sql = match scope {
         RunScope::All => text.to_owned(),
         RunScope::Current => match selection.filter(|selected| !selected.trim().is_empty()) {
             Some(selected) => selected,
-            None => text[statement_at(text, cursor)?].to_owned(),
+            None => text[statement_at(driver, text, cursor)?].to_owned(),
         },
     };
     (!sql.trim().is_empty()).then_some(sql)
@@ -210,7 +216,7 @@ mod tests {
 
     #[test]
     fn current_runs_the_statement_at_the_cursor() {
-        let at = |cursor| sql_to_run(SCRIPT, None, cursor, RunScope::Current);
+        let at = |cursor| sql_to_run(None, SCRIPT, None, cursor, RunScope::Current);
         assert_eq!(at(3).as_deref(), Some("select 1"));
         assert_eq!(at(12).as_deref(), Some("select 'two'"));
         assert_eq!(at(SCRIPT.len()).as_deref(), Some("select 3"));
@@ -220,23 +226,23 @@ mod tests {
     fn selection_wins_and_all_runs_everything() {
         let selected = Some(String::from("select 'two'"));
         assert_eq!(
-            sql_to_run(SCRIPT, selected, 0, RunScope::Current).as_deref(),
+            sql_to_run(None, SCRIPT, selected, 0, RunScope::Current).as_deref(),
             Some("select 'two'")
         );
         // A blank selection is ignored.
         assert_eq!(
-            sql_to_run(SCRIPT, Some("  ".into()), 0, RunScope::Current).as_deref(),
+            sql_to_run(None, SCRIPT, Some("  ".into()), 0, RunScope::Current).as_deref(),
             Some("select 1")
         );
         assert_eq!(
-            sql_to_run(SCRIPT, None, 0, RunScope::All).as_deref(),
+            sql_to_run(None, SCRIPT, None, 0, RunScope::All).as_deref(),
             Some(SCRIPT)
         );
         assert_eq!(
-            sql_to_run("  -- only a comment", None, 0, RunScope::Current),
+            sql_to_run(None, "  -- only a comment", None, 0, RunScope::Current),
             None
         );
-        assert_eq!(sql_to_run("   ", None, 0, RunScope::All), None);
+        assert_eq!(sql_to_run(None, "   ", None, 0, RunScope::All), None);
     }
 
     #[test]

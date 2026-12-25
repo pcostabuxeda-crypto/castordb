@@ -9,12 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **verify-full** SSL mode for PostgreSQL, MySQL, MariaDB, SQL Server and ClickHouse. It
-  refuses a server whose certificate has expired, names another host or comes from an
+- **verify-full** SSL mode for PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse and
+  Oracle. It refuses a server whose certificate has expired, names another host or comes from an
   unknown authority, also through an SSH tunnel. CastorDB trusts the system's certificates
   and, if you choose one, your own CA file.
 - The core API adds `SslMode::VerifyFull`, `DbError::Certificate` and a `ca_file` field in
-  the four server configurations.
+  the server configurations.
 - Copy rows as `INSERT` statements with **Copy selection as** or **Copy row as**, and
   export a whole result as a `.sql` file for any of the supported engines. Exported
   files hold up to 500 rows per statement and handle SQL Server `IDENTITY` columns.
@@ -26,6 +26,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   table previews are read-only there and a failed import into an existing table can
   leave rows behind; the import wizard says so.
 - The core API adds `DriverKind::ClickHouse`, `ClickHouseConfig` and `ClickHouseDriver`.
+- Connect to Oracle Database by service name, with TLS or an SSH tunnel and without
+  installing Oracle's client. Browse, filter, edit and export tables, run SQL and PL/SQL
+  scripts, cancel queries, see plans, structure and diagrams, compare schemas and import
+  CSV files. A script is one transaction, and a line with only `/` ends a PL/SQL block.
+- The core API adds `DriverKind::Oracle`, `OracleConfig`, `OracleDriver` and
+  `params::statement_at`.
+- Passwords without quotes after `IDENTIFIED BY` are left out of the query history.
 - Light theme. Choose **Dark**, **Light** or **System** on the home page or in the
   command palette. The change applies at once, and charts and diagrams are exported
   with the colors on screen. CastorDB still starts dark until you choose another.
