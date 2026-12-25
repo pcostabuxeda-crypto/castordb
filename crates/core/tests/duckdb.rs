@@ -315,3 +315,28 @@ async fn structure_can_be_run_again() -> Result<(), DbError> {
     assert!(!structure.rebuilt);
     Ok(())
 }
+
+#[tokio::test]
+async fn insert_export_rebuilds_the_table() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    let columns = "(id HUGEINT, \"na\"\"me\" TEXT, score DOUBLE, price DECIMAL(18,3), raw BLOB, day DATE, stamp TIMESTAMP, \
+                   flag BOOLEAN, tags TEXT[], pair STRUCT(a INT, \"b c\" TEXT), who UUID, never DATE, \
+                   pairs MAP(TEXT, TIMESTAMP), deep STRUCT(n DOUBLE[], raw BLOB)[], fixed INT[2])";
+    common::inserts_rebuild_a_table(
+        db.as_ref(),
+        &format!(
+            "CREATE TABLE source {columns}; CREATE TABLE copy {columns};
+             INSERT INTO source VALUES
+               (1, 'O''Neil \\ ☕', 0.1, 12345.678, '\\x00\\xFF'::BLOB, '2026-01-02', '2026-01-02 03:04:05.678901', true,
+                ['a,b', NULL, '', 'null', ' x', 'it''s \\\"', 'plain'], {{'a': 1, 'b c': 'x: y'}},
+                '00000000-0000-0000-0000-000000000001', NULL, MAP {{'k=1': '2026-01-02 03:04:05', 'z': NULL}},
+                [{{'n': [0.1, NULL], 'raw': '\\x00a'::BLOB}}, NULL], [1, 2]),
+               (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+               (170141183460469231731687303715884105727, '', '-inf', -1, ''::BLOB, '1970-01-01', '1970-01-01', false, [],
+                NULL, NULL, NULL, MAP {{}}, [], NULL);"
+        ),
+        TableRef { schema: None, name: "copy".into() },
+    )
+    .await;
+    Ok(())
+}

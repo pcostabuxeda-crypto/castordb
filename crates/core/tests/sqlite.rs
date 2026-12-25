@@ -729,3 +729,23 @@ async fn structure_can_be_run_again() -> Result<(), DbError> {
     assert!(structure.sql.contains("DEFAULT 'it''s'"), "{}", structure.sql);
     Ok(())
 }
+
+#[tokio::test]
+async fn insert_export_rebuilds_the_table() {
+    let fx = fixture().await;
+    let copy = TableRef {
+        schema: None,
+        name: "co\"py".into(),
+    };
+    common::inserts_rebuild_a_table(
+        fx.driver.as_ref(),
+        "CREATE TABLE source (id INTEGER PRIMARY KEY, \"na\"\"me\" TEXT, score REAL, raw BLOB, big INTEGER);
+         CREATE TABLE \"co\"\"py\" AS SELECT * FROM source;
+         INSERT INTO source VALUES (1, 'O''Neil \\ ☕', 0.1, x'00ff', -9223372036854775807 - 1),
+           (2, NULL, NULL, NULL, NULL), (3, '', 9e999, x'', 7), (4, '12', 1e300, 'text in a blob column', 0);
+         INSERT INTO source SELECT n, 'row ' || n || char(10) || ';', n / 7.0, NULL, n
+           FROM (WITH RECURSIVE r(n) AS (SELECT 5 UNION ALL SELECT n + 1 FROM r WHERE n < 1200) SELECT n FROM r);",
+        copy,
+    )
+    .await;
+}

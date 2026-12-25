@@ -75,10 +75,12 @@ pub enum CopyFormat {
     Json,
     Csv,
     Markdown,
+    /// Written by the app, which knows the table and the engine.
+    Insert,
 }
 
 impl CopyFormat {
-    pub const ALL: [Self; 3] = [Self::Json, Self::Csv, Self::Markdown];
+    pub const ALL: [Self; 4] = [Self::Json, Self::Csv, Self::Markdown, Self::Insert];
 }
 
 impl std::fmt::Display for CopyFormat {
@@ -87,6 +89,7 @@ impl std::fmt::Display for CopyFormat {
             Self::Json => "JSON",
             Self::Csv => "CSV",
             Self::Markdown => "Markdown",
+            Self::Insert => "INSERT",
         })
     }
 }
@@ -150,6 +153,7 @@ fn format_rows(format: CopyFormat, columns: &[ColumnMeta], rows: &[DataRow]) -> 
             }));
             Some(lines.join("\n"))
         }
+        CopyFormat::Insert => None,
     }
 }
 
@@ -907,10 +911,16 @@ impl ResultGrid {
         }
     }
 
-    /// The selected block in display order, with its column names, in `format`.
+    /// The selected block in `format`; see [`Self::selection_rows`].
+    pub fn selection_as(&self, format: CopyFormat) -> Result<String, &'static str> {
+        let (columns, rows) = self.selection_rows()?;
+        format_rows(format, &columns, &rows).ok_or("The selection could not be copied")
+    }
+
+    /// The selected block in display order, with its columns.
     /// Only one rectangle can be copied this way, so no unselected cell ever
     /// fills a gap between separate ranges.
-    pub fn selection_as(&self, format: CopyFormat) -> Result<String, &'static str> {
+    pub fn selection_rows(&self) -> Result<(Vec<ColumnMeta>, Vec<DataRow>), &'static str> {
         const PICK: &str = "Click a cell or drag over cells, then copy the selection";
         if self.selected.is_none() {
             return Err(PICK);
@@ -935,11 +945,11 @@ impl ResultGrid {
         {
             return Err("Copy selection as needs one rectangular range. Select a single range, or use Copy for separate ranges");
         }
-        let names: Vec<ColumnMeta> = columns
+        let names = columns
             .iter()
             .map(|&at| self.columns[display[at]].clone())
             .collect();
-        let values: Vec<DataRow> = rows
+        let values = rows
             .iter()
             .map(|&position| {
                 let row = &self.rows[self.source_index(position)];
@@ -953,13 +963,18 @@ impl ResultGrid {
                     .collect()
             })
             .collect();
-        format_rows(format, &names, &values).ok_or("The selection could not be copied")
+        Ok((names, values))
     }
 
-    /// The row of the selected cell or row, with its column names, in `format`.
-    pub fn selected_row_as(&self, format: CopyFormat) -> Option<String> {
+    /// The row of the selected cell or row.
+    pub fn selected_row(&self) -> Option<&DataRow> {
         let (Selection::Cell { row, .. } | Selection::Row(row)) = self.selected?;
-        format_row(format, &self.columns, self.rows.get(row)?)
+        self.rows.get(row)
+    }
+
+    /// The selected row with its column names, in `format`.
+    pub fn selected_row_as(&self, format: CopyFormat) -> Option<String> {
+        format_row(format, &self.columns, self.selected_row()?)
     }
 
     pub fn columns(&self) -> &Arc<[ColumnMeta]> {

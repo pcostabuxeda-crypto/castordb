@@ -631,7 +631,9 @@ ORDER BY o.id;",
     let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::new(612.0, 36.0))));
     assert!(app.tab().grid.menu_open());
     app.notice = None;
-    capture(&app, &mut renderer, "grid")
+    capture(&app, &mut renderer, "grid")?;
+    app.tab_mut().export_format = crate::query_tab::ExportChoice::Insert(castordb_core::DriverKind::Postgres);
+    capture(&app, &mut renderer, "insert")
 }
 
 #[tokio::test]
