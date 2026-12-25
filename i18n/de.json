@@ -96,7 +96,7 @@
   "Charts and diagrams are exported with the colors you see.": "Charts und Diagramme werden mit den Farben exportiert, die du siehst.",
   "Queries running on a sample PostgreSQL server, one of them blocked by another": "Laufende Abfragen auf einem PostgreSQL-Beispielserver, eine davon durch eine andere blockiert",
   "Active queries <span>Next release</span>": "Aktive Abfragen <span>Nächste Version</span>",
-  "See what a PostgreSQL, MySQL, MariaDB, SQL Server or ClickHouse server is running: who sent each query, from which program, for how long and what blocks it.": "Sieh, was ein PostgreSQL-, MySQL-, MariaDB-, SQL-Server- oder ClickHouse-Server gerade ausführt: wer jede Abfrage gesendet hat, aus welchem Programm, wie lange sie läuft und was sie blockiert.",
+  "See what a PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse or Oracle server is running: who sent each query, from which program, for how long and what blocks it.": "Sieh, was ein PostgreSQL-, MySQL-, MariaDB-, SQL-Server-, ClickHouse- oder Oracle-Server gerade ausführt: wer jede Abfrage gesendet hat, aus welchem Programm, wie lange sie läuft und was sie blockiert.",
   "<strong>Stop</strong> cancels one query after asking you. Read-only connections can look but not stop.": "<strong>Stop</strong> bricht eine Abfrage nach einer Rückfrage ab. Schreibgeschützte Verbindungen können zusehen, aber nichts stoppen.",
   "Changed, removed and added products between two sample stores": "Geänderte, entfernte und hinzugefügte Produkte zwischen zwei Beispielshops",
   "Compare rows <span>Next release</span>": "Zeilen vergleichen <span>Nächste Version</span>",

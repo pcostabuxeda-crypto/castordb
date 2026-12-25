@@ -96,7 +96,7 @@
   "Charts and diagrams are exported with the colors you see.": "Els gràfics i els diagrames s'exporten amb els colors que veus.",
   "Queries running on a sample PostgreSQL server, one of them blocked by another": "Consultes en execució en un servidor PostgreSQL d'exemple, una de bloquejada per una altra",
   "Active queries <span>Next release</span>": "Consultes actives <span>Pròxima versió</span>",
-  "See what a PostgreSQL, MySQL, MariaDB, SQL Server or ClickHouse server is running: who sent each query, from which program, for how long and what blocks it.": "Mira què està executant un servidor PostgreSQL, MySQL, MariaDB, SQL Server o ClickHouse: qui ha enviat cada consulta, des de quin programa, quant fa i què la bloqueja.",
+  "See what a PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse or Oracle server is running: who sent each query, from which program, for how long and what blocks it.": "Mira què està executant un servidor PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse o Oracle: qui ha enviat cada consulta, des de quin programa, quant fa i què la bloqueja.",
   "<strong>Stop</strong> cancels one query after asking you. Read-only connections can look but not stop.": "<strong>Stop</strong> cancel·la una consulta després de preguntar-t'ho. Les connexions de només lectura poden mirar però no aturar.",
   "Changed, removed and added products between two sample stores": "Productes canviats, eliminats i afegits entre dues botigues d'exemple",
   "Compare rows <span>Next release</span>": "Comparar files <span>Pròxima versió</span>",

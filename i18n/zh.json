@@ -96,7 +96,7 @@
   "Charts and diagrams are exported with the colors you see.": "图表和关系图会按你看到的颜色导出。",
   "Queries running on a sample PostgreSQL server, one of them blocked by another": "示例 PostgreSQL 服务器上正在运行的查询，其中一个被另一个阻塞",
   "Active queries <span>Next release</span>": "活动查询 <span>下一版本</span>",
-  "See what a PostgreSQL, MySQL, MariaDB, SQL Server or ClickHouse server is running: who sent each query, from which program, for how long and what blocks it.": "查看 PostgreSQL、MySQL、MariaDB、SQL Server 或 ClickHouse 服务器正在运行什么：每个查询由谁发出、来自哪个程序、已运行多久以及被什么阻塞。",
+  "See what a PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse or Oracle server is running: who sent each query, from which program, for how long and what blocks it.": "查看 PostgreSQL、MySQL、MariaDB、SQL Server、ClickHouse 或 Oracle 服务器正在运行什么：每个查询由谁发出、来自哪个程序、已运行多久以及被什么阻塞。",
   "<strong>Stop</strong> cancels one query after asking you. Read-only connections can look but not stop.": "<strong>Stop</strong> 会在确认后取消一个查询。只读连接只能查看，不能停止。",
   "Changed, removed and added products between two sample stores": "两个示例商店之间已更改、已删除和新增的产品",
   "Compare rows <span>Next release</span>": "比较行数据 <span>下一版本</span>",
