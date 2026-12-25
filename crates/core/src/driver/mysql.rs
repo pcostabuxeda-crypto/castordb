@@ -17,7 +17,7 @@ use sqlx::{AssertSqlSafe, Connection as _, Row as _, TypeInfo, ValueRef};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::DatabaseDriver;
+use super::{tls, DatabaseDriver};
 use crate::config::{DriverKind, MySqlConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
@@ -44,10 +44,14 @@ pub struct MySqlDriver {
 
 impl MySqlDriver {
     pub async fn connect(config: &MySqlConfig) -> Result<Self, DbError> {
-        Self::connect_with_access(config, false).await
+        Self::connect_with_access(config, false, None).await
     }
 
-    pub(super) async fn connect_with_access(config: &MySqlConfig, read_only: bool) -> Result<Self, DbError> {
+    pub(super) async fn connect_with_access(
+        config: &MySqlConfig,
+        read_only: bool,
+        tunnel: Option<u16>,
+    ) -> Result<Self, DbError> {
         let mut options = MySqlConnectOptions::new()
             .host(&config.host)
             .port(config.port)
@@ -58,7 +62,17 @@ impl MySqlDriver {
                 SslMode::Disable => MySqlSslMode::Disabled,
                 SslMode::Prefer => MySqlSslMode::Preferred,
                 SslMode::Require => MySqlSslMode::Required,
+                SslMode::VerifyFull => MySqlSslMode::VerifyIdentity,
             });
+        if let Some(port) = tunnel {
+            options = options
+                .host("127.0.0.1")
+                .port(port)
+                .tls_sni_servername(&config.host);
+        }
+        if let Some(pem) = tls::ca_bundle(config.ssl_mode, config.ca_file.as_deref()).await? {
+            options = options.ssl_ca_from_pem(pem);
+        }
         if let Some(password) = &config.password {
             options = options.password(password);
         }

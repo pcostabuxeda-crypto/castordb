@@ -91,6 +91,8 @@ pub enum Message {
     FileDropped(PathBuf),
     /// The stored database password and SSH secret.
     StoredPasswordLoaded(Result<(Option<String>, Option<String>), String>),
+    BrowseCaFile,
+    CaFilePicked(Option<PathBuf>),
     BrowseSshKey,
     SshKeyPicked(Option<PathBuf>),
     /// Trust the SSH host key the server offered, then connect again.
@@ -968,6 +970,13 @@ impl App {
                 Task::none()
             }
             Message::LocalFilePicked(None) => Task::none(),
+            Message::BrowseCaFile => Task::perform(pick_ca_file(), Message::CaFilePicked),
+            Message::CaFilePicked(path) => {
+                if let Some(path) = path {
+                    self.form.ca_file = path.display().to_string();
+                }
+                Task::none()
+            }
             Message::BrowseSshKey => Task::perform(pick_ssh_key(), Message::SshKeyPicked),
             Message::SshKeyPicked(path) => {
                 if let Some(path) = path {
@@ -3310,6 +3319,16 @@ async fn pick_local_file() -> Option<PathBuf> {
         )
         .add_filter("DuckDB database", &["duckdb", "ddb"])
         .add_filter("SQLite database", &["db", "sqlite", "sqlite3", "db3"])
+        .add_filter("All files", &["*"])
+        .pick_file()
+        .await
+        .map(|file| file.path().to_path_buf())
+}
+
+async fn pick_ca_file() -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_title("Choose a CA certificate in PEM format")
+        .add_filter("Certificates", &["pem", "crt", "cer"])
         .add_filter("All files", &["*"])
         .pick_file()
         .await

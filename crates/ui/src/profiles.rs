@@ -65,6 +65,8 @@ pub enum Target {
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh: Option<SshTunnel>,
     },
     /// MySQL or MariaDB.
@@ -76,6 +78,8 @@ pub enum Target {
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh: Option<SshTunnel>,
     },
     Sqlserver {
@@ -86,6 +90,8 @@ pub enum Target {
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh: Option<SshTunnel>,
     },
     Clickhouse {
@@ -95,6 +101,8 @@ pub enum Target {
         user: String,
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh: Option<SshTunnel>,
     },
@@ -141,6 +149,8 @@ enum SslModeDef {
     Disable,
     Prefer,
     Require,
+    #[serde(rename = "verify-full")]
+    VerifyFull,
 }
 
 impl Profile {
@@ -223,6 +233,7 @@ impl Profile {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ..
             } => ConnectionConfig::Postgres(PostgresConfig {
                 host: host.clone(),
@@ -231,6 +242,7 @@ impl Profile {
                 user: user.clone(),
                 password,
                 ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
                 ssh,
             }),
             Target::Mysql {
@@ -239,6 +251,7 @@ impl Profile {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ..
             } => ConnectionConfig::MySql(MySqlConfig {
                 host: host.clone(),
@@ -247,6 +260,7 @@ impl Profile {
                 user: user.clone(),
                 password,
                 ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
                 ssh,
             }),
             Target::Sqlserver {
@@ -255,6 +269,7 @@ impl Profile {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ..
             } => ConnectionConfig::SqlServer(SqlServerConfig {
                 host: host.clone(),
@@ -263,6 +278,7 @@ impl Profile {
                 user: user.clone(),
                 password,
                 ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
                 ssh,
             }),
             Target::Clickhouse {
@@ -271,6 +287,7 @@ impl Profile {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ..
             } => ConnectionConfig::ClickHouse(ClickHouseConfig {
                 host: host.clone(),
@@ -279,6 +296,7 @@ impl Profile {
                 user: user.clone(),
                 password,
                 ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
                 ssh,
             }),
         }
@@ -438,6 +456,7 @@ mod tests {
                     database: "sales".into(),
                     user: "app".into(),
                     ssl_mode: SslMode::Require,
+                    ca_file: None,
                     ssh: Some(SshTunnel {
                         host: "bastion.example.com".into(),
                         port: 2222,
@@ -458,6 +477,7 @@ mod tests {
                     database: "shop".into(),
                     user: "root".into(),
                     ssl_mode: SslMode::Prefer,
+                    ca_file: None,
                     ssh: Some(SshTunnel {
                         host: "jump".into(),
                         port: 22,
@@ -478,6 +498,7 @@ mod tests {
                     database: "warehouse".into(),
                     user: "sa".into(),
                     ssl_mode: SslMode::Require,
+                    ca_file: None,
                     ssh: None,
                 },
                 save_password: false,
@@ -491,7 +512,8 @@ mod tests {
                     port: 8443,
                     database: "default".into(),
                     user: "default".into(),
-                    ssl_mode: SslMode::Require,
+                    ssl_mode: SslMode::VerifyFull,
+                    ca_file: Some("/certs/ca.pem".into()),
                     ssh: None,
                 },
                 save_password: false,
@@ -534,6 +556,8 @@ mod tests {
             ConnectionConfig::ClickHouse(_)
         ));
         assert!(text.contains("ssl_mode = \"require\""), "{text}");
+        assert!(text.contains("ssl_mode = \"verify-full\""), "{text}");
+        assert!(text.contains("ca_file = \"/certs/ca.pem\""), "{text}");
         assert!(text.contains("key_path = "), "{text}");
         assert!(text.contains("host_key = \"SHA256:abc\""), "{text}");
         assert!(
@@ -558,6 +582,7 @@ mod tests {
             profiles[0].target,
             Target::Postgres {
                 ssl_mode: SslMode::Prefer,
+                ca_file: None,
                 ..
             }
         ));
