@@ -170,7 +170,14 @@ pub(crate) fn literal(kind: DriverKind, input: &str) -> Result<String, &'static 
             &crate::types::hex(input.as_bytes())[2..]
         ),
         DriverKind::Sqlite | DriverKind::DuckDb => format!("'{quoted}'"),
-        // T-SQL has no backslash escapes; N keeps non-Latin text intact.
+        // In T-SQL a backslash before a line break removes both, so split the text there.
+        DriverKind::SqlServer if quoted.contains("\\\n") || quoted.contains("\\\r\n") => format!(
+            "(CAST(N'' AS nvarchar(max)) + N'{}')",
+            quoted
+                .replace("\\\n", "\\' + N'\n")
+                .replace("\\\r\n", "\\' + N'\r\n")
+        ),
+        // T-SQL has no other backslash escapes; N keeps non-Latin text intact.
         DriverKind::SqlServer => format!("N'{quoted}'"),
         DriverKind::ClickHouse => format!("'{}'", quoted.replace('\\', "\\\\")),
         DriverKind::Postgres => format!("E'{}'", quoted.replace('\\', "\\\\")),

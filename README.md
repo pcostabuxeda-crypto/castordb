@@ -166,6 +166,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   - **Parquet** gives each column one type (integer, float, boolean, text or binary) from the first rows
     that have values, compressed with Snappy. Dates and decimals stay text, as in the grid. A column
     that changes type later stops the export with a message: export it as CSV or JSON instead.
+  - **INSERT**, in the next release, writes a `.sql` file for the engine you pick, even another
+    one. See [Rows as INSERT statements](#rows-as-insert-statements).
 - **Import CSV.** Choose **Import CSV** in the tab bar or drop a `.csv` or `.tsv` file on the window.
   CastorDB detects the separator, the header row and each column's type, which you can change,
   and previews the first 100 rows. Create a new table or match the CSV columns to an existing one.
@@ -350,7 +352,7 @@ JSON operators are kept exactly as written. Formatting is a single
 Drag a column header onto another to move it, or click it to sort. Right-click a
 header or cell to **Pin column**, which keeps it on the left beside the row
 numbers while the other columns scroll. Use **Hide** to remove a column from
-view. A **Show hidden column** button appears in the results toolbar, and the
+view. A button to show hidden columns appears in the results toolbar, and the
 context menu lists each hidden column. **Restore original layout** brings back
 the query's column order and automatic widths. The layout stays in place when
 you run a query again with the same columns.
@@ -362,7 +364,7 @@ tab-separated rows in the displayed column order, ready to paste into Excel,
 LibreOffice or Google Sheets. Cells between separate ranges stay empty so
 values keep their positions. Right-click and choose **Copy with headers** to
 include column names. **Copy selection as** copies one rectangular range as
-CSV, JSON or Markdown, with the visible rows and columns in their displayed
+CSV, JSON, Markdown or, in the next release, INSERT, with the visible rows and columns in their displayed
 order; separate ranges are refused so no unselected cell is copied. The same
 menu offers **Copy row as**, **Inspect** and **Profile column**.
 
@@ -375,6 +377,29 @@ results are approximate. CastorDB uses the filtered rows and visible columns
 in their displayed order, counts overlaps once and runs no extra query.
 
 ![Pinned id and customer columns, a hidden column, a rectangular selection and the result context menu](docs/assets/workspace-grid.png)
+
+### Rows as INSERT statements
+
+In the next release, copy or export rows as SQL that puts them into another database. To try it
+now, build the `develop` branch.
+
+- **Copy.** Right-click the grid and choose **INSERT** next to **Copy selection as** or **Copy
+  row as**. The SQL is for the engine you are connected to.
+- **Export.** Pick **INSERT** and the engine of the other database beside **Export**. The file
+  holds every row, with up to 500 rows per statement.
+
+Rows from a table preview keep the table's name. For your own query, a copy says `my_table`, and
+an exported file uses its own name: `orders.sql` fills `orders`. The table must already exist
+with the same columns; [Table structure](#table-structure) shows the SQL that creates it.
+
+- Values keep every digit, line break and byte. Dates, decimals and arrays go as text, which the
+  same engine reads back; another engine may need changes.
+- SQL Server files turn `IDENTITY_INSERT` on and off when the table needs it.
+- Generated columns, and PostgreSQL's `GENERATED ALWAYS` keys, do not accept values. Leave those
+  columns out: name the others in a `SELECT`, or select only their cells.
+- Nothing is wrapped in a transaction. Add `BEGIN` and `COMMIT` if you want all rows or none.
+
+![The grid menu with INSERT, and an INSERT export for PostgreSQL](docs/assets/workspace-insert.png)
 
 ### Table structure
 
@@ -713,7 +738,7 @@ See the [changelog](CHANGELOG.md) for release history. Everyone taking part foll
 [SECURITY.md](SECURITY.md), never in a public issue. [ACCESSIBILITY.md](ACCESSIBILITY.md) lists
 what works with assistive technology, known limitations and how to report a barrier.
 
-- [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON/Excel/Parquet export and CSV import.
+- [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON/Excel/Parquet/INSERT export and CSV import.
 - [castordb-ui](crates/ui) provides the Iced desktop app and talks to the engine over channels.
 
 <details>
@@ -737,7 +762,8 @@ crates/
       driver/clickhouse.rs ClickHouse driver (HTTP interface via hyper)
       driver/ssh.rs        SSH tunnels (russh) and the driver that closes them
       query.rs             QueryCursor (paged, cancellable) + generic row pump
-      export.rs            streaming CSV, JSON, JSON Lines, Excel and Parquet export
+      export.rs            streaming CSV, JSON, JSON Lines, Excel, Parquet and INSERT export
+      insert.rs            rows as INSERT statements for each engine
       import.rs            CSV sniffing, preview and transactional import
       sample.rs            generated sample SQLite database
       structure.rs         keys, indexes, triggers and SQL definition of a table

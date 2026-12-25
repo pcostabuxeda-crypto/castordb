@@ -9,7 +9,7 @@ use crate::design::{self as ui, Icon};
 use crate::diagram::label;
 use crate::grid::CopyFormat;
 
-const WIDTH: f32 = 312.0;
+const WIDTH: f32 = 372.0;
 const ITEM_HEIGHT: f32 = 28.0;
 const SECTION_HEIGHT: f32 = 25.0;
 const PADDING: f32 = 6.0;

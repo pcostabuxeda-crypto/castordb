@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::{ConnectionConfig, DriverKind};
 use crate::driver::{self, DatabaseDriver};
 use crate::error::DbError;
-use crate::export::{self, ExportFormat};
+use crate::export::{self, Output};
 use crate::import::{self, ImportPlan, ImportProgress};
 use crate::query::{QueryCursor, QueryOptions};
 use crate::sample;
@@ -82,13 +82,13 @@ pub enum Request {
         plan: ImportPlan,
     },
     /// Writes `loaded` rows plus the rest of query `id` (if still open) to
-    /// `path` in `format`, reporting [`Event::ExportProgress`] as it goes.
+    /// `path` as `output`, reporting [`Event::ExportProgress`] as it goes.
     /// [`Request::Cancel`] with the same id stops it and the query, whose
     /// cursor the export has been reading: it ends with `ExportCancelled`.
     Export {
         id: QueryId,
         path: PathBuf,
-        format: ExportFormat,
+        output: Output,
         columns: Arc<[ColumnMeta]>,
         loaded: Arc<Vec<Row>>,
     },
@@ -401,7 +401,7 @@ impl Engine {
             Request::Export {
                 id,
                 path,
-                format,
+                output,
                 columns,
                 loaded,
             } => {
@@ -416,7 +416,7 @@ impl Engine {
                 self.exports.insert(id, cancel.clone());
                 tokio::spawn(async move {
                     let result =
-                        export::export(path.clone(), format, columns, loaded, cursor, cancel, progress).await;
+                        export::export(path.clone(), output, columns, loaded, cursor, cancel, progress).await;
                     let event = match result {
                         Ok(summary) => {
                             if summary.cursor_drained {

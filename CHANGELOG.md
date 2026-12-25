@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Copy rows as `INSERT` statements with **Copy selection as** or **Copy row as**, and
+  export a whole result as a `.sql` file for any of the supported engines. Exported
+  files hold up to 500 rows per statement and handle SQL Server `IDENTITY` columns.
+- The core API adds `InsertInto` and `export::Output`. `export` and `Request::Export`
+  now take an `Output`, which an `ExportFormat` converts into.
 - Connect to ClickHouse over its HTTP interface, with TLS or an SSH tunnel. Browse,
   filter and export tables, run scripts, cancel queries, see plans, structure and
   diagrams, compare schemas and import CSV files. ClickHouse has no transactions, so
@@ -54,6 +59,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- DuckDB lists, structs and maps show quotes around text that needs them, such as
+  `['a,b', c]`, so one text with a comma no longer looks like two.
+- Editing a SQL Server cell no longer drops a backslash at the end of a line together
+  with its line break.
 - The schema diagram's minimap no longer covers a table in small schemas. With up to
   nine tables it starts folded; its button in the corner opens it.
 - The grid menu no longer turns black when the pointer moves over the **JSON**,
