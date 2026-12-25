@@ -28,6 +28,7 @@ pub enum FormMessage {
     User(String),
     Password(String),
     SslMode(SslMode),
+    CaFile(String),
     SavePassword(bool),
     Url(String),
     ApplyUrl,
@@ -79,6 +80,8 @@ pub struct ConnectionForm {
     /// Typed by the user. Empty with `save_password` means "use the stored one".
     pub password: String,
     pub ssl_mode: SslMode,
+    /// The CA to trust besides the system's. Used by `verify-full` only.
+    pub ca_file: String,
     pub save_password: bool,
     pub url: String,
     pub ssh: SshForm,
@@ -99,6 +102,7 @@ impl Default for ConnectionForm {
             user: pg.user,
             password: String::new(),
             ssl_mode: pg.ssl_mode,
+            ca_file: String::new(),
             save_password: false,
             url: String::new(),
             ssh: SshForm::default(),
@@ -193,6 +197,7 @@ impl ConnectionForm {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ssh,
             }
             | Target::Mysql {
@@ -201,6 +206,7 @@ impl ConnectionForm {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ssh,
             }
             | Target::Sqlserver {
@@ -209,6 +215,7 @@ impl ConnectionForm {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ssh,
             }
             | Target::Clickhouse {
@@ -217,6 +224,7 @@ impl ConnectionForm {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ssh,
             } => {
                 form.host = host.clone();
@@ -224,6 +232,7 @@ impl ConnectionForm {
                 form.database = database.clone();
                 form.user = user.clone();
                 form.ssl_mode = *ssl_mode;
+                form.ca_file = display(ca_file);
                 if let Some(ssh) = ssh {
                     form.ssh = SshForm {
                         open: true,
@@ -232,11 +241,7 @@ impl ConnectionForm {
                         port: ssh.port.to_string(),
                         user: ssh.user.clone(),
                         use_key: ssh.key_path.is_some(),
-                        key_path: ssh
-                            .key_path
-                            .as_ref()
-                            .map(|path| path.display().to_string())
-                            .unwrap_or_default(),
+                        key_path: display(&ssh.key_path),
                         host_key: ssh.host_key.clone(),
                         ..SshForm::default()
                     };
@@ -296,6 +301,7 @@ impl ConnectionForm {
             FormMessage::User(user) => self.user = user,
             FormMessage::Password(password) => self.password = password,
             FormMessage::SslMode(mode) => self.ssl_mode = mode,
+            FormMessage::CaFile(path) => self.ca_file = path,
             FormMessage::SavePassword(save) => self.save_password = save,
             FormMessage::Url(url) => self.url = url,
             FormMessage::ApplyUrl => return Some(self.apply_url()),
@@ -355,7 +361,7 @@ impl ConnectionForm {
                     c.database,
                     c.user,
                     c.password,
-                    c.ssl_mode,
+                    (c.ssl_mode, c.ca_file),
                 )
             })
         } else if url.starts_with("sqlserver://") || url.starts_with("mssql://") {
@@ -367,7 +373,7 @@ impl ConnectionForm {
                     c.database,
                     c.user,
                     c.password,
-                    c.ssl_mode,
+                    (c.ssl_mode, c.ca_file),
                 )
             })
         } else if url.starts_with("mysql://") || url.starts_with("mariadb://") {
@@ -379,7 +385,7 @@ impl ConnectionForm {
                     c.database,
                     c.user,
                     c.password,
-                    c.ssl_mode,
+                    (c.ssl_mode, c.ca_file),
                 )
             })
         } else {
@@ -391,12 +397,12 @@ impl ConnectionForm {
                     c.database,
                     c.user,
                     c.password,
-                    c.ssl_mode,
+                    (c.ssl_mode, c.ca_file),
                 )
             })
         };
         match parsed {
-            Ok((kind, host, port, database, user, password, ssl_mode)) => {
+            Ok((kind, host, port, database, user, password, (ssl_mode, ca_file))) => {
                 let config = (port, database, user, password, ssl_mode);
                 self.kind = kind;
                 self.host = host;
@@ -404,6 +410,7 @@ impl ConnectionForm {
                 self.database = config.1;
                 self.user = config.2;
                 self.ssl_mode = config.4;
+                self.ca_file = display(&ca_file);
                 if let Some(password) = config.3 {
                     self.password = password;
                 }
@@ -445,11 +452,7 @@ impl ConnectionForm {
             if path.is_empty() {
                 return Err("Choose a private key file for SSH".into());
             }
-            // `~/.ssh/id_ed25519` as typed in a terminal.
-            Some(match (path.strip_prefix("~/"), std::env::home_dir()) {
-                (Some(rest), Some(home)) => home.join(rest),
-                _ => PathBuf::from(path),
-            })
+            Some(typed_path(path))
         } else {
             None
         };
@@ -460,6 +463,11 @@ impl ConnectionForm {
             key_path,
             host_key: ssh.host_key.clone(),
         }))
+    }
+
+    fn ca_file(&self) -> Option<PathBuf> {
+        let path = self.ca_file.trim();
+        (self.ssl_mode == SslMode::VerifyFull && !path.is_empty()).then(|| typed_path(path))
     }
 
     fn target(&self) -> Result<Target, String> {
@@ -494,6 +502,7 @@ impl ConnectionForm {
                     database: non_empty_or(&self.database, "postgres"),
                     user: non_empty_or(&self.user, "postgres"),
                     ssl_mode: self.ssl_mode,
+                    ca_file: self.ca_file(),
                     ssh: self.ssh_tunnel()?,
                 })
             }
@@ -512,6 +521,7 @@ impl ConnectionForm {
                     database: database.to_owned(),
                     user: non_empty_or(&self.user, "root"),
                     ssl_mode: self.ssl_mode,
+                    ca_file: self.ca_file(),
                     ssh: self.ssh_tunnel()?,
                 })
             }
@@ -526,6 +536,7 @@ impl ConnectionForm {
                     database: non_empty_or(&self.database, "master"),
                     user: non_empty_or(&self.user, "sa"),
                     ssl_mode: self.ssl_mode,
+                    ca_file: self.ca_file(),
                     ssh: self.ssh_tunnel()?,
                 })
             }
@@ -540,6 +551,7 @@ impl ConnectionForm {
                     database: non_empty_or(&self.database, "default"),
                     user: non_empty_or(&self.user, "default"),
                     ssl_mode: self.ssl_mode,
+                    ca_file: self.ca_file(),
                     ssh: self.ssh_tunnel()?,
                 })
             }
@@ -710,6 +722,17 @@ impl ConnectionForm {
                     ]
                     .spacing(8)
                     .align_y(iced::Center),
+                    (self.ssl_mode == SslMode::VerifyFull).then(|| field(
+                        "CA certificate, if it is your own",
+                        row![
+                            input("system certificates", &self.ca_file, FormMessage::CaFile),
+                            button(text("Browse").size(13))
+                                .style(ui::secondary)
+                                .padding(8)
+                                .on_press_maybe((!busy).then_some(Message::BrowseCaFile)),
+                        ]
+                        .spacing(4),
+                    )),
                     field(
                         "Or paste a connection URL",
                         row![
@@ -950,6 +973,20 @@ fn input<'a>(
         .size(13)
 }
 
+/// `~/.ssh/id_ed25519` as typed in a terminal.
+fn typed_path(path: &str) -> PathBuf {
+    match (path.strip_prefix("~/"), std::env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
+fn display(path: &Option<PathBuf>) -> String {
+    path.as_ref()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default()
+}
+
 fn non_empty_or(value: &str, fallback: &str) -> String {
     let value = value.trim();
     if value.is_empty() {
@@ -972,6 +1009,28 @@ mod tests {
         assert_eq!(form.port, "6543");
         form.update(FormMessage::Port(String::new()));
         assert!(form.port().is_err());
+    }
+
+    #[test]
+    fn the_ca_file_belongs_to_verify_full() {
+        let mut form = ConnectionForm::default();
+        form.update(FormMessage::PastedUrl(
+            "mysql://app@db.example.com/shop?sslmode=verify-full&sslrootcert=/certs/ca.pem".into(),
+        ));
+        let ca = |form: &ConnectionForm| match form.target() {
+            Ok(Target::Mysql {
+                ssl_mode, ca_file, ..
+            }) => (ssl_mode, ca_file),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(ca(&form), (SslMode::VerifyFull, Some("/certs/ca.pem".into())));
+        form.update(FormMessage::SslMode(SslMode::Require));
+        assert_eq!(ca(&form), (SslMode::Require, None));
+        // Another URL without a file does not keep the old one.
+        form.update(FormMessage::PastedUrl(
+            "mysql://h/shop?sslmode=verify-full".into(),
+        ));
+        assert_eq!(ca(&form), (SslMode::VerifyFull, None));
     }
 
     #[test]

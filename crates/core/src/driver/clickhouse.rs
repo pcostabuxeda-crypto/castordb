@@ -24,11 +24,14 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
-use tokio_rustls::rustls::{self, pki_types::ServerName};
+use tokio_rustls::rustls::{
+    self,
+    pki_types::{pem::PemObject, CertificateDer, ServerName},
+};
 use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
 
-use super::DatabaseDriver;
+use super::{tls, DatabaseDriver};
 use crate::activity::{Running, MAX_SQL};
 use crate::browse::literal;
 use crate::config::{ClickHouseConfig, DriverKind, SslMode};
@@ -66,15 +69,16 @@ pub struct ClickHouseDriver {
 
 impl ClickHouseDriver {
     pub async fn connect(config: &ClickHouseConfig) -> Result<Self, DbError> {
-        Self::connect_with_access(config, false).await
+        Self::connect_with_access(config, false, None).await
     }
 
     pub(super) async fn connect_with_access(
         config: &ClickHouseConfig,
         read_only: bool,
+        tunnel: Option<u16>,
     ) -> Result<Self, DbError> {
         // Report "wrong password" or "unknown database" now, not on first use.
-        let client = tokio::time::timeout(CONNECT_TIMEOUT, Client::open(config))
+        let client = tokio::time::timeout(CONNECT_TIMEOUT, Client::open(config, tunnel))
             .await
             .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??;
         Ok(Self {
@@ -529,6 +533,8 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Socket for T {}
 #[derive(Clone)]
 struct Client {
     target: Arc<ClickHouseConfig>,
+    /// The local port of the SSH tunnel to `target`.
+    tunnel: Option<u16>,
     headers: HeaderMap,
     tls: Option<TlsConnector>,
     /// The account itself is read-only, so it cannot change that setting.
@@ -536,7 +542,7 @@ struct Client {
 }
 
 impl Client {
-    async fn open(config: &ClickHouseConfig) -> Result<Self, DbError> {
+    async fn open(config: &ClickHouseConfig, tunnel: Option<u16>) -> Result<Self, DbError> {
         let header = |value: &str| {
             HeaderValue::from_str(value).or_else(|_| {
                 HeaderValue::from_bytes(value.as_bytes()).map_err(|_| {
@@ -558,10 +564,19 @@ impl Client {
 
         let mut client = Self {
             target: Arc::new(config.clone()),
+            tunnel,
             headers,
             tls: match config.ssl_mode {
                 SslMode::Disable => None,
-                SslMode::Prefer | SslMode::Require => Some(tls_connector()?),
+                SslMode::Prefer | SslMode::Require => Some(tls_connector(None)?),
+                SslMode::VerifyFull => {
+                    let mut roots = rustls::RootCertStore::empty();
+                    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+                    if let Some(pem) = tls::ca_bundle(config.ssl_mode, config.ca_file.as_deref()).await? {
+                        roots.add_parsable_certificates(CertificateDer::pem_slice_iter(&pem).flatten());
+                    }
+                    Some(tls_connector(Some(roots))?)
+                }
             },
             limited: false,
         };
@@ -588,7 +603,10 @@ impl Client {
 
     async fn dial(&self) -> Result<Box<dyn Socket>, DialError> {
         let ClickHouseConfig { host, port, .. } = &*self.target;
-        let socket = TcpStream::connect((host.as_str(), *port)).await?;
+        let address = self
+            .tunnel
+            .map_or((host.as_str(), *port), |port| ("127.0.0.1", port));
+        let socket = TcpStream::connect(address).await?;
         socket.set_nodelay(true)?;
         let Some(tls) = &self.tls else {
             return Ok(Box::new(socket));
@@ -987,18 +1005,22 @@ fn escape(bytes: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-fn tls_connector() -> Result<TlsConnector, DbError> {
+/// Accepts any certificate without `roots`.
+fn tls_connector(roots: Option<rustls::RootCertStore>) -> Result<TlsConnector, DbError> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
-        .map_err(|error| DbError::Internal(error.to_string()))?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(AnyCertificate(provider)))
-        .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+        .map_err(|error| DbError::Internal(error.to_string()))?;
+    let config = match roots {
+        Some(roots) => config.with_root_certificates(roots),
+        None => config
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AnyCertificate(provider))),
+    };
+    Ok(TlsConnector::from(Arc::new(config.with_no_client_auth())))
 }
 
-/// Like the other engines, and libpq's `prefer` and `require`: encrypt, but
+/// For `prefer` and `require`, like the other engines and libpq: encrypt, but
 /// accept any certificate, since most installations have a self-signed one.
 #[derive(Debug)]
 struct AnyCertificate(Arc<rustls::crypto::CryptoProvider>);

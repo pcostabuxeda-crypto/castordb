@@ -6,6 +6,7 @@
 //! (`DECLARE ... CURSOR` + `FETCH n`) so that the server, not the TCP buffer,
 //! holds back the rows of huge results.
 
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,7 +17,7 @@ use sqlx::{AssertSqlSafe, Connection as _, Postgres, Row as _, TypeInfo, ValueRe
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::DatabaseDriver;
+use super::{tls, DatabaseDriver};
 use crate::activity::{Running, MAX_SQL};
 use crate::config::{DriverKind, PostgresConfig, SslMode};
 use crate::error::DbError;
@@ -45,12 +46,13 @@ pub struct PostgresDriver {
 
 impl PostgresDriver {
     pub async fn connect(config: &PostgresConfig) -> Result<Self, DbError> {
-        Self::connect_with_access(config, false).await
+        Self::connect_with_access(config, false, None).await
     }
 
     pub(super) async fn connect_with_access(
         config: &PostgresConfig,
         read_only: bool,
+        tunnel: Option<u16>,
     ) -> Result<Self, DbError> {
         // `new()` also honours PGPASSWORD / .pgpass when no password is given.
         let mut options = PgConnectOptions::new()
@@ -62,8 +64,15 @@ impl PostgresDriver {
                 SslMode::Disable => PgSslMode::Disable,
                 SslMode::Prefer => PgSslMode::Prefer,
                 SslMode::Require => PgSslMode::Require,
+                SslMode::VerifyFull => PgSslMode::VerifyFull,
             })
             .application_name(APPLICATION_NAME);
+        if let Some(port) = tunnel {
+            options = options.hostaddr(Ipv4Addr::LOCALHOST).port(port);
+        }
+        if let Some(pem) = tls::ca_bundle(config.ssl_mode, config.ca_file.as_deref()).await? {
+            options = options.ssl_root_cert_from_pem(pem);
+        }
         if read_only {
             options = options.options([("default_transaction_read_only", "on")]);
         }
