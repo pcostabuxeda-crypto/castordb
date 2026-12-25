@@ -651,7 +651,8 @@ pub async fn rows_match_another_engine(
         )
     };
     let nulls = "(6, NULL, NULL, NULL, NULL, NULL, NULL, NULL)".to_owned();
-    let common = [row(1, "O''Neil", "1.50"), row(2, "", "-7"), nulls];
+    // Not empty text, which Oracle turns into NULL.
+    let common = [row(1, "O''Neil", "1.50"), row(2, " ", "-7"), nulls];
     let rows = |extra: [String; 3]| [common.as_slice(), &extra].concat().join(", ");
 
     let table = TableRef {

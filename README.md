@@ -653,7 +653,8 @@ rows, and shows the old and new value of each change.
 
 The tables can be in different engines. Columns pair up by name, and those found on
 one side only are listed and skipped. Numbers, dates and UUIDs are equal when only
-their format differs, such as `1.50` and `1.5`.
+their format differs, such as `1.50` and `1.5`. Oracle stores empty text as `NULL`, so it
+differs from empty text in another engine.
 
 Nothing is written. Both tables are read in full, so a large table on a busy server
 has a cost; **Stop** cancels both queries. The first 500 rows of each kind are listed,

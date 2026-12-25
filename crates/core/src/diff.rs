@@ -242,6 +242,10 @@ impl Family {
         if name.ends_with("[]") || name.starts_with("interval") {
             return Self::Other;
         }
+        if name.starts_with("binary_") {
+            // Oracle's BINARY_FLOAT and BINARY_DOUBLE.
+            return Self::Number;
+        }
         let word: String = name.chars().take_while(char::is_ascii_alphabetic).collect();
         match word.as_str() {
             "int" | "uint" | "tinyint" | "utinyint" | "smallint" | "usmallint" | "mediumint" | "integer"
@@ -303,16 +307,20 @@ fn number(text: &str) -> Option<String> {
     Some(out)
 }
 
-/// `2026-01-02T03:04:05.600` and `2026-01-02 03:04:05.6` are the same time.
+/// `2026-01-02T03:04:05.600` and `2026-01-02 03:04:05.6` are the same time, and
+/// `2026-01-02 00:00:00` is the day alone, as Oracle writes every DATE.
 fn time(text: &str) -> String {
     let text = text.replacen('T', " ", 1);
     let Some((start, rest)) = text.split_once('.') else {
-        return text;
+        return match text.strip_suffix(" 00:00:00") {
+            Some(day) => day.to_owned(),
+            None => text,
+        };
     };
     let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
     let (fraction, zone) = rest.split_at(end);
     match fraction.trim_end_matches('0') {
-        "" => format!("{start}{zone}"),
+        "" => time(&format!("{start}{zone}")),
         fraction => format!("{start}.{fraction}{zone}"),
     }
 }
@@ -339,6 +347,11 @@ mod tests {
             Family::Time,
         );
         same(text("03:04:05.000+02"), text("03:04:05+02"), Family::Time);
+        same(
+            text("2026-01-02 00:00:00.000"),
+            text("2026-01-02"),
+            Family::Time,
+        );
         same(text("AB-1"), text("ab-1"), Family::Uuid);
         assert_ne!(
             canonical(&text("1.50"), Family::Other),
@@ -351,6 +364,7 @@ mod tests {
         assert_eq!(Family::of("Nullable(Decimal(9, 2))"), Family::Number);
         assert_eq!(Family::of("timestamp without time zone"), Family::Time);
         assert_eq!(Family::of("integer[]"), Family::Other);
+        assert_eq!(Family::of("BINARY_DOUBLE"), Family::Number);
         assert_eq!(
             Family::of("numeric").with(Family::of("varchar(9)")),
             Family::Number
