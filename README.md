@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  Browse SQLite, DuckDB, PostgreSQL, MySQL, SQL Server and ClickHouse, run queries and export results on Windows, macOS and Linux.
+  Browse SQLite, DuckDB, PostgreSQL, MySQL, SQL Server, ClickHouse and Oracle, run queries and export results on Windows, macOS and Linux.
 </p>
 
 <p align="center">
@@ -119,7 +119,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   MySQL, MariaDB or SQL Server, paste a URL or enter the host, port, database, user, password and SSL mode.
   SQL Server connections use a SQL Server login; Windows authentication and named
   instances (`host\instance`) are not supported, so give the instance's port.
-  The next release also connects to [ClickHouse](#clickhouse).
+  The next release also connects to [ClickHouse](#clickhouse) and [Oracle Database](#oracle-database).
 - **[Query files with DuckDB](docs/assets/workspace-duckdb.png)**. Choose **Start DuckDB in memory** on Home.
   Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
   You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
@@ -155,7 +155,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
   Cancelling stops the row stream and requests server-side cancellation on
-  PostgreSQL, MySQL, SQL Server and ClickHouse.
+  PostgreSQL, MySQL, SQL Server, ClickHouse and Oracle.
 - **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
   cells. A tinted background and italics distinguish `NULL` from text.
 - **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
@@ -390,7 +390,7 @@ now, build the `develop` branch.
 - **Copy.** Right-click the grid and choose **INSERT** next to **Copy selection as** or **Copy
   row as**. The SQL is for the engine you are connected to.
 - **Export.** Pick **INSERT** and the engine of the other database beside **Export**. The file
-  holds every row, with up to 500 rows per statement.
+  holds every row, with up to 500 rows per statement, or one for Oracle.
 
 Rows from a table preview keep the table's name. For your own query, a copy says `my_table`, and
 an exported file uses its own name: `orders.sql` fills `orders`. The table must already exist
@@ -398,8 +398,9 @@ with the same columns; [Table structure](#table-structure) shows the SQL that cr
 
 - Values keep every digit, line break and byte. Dates, decimals and arrays go as text, which the
   same engine reads back; another engine may need changes.
-- SQL Server files turn `IDENTITY_INSERT` on and off when the table needs it.
-- Generated columns, and PostgreSQL's `GENERATED ALWAYS` keys, do not accept values. Leave those
+- SQL Server files turn `IDENTITY_INSERT` on and off when the table needs it. Oracle files start
+  by setting the date formats of the session.
+- Generated columns, and the `GENERATED ALWAYS` keys of PostgreSQL and Oracle, do not accept values. Leave those
   columns out: name the others in a `SELECT`, or select only their cells.
 - Nothing is wrapped in a transaction. Add `BEGIN` and `COMMIT` if you want all rows or none.
 
@@ -413,7 +414,7 @@ now, build the `develop` branch. The command palette offers **Show table structu
 table you are previewing. Select part of the SQL or choose **Copy SQL** to take all of it.
 
 SQLite, DuckDB, MySQL and ClickHouse return the definition they keep. PostgreSQL and SQL Server do not keep
-one for tables, so CastorDB writes it from the catalog and says so below the SQL. That version
+one for tables, and Oracle only gives it to writable sessions, so CastorDB writes it from the catalog and says so below the SQL. That version
 leaves out comments, permissions and options such as storage parameters, so use the engine's own
 tools for backups. Unique keys are listed with the keys. The other indexes have their own section.
 
@@ -422,7 +423,7 @@ tools for backups. Unique keys are listed with the keys. The other indexes have 
 ### Active queries
 
 In the next release, click **Active queries** in the explorer to see what a PostgreSQL, MySQL,
-MariaDB, SQL Server or ClickHouse server is running now: who runs each query, from which program,
+MariaDB, SQL Server, ClickHouse or Oracle server is running now: who runs each query, from which program,
 for how long and, where the server says so, what blocks it. The longest come first and the list
 updates every two seconds. To try it now, build the `develop` branch.
 
@@ -439,6 +440,7 @@ What you see depends on your user:
 | MySQL and MariaDB | the `PROCESS` privilege; otherwise only yours |
 | SQL Server | `VIEW SERVER STATE`; without it you see an error |
 | ClickHouse | access to `system.processes`; only the server you are connected to |
+| Oracle | the `SELECT_CATALOG_ROLE` role; without it you see an error. Stopping needs `ALTER SYSTEM` and Oracle 18c or later |
 
 ![Four active queries on a PostgreSQL server, two of them blocked](docs/assets/workspace-active-queries.png)
 
@@ -474,13 +476,13 @@ LIMIT 10;
 
 Expand a branch to see its child operations. Teal keys mark index access.
 Orange tables mark scans, which can be a good choice for small tables.
-PostgreSQL, MySQL and SQL Server also show estimated row counts and costs in planner units.
+PostgreSQL, MySQL, SQL Server and Oracle also show estimated row counts and costs in planner units.
 Press **Esc** or **Close plan** to return to the previous results.
 
 CastorDB requests an estimated plan without running the statement. It uses
 `EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN (FORMAT JSON)` on DuckDB and PostgreSQL,
-`EXPLAIN FORMAT=JSON` on MySQL, `SET SHOWPLAN_ALL ON` on SQL Server and
-`EXPLAIN json = 1, indexes = 1` on ClickHouse.
+`EXPLAIN FORMAT=JSON` on MySQL, `SET SHOWPLAN_ALL ON` on SQL Server,
+`EXPLAIN json = 1, indexes = 1` on ClickHouse and `EXPLAIN PLAN` on Oracle.
 Select a single `SELECT`, `WITH`, `VALUES`, `INSERT`, `UPDATE` or `DELETE` statement
 without adding your own `EXPLAIN` options.
 
@@ -540,6 +542,33 @@ that are already read-only can connect too. CastorDB is tested with ClickHouse 2
 
 ![Page views per hour from a ClickHouse table with a million rows](docs/assets/workspace-clickhouse.png)
 
+### Oracle Database
+
+In the next release, choose **Oracle** in the connection form or paste an
+`oracle://user@host:1521/service` URL. To try it now, build the `develop` branch. No Oracle
+client is needed. Enter the service name, such as `FREEPDB1`; SIDs, `tnsnames.ora` aliases and
+wallets are not supported. **prefer** tries TLS first and goes on without it if the port does not
+offer it. Oracle usually has a separate port for TLS, often 2484. Choose **verify-full** when the
+server is not on your own network ([Encryption and certificates](#encryption-and-certificates)).
+
+- A script runs in one transaction, committed at the end. An error or a cancellation undoes it,
+  except that Oracle commits by itself at every `CREATE`, `ALTER` or `DROP`.
+- End a PL/SQL block, or a `CREATE` of a procedure, function, package, trigger or type, with a line
+  that holds only `/`, as in SQL*Plus. The last one in a script does not need it. The output of
+  `DBMS_OUTPUT` is not shown.
+- Names without quotes are uppercase to Oracle, and an empty text is `NULL`.
+- Dates show as `2026-01-31 13:45:00`, and you can write them that way in SQL. Times with a time zone
+  show in UTC.
+- Columns of type `XMLTYPE` cannot be shown; use `XMLSERIALIZE(CONTENT doc AS CLOB)`.
+- Read-only connections use read-only transactions. From version 23 on, the server also refuses
+  every write of the session. Before that, a function that commits on its own
+  (`PRAGMA AUTONOMOUS_TRANSACTION`) can still write, so use an account without write permissions
+  when it matters.
+
+CastorDB is tested with Oracle Database 23.26 Free.
+
+![A PL/SQL function and a query that uses it in an Oracle schema](docs/assets/workspace-oracle.png)
+
 ### Encryption and certificates
 
 **SSL** in the connection form decides how CastorDB protects the connection to a server:
@@ -567,7 +596,7 @@ not supported.
 ### SSH tunnels
 
 For a database that only accepts connections from inside its network, open **SSH Tunnel** below
-the PostgreSQL, MySQL, SQL Server or ClickHouse fields and check **Connect through an SSH server**. Enter the
+the PostgreSQL, MySQL, SQL Server, ClickHouse or Oracle fields and check **Connect through an SSH server**. Enter the
 SSH host, port (22 by default) and user, then choose **Password** or **Private key**. Keys can be
 OpenSSH, PEM or PKCS#8 files, such as `~/.ssh/id_ed25519`; enter a passphrase only for encrypted
 keys. SSH agents and jump chains are not supported. **Host** and **Port** above stay the database
@@ -770,7 +799,7 @@ cargo run --release --locked -p castordb-ui
 ```
 
 The executable is in `target/release/`. You can also launch it with a SQLite file, a DuckDB file (`.duckdb` or `.ddb`), `:memory:` or a
-PostgreSQL, MySQL, SQL Server or ClickHouse URL, for example `castordb shop.db` or
+PostgreSQL, MySQL, SQL Server, ClickHouse or Oracle URL, for example `castordb shop.db` or
 `castordb sqlserver://sa@localhost/shop`.
 
 ## Contributing
@@ -811,6 +840,7 @@ crates/
       driver/mysql.rs      MySQL and MariaDB driver
       driver/sqlserver.rs  SQL Server driver (TDS via tiberius)
       driver/clickhouse.rs ClickHouse driver (HTTP interface via hyper)
+      driver/oracle.rs     Oracle driver (oracledb) and the relay that cancels its calls
       driver/ssh.rs        SSH tunnels (russh) and the driver that closes them
       driver/tls.rs        CA files and rejected certificates
       query.rs             QueryCursor (paged, cancellable) + generic row pump
@@ -829,6 +859,7 @@ crates/
     tests/mysql.rs         end-to-end tests (MySQL and MariaDB, opt-in)
     tests/sqlserver.rs     end-to-end tests (SQL Server, opt-in)
     tests/clickhouse.rs    end-to-end tests (ClickHouse, opt-in)
+    tests/oracle.rs        end-to-end tests (Oracle, opt-in)
     tests/ssh.rs           SSH tunnels against an in-process SSH server
     tests/tls.rs           certificate checks against in-process servers
     tests/sample.rs        sample database content and integrity
@@ -885,6 +916,14 @@ docker run -d --name castordb-clickhouse -e CLICKHOUSE_PASSWORD=castordb \
     -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
     -p 127.0.0.1:18123:8123 clickhouse/clickhouse-server:25.8
 CASTORDB_CLICKHOUSE_URL=clickhouse://default:castordb@127.0.0.1:18123/default cargo test --workspace --locked
+```
+
+Oracle tests skip when `CASTORDB_ORACLE_URL` is unset:
+
+```sh
+docker run -d --name castordb-oracle -e ORACLE_PWD=castordb -p 127.0.0.1:11521:1521 \
+    container-registry.oracle.com/database/free:latest-lite
+CASTORDB_ORACLE_URL=oracle://system:castordb@127.0.0.1:11521/FREEPDB1 cargo test --workspace --locked
 ```
 
 SSH tunnel tests start their own SSH server and need no setup. With `CASTORDB_PG_URL` set,

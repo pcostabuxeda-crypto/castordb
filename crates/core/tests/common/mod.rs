@@ -3,10 +3,10 @@ use castordb_core::{DatabaseDriver, DriverKind, QueryOptions, Row, TableRef, Val
 
 /// The first two rows of `from` by id, in the driver's dialect.
 fn first_two(kind: DriverKind, from: &str) -> String {
-    if kind == DriverKind::SqlServer {
-        format!("SELECT TOP 2 * FROM {from} ORDER BY id")
-    } else {
-        format!("SELECT * FROM {from} ORDER BY id LIMIT 2")
+    match kind {
+        DriverKind::SqlServer => format!("SELECT TOP 2 * FROM {from} ORDER BY id"),
+        DriverKind::Oracle => format!("SELECT * FROM {from} ORDER BY id FETCH FIRST 2 ROWS ONLY"),
+        _ => format!("SELECT * FROM {from} ORDER BY id LIMIT 2"),
     }
 }
 
@@ -89,7 +89,12 @@ pub async fn exercise_edits(driver: &dyn DatabaseDriver, schema: Option<String>)
     let saved = read(driver, &table).await;
     assert_eq!(saved[0][1], tricky);
     assert_eq!(saved[0][2], Value::Null);
-    assert_eq!(saved[1][1], Value::Text(String::new()));
+    let empty = match driver.kind() {
+        // To Oracle an empty string is NULL.
+        DriverKind::Oracle => Value::Null,
+        _ => Value::Text(String::new()),
+    };
+    assert_eq!(saved[1][1], empty);
 
     // The second statement has a stale snapshot. Neither delete may persist.
     let stale = build(vec![Change::Delete(&saved[1]), Change::Delete(&rows[0])]);
@@ -296,8 +301,13 @@ pub async fn exercise_references(
     let rows = run(driver, format!("SELECT * FROM {s} ORDER BY id")).await?;
     let columns = ["id", "area", "land", "old_area", "old_land", "boss"];
     let follow = |row: usize, column: &str| {
-        let found = schema.references(&shops, column, |name| {
-            let index = columns.iter().position(|c| *c == name)?;
+        // Oracle turns names without quotes into uppercase.
+        let column = match kind {
+            DriverKind::Oracle => column.to_uppercase(),
+            _ => column.to_owned(),
+        };
+        let found = schema.references(&shops, &column, |name| {
+            let index = columns.iter().position(|c| c.eq_ignore_ascii_case(name))?;
             rows[row].get(index).cloned()
         });
         assert!(found.iter().all(|r| known.iter().any(|t| t.table == r.table)));
@@ -344,7 +354,7 @@ pub async fn parameters_keep_values(driver: &dyn DatabaseDriver) {
     // Text converts to the type it is compared with, as in the grid's filters.
     let sql = "SELECT CASE WHEN x.id = :digits THEN 1 ELSE 0 END AS same, 1-:id AS n, :text AS body, \
                ':text' AS kept, CASE WHEN :none IS NULL THEN 1 ELSE 0 END AS missing -- :other\n\
-               FROM (SELECT CAST(42 AS DECIMAL(9, 0)) AS id) AS x";
+               FROM (SELECT CAST(42 AS DECIMAL(9, 0)) AS id) x";
     let sql = bind(driver.kind(), sql, &params).unwrap();
     let mut cursor = driver.execute(sql.clone(), QueryOptions::new(10));
     let page = cursor
@@ -415,7 +425,14 @@ pub async fn exercise_structure(
     let details: Vec<_> = before
         .keys
         .iter()
-        .map(|key| key.detail.replace('"', ""))
+        .map(|key| {
+            // Oracle turns names without quotes into uppercase.
+            let mut detail = key.detail.replace('"', "");
+            for name in ["email", "land", "area", "st_areas"] {
+                detail = detail.replace(&name.to_uppercase(), name);
+            }
+            detail
+        })
         .collect();
     assert_eq!(
         details.iter().filter(|d| d.starts_with("PRIMARY KEY")).count(),
@@ -438,7 +455,9 @@ pub async fn exercise_structure(
     );
     assert_eq!(link.contains("ON DELETE CASCADE"), !cascade.is_empty(), "{link}");
     let unique = |item: &castordb_core::structure::Item| {
-        item.name == "st_name" && item.detail.contains("UNIQUE") && item.detail.contains("(name, price)")
+        item.name.eq_ignore_ascii_case("st_name")
+            && item.detail.contains("UNIQUE")
+            && item.detail.to_lowercase().contains("(name, price)")
     };
     // MySQL makes no difference between a unique key and a unique index.
     assert!(
@@ -468,7 +487,7 @@ pub async fn exercise_structure(
     assert!(gone.is_err(), "{gone:?}");
     let statements: Vec<String> = match kind {
         DriverKind::SqlServer => sql.split("\nGO\n").map(str::to_owned).collect(),
-        DriverKind::Sqlite | DriverKind::DuckDb => vec![sql.clone()],
+        DriverKind::Sqlite | DriverKind::DuckDb | DriverKind::Oracle => vec![sql.clone()],
         DriverKind::MySql | DriverKind::Postgres | DriverKind::ClickHouse => {
             castordb_core::sql::split_statements(sql)
                 .into_iter()

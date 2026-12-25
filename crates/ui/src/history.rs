@@ -647,25 +647,51 @@ fn now() -> u64 {
         .unwrap_or_default()
 }
 
-/// Replaces credentials in `sql` with `***`: string literals after `PASSWORD`
-/// or `IDENTIFIED BY`, `password=` values in connection strings and the
+/// Replaces credentials in `sql` with `***`: string literals after `PASSWORD`,
+/// whatever follows `IDENTIFIED BY` (Oracle takes a plain word or a name there), `password=` values in connection strings and the
 /// password in `scheme://user:password@host` URLs. Returns the redacted SQL
 /// and the removed values.
 pub fn redact(sql: &str) -> (String, Vec<String>) {
     let mut secrets: Vec<(std::ops::Range<usize>, String)> = Vec::new();
     let mut previous: Vec<String> = Vec::new();
+    let mut skip_to = 0;
     for token in tokenize(sql, &mut LexState::Normal) {
+        if token.range.start < skip_to {
+            continue;
+        }
         let piece = &sql[token.range.clone()];
+        let nth = |back: usize| {
+            let index = previous.len().checked_sub(back)?;
+            previous.get(index).map(String::as_str)
+        };
+        // `IDENTIFIED BY new REPLACE old` holds two passwords.
+        let named = (nth(2), nth(1)) == (Some("IDENTIFIED"), Some("BY"))
+            || (nth(4), nth(3), nth(1)) == (Some("IDENTIFIED"), Some("BY"), Some("REPLACE"));
+        let word = ["PASSWORD", "RANDOM", "VALUES"]
+            .iter()
+            .any(|word| piece.eq_ignore_ascii_case(word));
+        if named && !word && !matches!(token.kind, TokenKind::String | TokenKind::Comment) {
+            let range = if token.kind == TokenKind::QuotedIdentifier {
+                token.range.start + 1..token.range.end - usize::from(piece.len() > 1 && piece.ends_with('"'))
+            } else {
+                // An unquoted password may hold `$` and `#`, which split it in tokens.
+                let end = sql[token.range.start..]
+                    .find(|c: char| c.is_whitespace() || c == ';')
+                    .map_or(sql.len(), |length| token.range.start + length);
+                token.range.start..end.max(token.range.end)
+            };
+            skip_to = range.end.max(token.range.end);
+            if !range.is_empty() {
+                secrets.push((range.clone(), sql[range].to_owned()));
+            }
+            previous.push(String::new());
+            continue;
+        }
         match token.kind {
             TokenKind::Comment => continue,
             TokenKind::String => {
-                let last = previous.last().map(String::as_str);
-                let before = previous
-                    .len()
-                    .checked_sub(2)
-                    .map(|index| previous[index].as_str());
                 let literal =
-                    matches!(last, Some("PASSWORD")) || (last == Some("BY") && before == Some("IDENTIFIED"));
+                    named || nth(1) == Some("PASSWORD") || (nth(2), nth(1)) == (Some("BY"), Some("VALUES"));
                 if literal {
                     let body = literal_body(piece);
                     if !body.is_empty() {
@@ -831,6 +857,14 @@ mod tests {
             (
                 "alter role app encrypted password 'it''s' valid until 'infinity'",
                 "alter role app encrypted password '***' valid until 'infinity'",
+            ),
+            (
+                "alter user app identified by Tiger#1$ replace \"old one\"; select 1",
+                "alter user app identified by *** replace \"***\"; select 1",
+            ),
+            (
+                "CREATE USER app IDENTIFIED BY VALUES 'S:0F' QUOTA 1M ON users",
+                "CREATE USER app IDENTIFIED BY VALUES '***' QUOTA 1M ON users",
             ),
             (
                 "ALTER USER app IDENTIFIED BY 'pw'",

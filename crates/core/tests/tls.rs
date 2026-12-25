@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use castordb_core::{
-    connect, ClickHouseConfig, ConnectionConfig, DbError, DriverKind, MySqlConfig, PostgresConfig, SshAuth,
-    SshConfig, SslMode,
+    connect, ClickHouseConfig, ConnectionConfig, DbError, DriverKind, MySqlConfig, OracleConfig,
+    PostgresConfig, SshAuth, SshConfig, SslMode,
 };
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -23,7 +23,12 @@ use tokio_rustls::TlsAcceptor;
 
 type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 
-const ENGINES: [DriverKind; 3] = [DriverKind::Postgres, DriverKind::MySql, DriverKind::ClickHouse];
+const ENGINES: [DriverKind; 4] = [
+    DriverKind::Postgres,
+    DriverKind::MySql,
+    DriverKind::ClickHouse,
+    DriverKind::Oracle,
+];
 
 /// A CA, its PEM file and a certificate it issued for `localhost`.
 struct Authority {
@@ -119,6 +124,15 @@ fn config(
             ca_file,
             ssh,
             ..MySqlConfig::default()
+        }),
+        DriverKind::Oracle => ConnectionConfig::Oracle(OracleConfig {
+            host,
+            port,
+            database: "FREEPDB1".into(),
+            ssl_mode,
+            ca_file,
+            ssh,
+            ..OracleConfig::default()
         }),
         _ => ConnectionConfig::ClickHouse(ClickHouseConfig {
             host,

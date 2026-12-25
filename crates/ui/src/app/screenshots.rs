@@ -221,6 +221,60 @@ ORDER BY hour, views DESC;",
 }
 
 #[tokio::test]
+#[ignore = "generates a workspace image in target/readme, needs CASTORDB_ORACLE_URL"]
+async fn render_oracle() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let mut config = castordb_core::OracleConfig::from_url(&std::env::var("CASTORDB_ORACLE_URL")?)?;
+    let server = castordb_core::connect(&castordb_core::ConnectionConfig::Oracle(config.clone())).await?;
+    let setup = r#"BEGIN EXECUTE IMMEDIATE 'DROP USER shop CASCADE';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE <> -1918 THEN RAISE; END IF; END;
+/
+CREATE USER shop IDENTIFIED BY "Castor_db1" DEFAULT TABLESPACE sysaux QUOTA UNLIMITED ON sysaux;
+GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE PROCEDURE TO shop;
+CREATE TABLE shop.customers (id NUMBER(10) PRIMARY KEY, name VARCHAR2(80) NOT NULL, country CHAR(2));
+CREATE TABLE shop.orders (id NUMBER(10) PRIMARY KEY, customer_id NUMBER(10) NOT NULL REFERENCES shop.customers,
+    ordered_at TIMESTAMP(0) NOT NULL, total NUMBER(10, 2) NOT NULL);
+CREATE VIEW shop.big_orders AS SELECT * FROM shop.orders WHERE total > 400;
+INSERT INTO shop.customers SELECT LEVEL, 'Customer ' || LEVEL,
+    DECODE(MOD(LEVEL, 5), 0, 'ES', 1, 'FR', 2, 'DE', 3, 'US', 'BR') FROM dual CONNECT BY LEVEL <= 200;
+INSERT INTO shop.orders SELECT LEVEL, 1 + MOD(LEVEL * 7919, 200),
+    TIMESTAMP '2026-11-01 00:00:00' + NUMTODSINTERVAL(LEVEL * 20, 'MINUTE'),
+    20 + MOD(LEVEL * 104729, 48000) / 100 FROM dual CONNECT BY LEVEL <= 2000"#;
+    let mut cursor = server.execute(setup.into(), castordb_core::QueryOptions::new(10));
+    while cursor.next_page().await?.is_some() {}
+
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    let _ = app.update(Message::NewOracle);
+    config.user = "shop".into();
+    let url = format!(
+        "oracle://shop:Castor_db1@{}:{}/{}",
+        config.host, config.port, config.database
+    );
+    let _ = app.update(Message::Form(FormMessage::PastedUrl(url)));
+    capture(&app, &mut renderer, "oracle-form")?;
+    let _ = app.update(Message::Connect);
+    receive(&mut app, &mut events).await?;
+    query(
+        &mut app,
+        "CREATE FUNCTION with_tax(amount NUMBER) RETURN NUMBER IS
+BEGIN
+  RETURN ROUND(amount * 1.21, 2);
+END;
+/
+SELECT c.name, c.country, TRUNC(o.ordered_at) AS day, SUM(with_tax(o.total)) AS total
+FROM orders o JOIN customers c ON c.id = o.customer_id
+GROUP BY c.name, c.country, TRUNC(o.ordered_at)
+ORDER BY total DESC;",
+    );
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "oracle")
+}
+
+#[tokio::test]
 #[ignore = "generates README images in target/readme"]
 async fn render_readme() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))

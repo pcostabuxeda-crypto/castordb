@@ -121,7 +121,7 @@ impl crate::DriverKind {
             Self::SqlServer => format!("[{}]", name.replace(']', "]]")),
             // Backslashes escape inside every kind of quote.
             Self::ClickHouse => quote_identifier(&name.replace('\\', "\\\\")),
-            Self::Sqlite | Self::DuckDb | Self::Postgres => quote_identifier(name),
+            Self::Sqlite | Self::DuckDb | Self::Postgres | Self::Oracle => quote_identifier(name),
         }
     }
 }

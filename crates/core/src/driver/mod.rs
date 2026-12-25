@@ -4,6 +4,7 @@
 mod clickhouse;
 mod duckdb;
 mod mysql;
+pub(crate) mod oracle;
 mod postgres;
 mod sqlite;
 mod sqlserver;
@@ -19,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 pub use clickhouse::ClickHouseDriver;
 pub use duckdb::DuckDbDriver;
 pub use mysql::MySqlDriver;
+pub use oracle::OracleDriver;
 pub use postgres::PostgresDriver;
 pub use sqlite::SqliteDriver;
 pub use sqlserver::SqlServerDriver;
@@ -101,7 +103,8 @@ pub trait DatabaseDriver: Send + Sync + 'static {
     /// every batch from `rows` into `columns` of `table`. Commits only when
     /// the reader sends [`ImportBatch::Done`]; any error, a reader that
     /// stops early or `cancel` rolls everything back. Returns the rows written.
-    /// ClickHouse has no transactions: there, rows already sent stay.
+    /// ClickHouse has no transactions: there, rows already sent stay. Oracle
+    /// cannot roll `setup` back, so its driver drops the new table instead.
     async fn import(
         &self,
         setup: Option<String>,
@@ -163,6 +166,9 @@ async fn connect_direct(
         )),
         ConnectionConfig::ClickHouse(config) => Ok(Arc::new(
             ClickHouseDriver::connect_with_access(config, read_only, tunnel).await?,
+        )),
+        ConnectionConfig::Oracle(config) => Ok(Arc::new(
+            OracleDriver::connect_with_access(config, read_only, tunnel).await?,
         )),
         ConnectionConfig::Postgres(config) => Ok(Arc::new(
             PostgresDriver::connect_with_access(config, read_only, tunnel).await?,

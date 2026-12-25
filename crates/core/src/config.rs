@@ -15,6 +15,7 @@ pub enum DriverKind {
     MySql,
     SqlServer,
     ClickHouse,
+    Oracle,
 }
 
 impl fmt::Display for DriverKind {
@@ -26,6 +27,7 @@ impl fmt::Display for DriverKind {
             Self::MySql => "MySQL",
             Self::SqlServer => "SQL Server",
             Self::ClickHouse => "ClickHouse",
+            Self::Oracle => "Oracle",
         })
     }
 }
@@ -46,6 +48,7 @@ pub enum ConnectionConfig {
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
     ClickHouse(ClickHouseConfig),
+    Oracle(OracleConfig),
 }
 
 impl ConnectionConfig {
@@ -57,6 +60,7 @@ impl ConnectionConfig {
             Self::MySql(_) => DriverKind::MySql,
             Self::SqlServer(_) => DriverKind::SqlServer,
             Self::ClickHouse(_) => DriverKind::ClickHouse,
+            Self::Oracle(_) => DriverKind::Oracle,
         }
     }
 
@@ -67,6 +71,7 @@ impl ConnectionConfig {
             Self::MySql(c) => (&c.ssh, &c.host, c.port),
             Self::SqlServer(c) => (&c.ssh, &c.host, c.port),
             Self::ClickHouse(c) => (&c.ssh, &c.host, c.port),
+            Self::Oracle(c) => (&c.ssh, &c.host, c.port),
             Self::Sqlite { .. } | Self::DuckDb { .. } => return None,
         };
         ssh.as_ref().map(|ssh| (ssh, host.as_str(), port))
@@ -80,6 +85,7 @@ impl ConnectionConfig {
             Self::MySql(c) => c.label(),
             Self::SqlServer(c) => c.label(),
             Self::ClickHouse(c) => c.label(),
+            Self::Oracle(c) => c.label(),
         }
     }
 }
@@ -529,6 +535,83 @@ impl ClickHouseConfig {
     }
 }
 
+/// An Oracle server and one of its services (`database`), such as `FREEPDB1`.
+/// TLS has its own port; `prefer` tries it and falls back to a plain connection.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OracleConfig {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: Option<String>,
+    pub ssl_mode: SslMode,
+    /// PEM file with the CA to trust besides the system's, for [`SslMode::VerifyFull`].
+    pub ca_file: Option<PathBuf>,
+    pub ssh: Option<SshConfig>,
+}
+
+impl Default for OracleConfig {
+    fn default() -> Self {
+        Self {
+            host: "localhost".into(),
+            port: Self::DEFAULT_PORT,
+            database: String::new(),
+            user: "system".into(),
+            password: None,
+            ssl_mode: SslMode::Prefer,
+            ca_file: None,
+            ssh: None,
+        }
+    }
+}
+
+impl OracleConfig {
+    pub const DEFAULT_PORT: u16 = 1521;
+
+    pub fn from_url(input: &str) -> Result<Self, DbError> {
+        let defaults = MySqlConfig {
+            port: Self::DEFAULT_PORT,
+            user: "system".into(),
+            ..MySqlConfig::default()
+        };
+        let MySqlConfig {
+            host,
+            port,
+            database,
+            user,
+            password,
+            ssl_mode,
+            ca_file,
+            ..
+        } = server_url(input, ["oracle", "oracledb"], "Oracle", defaults)?;
+        Ok(Self {
+            host,
+            port,
+            database,
+            user,
+            password,
+            ssl_mode,
+            ca_file,
+            ssh: None,
+        })
+    }
+
+    pub fn label(&self) -> String {
+        format!("{}@{}:{}/{}", self.user, self.host, self.port, self.database)
+    }
+}
+
+impl fmt::Debug for OracleConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OracleConfig")
+            .field("target", &self.label())
+            .field("ssl_mode", &self.ssl_mode)
+            .field("ca_file", &self.ca_file)
+            .field("ssh", &self.ssh)
+            .finish_non_exhaustive()
+    }
+}
+
 impl fmt::Debug for ClickHouseConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ClickHouseConfig")
@@ -654,6 +737,8 @@ mod tests {
                 (mode, &file, 8443),
                 "{query}"
             );
+            let ora = OracleConfig::from_url(&format!("oracle://h/db?{query}")).unwrap();
+            assert_eq!((ora.ssl_mode, &ora.ca_file), (mode, &file), "{query}");
         }
     }
 

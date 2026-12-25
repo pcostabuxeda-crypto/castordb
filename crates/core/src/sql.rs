@@ -26,7 +26,11 @@ pub(crate) fn single_statement(kind: DriverKind, sql: &str) -> Result<&str, DbEr
             "Remove nested block comments from SQLite queries.".into(),
         ));
     }
-    let ranges = split_statements(sql);
+    let ranges = if kind == DriverKind::Oracle {
+        crate::params::statements(kind, sql)
+    } else {
+        split_statements(sql)
+    };
     let [range] = ranges.as_slice() else {
         return Err(DbError::InvalidConfig("Select exactly one SQL statement.".into()));
     };
@@ -60,6 +64,8 @@ pub(crate) fn read_only_statement(kind: DriverKind, sql: &str) -> Result<&str, D
         .next()
         .unwrap_or_default();
     match first.to_ascii_uppercase().as_str() {
+        // Oracle runs the PL/SQL functions of `WITH FUNCTION`.
+        "WITH" if kind == DriverKind::Oracle && crate::params::is_pl_sql(statement) => Err(DbError::ReadOnly),
         "SELECT" | "WITH" | "VALUES" => Ok(statement),
         "SHOW" | "TABLE" if kind != DriverKind::Sqlite => Ok(statement),
         _ => Err(DbError::ReadOnly),
@@ -110,6 +116,8 @@ pub enum LexState {
     DoubleQuoted,
     /// Inside `$tag$ ... $tag$` (the tag may be empty: `$$`).
     DollarQuoted { tag: String },
+    /// Inside Oracle's `q'[ ... ]'`, which ends at `close` and a quote.
+    Delimited { close: char },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -394,6 +402,14 @@ pub fn tokenize(text: &str, state: &mut LexState) -> Vec<Token> {
                     None => (TokenKind::String, len),
                 }
             }
+            LexState::Delimited { close } => match rest.find(&format!("{close}'")) {
+                Some(found) => {
+                    let end = pos + found + close.len_utf8() + 1;
+                    *state = LexState::Normal;
+                    (TokenKind::String, end)
+                }
+                None => (TokenKind::String, len),
+            },
             LexState::Normal => {
                 let Some(c) = rest.chars().next() else { break };
                 if c.is_whitespace() {
@@ -429,6 +445,15 @@ pub fn tokenize(text: &str, state: &mut LexState) -> Vec<Token> {
                     lex_dollar(text, pos, state)
                 } else if c.is_ascii_digit() || (c == '.' && next_is_digit(rest)) {
                     (TokenKind::Number, scan_number(text, pos))
+                } else if let Some((body, close)) = delimited_open(rest) {
+                    // No other engine accepts a quote right after the word `q`.
+                    match rest[body..].find(&format!("{close}'")) {
+                        Some(found) => (TokenKind::String, pos + body + found + close.len_utf8() + 1),
+                        None => {
+                            *state = LexState::Delimited { close };
+                            (TokenKind::String, len)
+                        }
+                    }
                 } else if is_word_start(c) {
                     let end = scan_while(text, pos, is_word_char);
                     (classify_word(&text[pos..end]), end)
@@ -496,6 +521,25 @@ fn scan_quoted(text: &str, from: usize, quote: char) -> (usize, bool) {
         }
     }
     (text.len(), false)
+}
+
+/// The start of Oracle's `q'[...]'` or `nq'[...]'`: its length and what closes it.
+fn delimited_open(rest: &str) -> Option<(usize, char)> {
+    let quoted = rest.strip_prefix(['n', 'N']).unwrap_or(rest);
+    let body = quoted.strip_prefix(['q', 'Q'])?.strip_prefix('\'')?;
+    let open = body.chars().next().filter(|c| !c.is_whitespace())?;
+    Some((rest.len() - body.len() + open.len_utf8(), closing(open)))
+}
+
+/// The character that ends a `q'[...]'` string opened with `open`.
+pub(crate) fn closing(open: char) -> char {
+    match open {
+        '[' => ']',
+        '(' => ')',
+        '{' => '}',
+        '<' => '>',
+        other => other,
+    }
 }
 
 /// Scans block-comment text from `from`, updating the nesting `depth`.
@@ -711,6 +755,21 @@ mod tests {
         let third = tokenize("still comment */ select", &mut state);
         assert_eq!(third[0].kind, TokenKind::Comment);
         assert_eq!(third[1].kind, TokenKind::Keyword);
+        assert_eq!(state, LexState::Normal);
+    }
+
+    #[test]
+    fn oracle_quotes_choose_their_end() {
+        let mut state = LexState::Normal;
+        let sql = "select q'[it's; --]', nQ'!a'b!', q";
+        let tokens: Vec<_> = tokenize(sql, &mut state)
+            .into_iter()
+            .map(|token| &sql[token.range])
+            .collect();
+        assert_eq!(tokens, ["select", "q'[it's; --]'", ",", "nQ'!a'b!'", ",", "q"]);
+        tokenize("select q'<it's", &mut state);
+        assert_eq!(state, LexState::Delimited { close: '>' });
+        assert_eq!(tokenize("on>', 1", &mut state)[0].range, 0..4);
         assert_eq!(state, LexState::Normal);
     }
 
