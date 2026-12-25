@@ -29,7 +29,7 @@ fn msg(action: Action) -> Message {
 
 /// SQLite and DuckDB run inside CastorDB: there is no server to ask.
 pub fn available(kind: DriverKind) -> bool {
-    !matches!(kind, DriverKind::Sqlite | DriverKind::DuckDb)
+    !matches!(kind, DriverKind::Sqlite | DriverKind::LibSql | DriverKind::DuckDb)
 }
 
 pub struct View {

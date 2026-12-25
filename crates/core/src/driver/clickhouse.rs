@@ -15,23 +15,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
-use hyper::client::conn::http1;
 use hyper::header::{HeaderMap, HeaderValue, CONNECTION, HOST};
 use hyper::Request;
-use hyper_util::rt::TokioIo;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
-use tokio_rustls::rustls::{self, pki_types::ServerName};
-use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
 
-use super::{tls, DatabaseDriver};
+use super::http::{Connection, Endpoint};
+use super::DatabaseDriver;
 use crate::activity::{Running, MAX_SQL};
 use crate::browse::literal;
-use crate::config::{ClickHouseConfig, DriverKind, SslMode};
+use crate::config::{ClickHouseConfig, DriverKind};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::query::{self, PageSender, QueryCursor, QueryOptions};
@@ -524,16 +519,11 @@ fn unique_id() -> String {
     format!("castordb-{:x}-{nanos:x}-{next}", std::process::id())
 }
 
-trait Socket: AsyncRead + AsyncWrite + Send + Unpin {}
-impl<T: AsyncRead + AsyncWrite + Send + Unpin> Socket for T {}
-
 #[derive(Clone)]
 struct Client {
     target: Arc<ClickHouseConfig>,
-    /// The local port of the SSH tunnel to `target`.
-    tunnel: Option<u16>,
+    endpoint: Endpoint,
     headers: HeaderMap,
-    tls: Option<TlsConnector>,
     /// The account itself is read-only, so it cannot change that setting.
     limited: bool,
 }
@@ -547,32 +537,27 @@ impl Client {
                 })
             })
         };
-        let host = match config.host.contains(':') {
-            true => format!("[{}]:{}", config.host, config.port),
-            false => format!("{}:{}", config.host, config.port),
-        };
+        let endpoint = Endpoint::open(
+            (&config.host, config.port),
+            (config.ssl_mode, config.ca_file.as_deref()),
+            tunnel,
+            "ClickHouse usually offers it on 8443.",
+        )
+        .await?;
         let mut password = header(config.password.as_deref().unwrap_or_default())?;
         password.set_sensitive(true);
         let mut headers = HeaderMap::new();
-        headers.insert(HOST, header(&host)?);
+        headers.insert(HOST, header(&endpoint.authority())?);
         headers.insert(CONNECTION, HeaderValue::from_static("close"));
         headers.insert("x-clickhouse-user", header(&config.user)?);
         headers.insert("x-clickhouse-key", password);
 
         let mut client = Self {
             target: Arc::new(config.clone()),
-            tunnel,
+            endpoint,
             headers,
-            tls: match config.ssl_mode {
-                SslMode::Disable => None,
-                mode => Some(tls::connector(mode, config.ca_file.as_deref()).await?),
-            },
             limited: false,
         };
-        // HTTP and HTTPS use different ports: find out once which one this is.
-        if config.ssl_mode == SslMode::Prefer && matches!(client.dial().await, Err(DialError::NotTls)) {
-            client.tls = None;
-        }
         let rows = client
             .rows("SELECT value != '0' FROM system.settings WHERE name = 'readonly'")
             .await?;
@@ -587,30 +572,6 @@ impl Client {
             Vec::new()
         } else {
             vec![("readonly", "1")]
-        }
-    }
-
-    async fn dial(&self) -> Result<Box<dyn Socket>, DialError> {
-        let ClickHouseConfig { host, port, .. } = &*self.target;
-        let address = self
-            .tunnel
-            .map_or((host.as_str(), *port), |port| ("127.0.0.1", port));
-        let socket = TcpStream::connect(address).await?;
-        socket.set_nodelay(true)?;
-        let Some(tls) = &self.tls else {
-            return Ok(Box::new(socket));
-        };
-        let name = ServerName::try_from(host.clone()).map_err(std::io::Error::other)?;
-        match tls.connect(name, socket).await {
-            Ok(socket) => Ok(Box::new(socket)),
-            Err(error) => {
-                let cause = error.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>());
-                // A plain HTTP server answers the TLS greeting with text.
-                if matches!(cause, Some(rustls::Error::InvalidMessage(_))) {
-                    return Err(DialError::NotTls);
-                }
-                Err(error.into())
-            }
         }
     }
 
@@ -644,15 +605,9 @@ impl Client {
             .map_err(|error| DbError::Internal(error.to_string()))?;
         request.headers_mut().extend(self.headers.clone());
 
-        let socket = tokio::time::timeout(CONNECT_TIMEOUT, self.dial())
+        let Connection { mut sender, task } = tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect())
             .await
             .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??;
-        let (mut sender, connection) = http1::handshake(TokioIo::new(socket)).await.map_err(broken)?;
-        // Dropped (and so closed) with the reply.
-        let mut task = JoinSet::new();
-        task.spawn(async move {
-            let _ = connection.await;
-        });
         let (head, body) = sender.send_request(request).await.map_err(broken)?.into_parts();
         let header = |name: &str| head.headers.get(name).and_then(|value| value.to_str().ok());
         let mut reply = Reply {
@@ -667,6 +622,7 @@ impl Client {
             kinds: Vec::new(),
             written: header("x-clickhouse-summary").map_or(0, written_rows),
             read_ahead_at: Instant::now() + READ_AHEAD_EVERY,
+            // Dropped (and so closed) with the reply.
             _connection: task,
         };
         if !head.status.is_success() || header("x-clickhouse-exception-code").is_some() {
@@ -680,28 +636,6 @@ impl Client {
             }));
         }
         Ok(reply)
-    }
-}
-
-enum DialError {
-    NotTls,
-    Io(std::io::Error),
-}
-
-impl From<std::io::Error> for DialError {
-    fn from(error: std::io::Error) -> Self {
-        Self::Io(error)
-    }
-}
-
-impl From<DialError> for DbError {
-    fn from(error: DialError) -> Self {
-        match error {
-            DialError::NotTls => Self::ClickHouse(
-                "The server does not use TLS on this port. ClickHouse usually offers it on 8443.".into(),
-            ),
-            DialError::Io(error) => Self::Io(error),
-        }
     }
 }
 

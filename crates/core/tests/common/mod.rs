@@ -487,7 +487,9 @@ pub async fn exercise_structure(
     assert!(gone.is_err(), "{gone:?}");
     let statements: Vec<String> = match kind {
         DriverKind::SqlServer => sql.split("\nGO\n").map(str::to_owned).collect(),
-        DriverKind::Sqlite | DriverKind::DuckDb | DriverKind::Oracle => vec![sql.clone()],
+        DriverKind::Sqlite | DriverKind::LibSql | DriverKind::DuckDb | DriverKind::Oracle => {
+            vec![sql.clone()]
+        }
         DriverKind::MySql | DriverKind::Postgres | DriverKind::ClickHouse => {
             castordb_core::sql::split_statements(sql)
                 .into_iter()

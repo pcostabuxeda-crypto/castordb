@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  Browse SQLite, DuckDB, PostgreSQL, MySQL, SQL Server, ClickHouse and Oracle, run queries and export results on Windows, macOS and Linux.
+  Browse SQLite, DuckDB, PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle and Turso, run queries and export results on Windows, macOS and Linux.
 </p>
 
 <p align="center">
@@ -119,7 +119,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   MySQL, MariaDB or SQL Server, paste a URL or enter the host, port, database, user, password and SSL mode.
   SQL Server connections use a SQL Server login; Windows authentication and named
   instances (`host\instance`) are not supported, so give the instance's port.
-  The next release also connects to [ClickHouse](#clickhouse) and [Oracle Database](#oracle-database).
+  The next release also connects to [ClickHouse](#clickhouse), [Oracle Database](#oracle-database)
+  and [Turso or libSQL](#turso-and-libsql).
 - **[Query files with DuckDB](docs/assets/workspace-duckdb.png)**. Choose **Start DuckDB in memory** on Home.
   Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
   You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
@@ -155,7 +156,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
   Cancelling stops the row stream and requests server-side cancellation on
-  PostgreSQL, MySQL, SQL Server, ClickHouse and Oracle.
+  PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle and libSQL.
 - **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
   cells. A tinted background and italics distinguish `NULL` from text.
 - **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
@@ -413,7 +414,7 @@ In the next release, right-click a table or view in the explorer, or expand it a
 now, build the `develop` branch. The command palette offers **Show table structure** for the
 table you are previewing. Select part of the SQL or choose **Copy SQL** to take all of it.
 
-SQLite, DuckDB, MySQL and ClickHouse return the definition they keep. PostgreSQL and SQL Server do not keep
+SQLite, libSQL, DuckDB, MySQL and ClickHouse return the definition they keep. PostgreSQL and SQL Server do not keep
 one for tables, and Oracle only gives it to writable sessions, so CastorDB writes it from the catalog and says so below the SQL. That version
 leaves out comments, permissions and options such as storage parameters, so use the engine's own
 tools for backups. Unique keys are listed with the keys. The other indexes have their own section.
@@ -480,7 +481,7 @@ PostgreSQL, MySQL, SQL Server and Oracle also show estimated row counts and cost
 Press **Esc** or **Close plan** to return to the previous results.
 
 CastorDB requests an estimated plan without running the statement. It uses
-`EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN (FORMAT JSON)` on DuckDB and PostgreSQL,
+`EXPLAIN QUERY PLAN` on SQLite and libSQL, `EXPLAIN (FORMAT JSON)` on DuckDB and PostgreSQL,
 `EXPLAIN FORMAT=JSON` on MySQL, `SET SHOWPLAN_ALL ON` on SQL Server,
 `EXPLAIN json = 1, indexes = 1` on ClickHouse and `EXPLAIN PLAN` on Oracle.
 Select a single `SELECT`, `WITH`, `VALUES`, `INSERT`, `UPDATE` or `DELETE` statement
@@ -569,6 +570,34 @@ CastorDB is tested with Oracle Database 23.26 Free.
 
 ![A PL/SQL function and a query that uses it in an Oracle schema](docs/assets/workspace-oracle.png)
 
+### Turso and libSQL
+
+In the next release, choose **Turso / libSQL** in the connection form or paste a
+`libsql://name-org.turso.io` URL. To try it now, build the `develop` branch. Get the URL and a
+token from the Turso dashboard, or with `turso db show NAME --url` and
+`turso db tokens create NAME`, and enter the token as **Auth token**. A URL with
+`?authToken=TOKEN` fills in both. CastorDB keeps the token like a password, only in the OS
+keychain.
+
+The connection starts with **verify-full** ([Encryption and
+certificates](#encryption-and-certificates)). For `sqld` or `turso dev` on your own computer,
+paste its `http://127.0.0.1:8080` address, which turns SSL off.
+
+- The SQL is SQLite's. A script runs statement by statement in one session, so a `BEGIN` lasts
+  until `COMMIT` or the end of the script. As in a local file, what ran before an error stays
+  unless you opened a transaction.
+- Grid edits and CSV imports run in one transaction. The server ends a transaction that keeps
+  other writers waiting for a few seconds; CastorDB then reports it and nothing is saved.
+- The protocol cannot carry infinite numbers. They show as `±Infinity`, and a CSV import refuses
+  them.
+- `ATTACH`, `VACUUM` and some `PRAGMA` statements are refused by the server.
+- Read-only connections ask the server whether a statement writes before running it. Use a
+  read-only token (`turso db tokens create NAME --read-only`) when it matters.
+
+CastorDB is tested with libSQL server 0.24.
+
+![A trigger that watches the stock and the alerts it wrote in a libSQL database](docs/assets/workspace-libsql.png)
+
 ### Encryption and certificates
 
 **SSL** in the connection form decides how CastorDB protects the connection to a server:
@@ -576,9 +605,9 @@ CastorDB is tested with Oracle Database 23.26 Free.
 | Mode | Encrypts | Checks the server |
 |---|---|---|
 | `disable` | No | No |
-| `prefer` (default) | If the server offers it | No |
+| `prefer` (default, except for libSQL) | If the server offers it | No |
 | `require` | Always | No |
-| `verify-full` | Always | Yes |
+| `verify-full` (default for libSQL) | Always | Yes |
 
 Without a check, someone who controls the network can pretend to be your server and read your
 password. In the next release, choose **verify-full** to refuse a certificate that has expired,
@@ -596,7 +625,7 @@ not supported.
 ### SSH tunnels
 
 For a database that only accepts connections from inside its network, open **SSH Tunnel** below
-the PostgreSQL, MySQL, SQL Server, ClickHouse or Oracle fields and check **Connect through an SSH server**. Enter the
+the PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle or libSQL fields and check **Connect through an SSH server**. Enter the
 SSH host, port (22 by default) and user, then choose **Password** or **Private key**. Keys can be
 OpenSSH, PEM or PKCS#8 files, such as `~/.ssh/id_ed25519`; enter a passphrase only for encrypted
 keys. SSH agents and jump chains are not supported. **Host** and **Port** above stay the database
@@ -799,7 +828,7 @@ cargo run --release --locked -p castordb-ui
 ```
 
 The executable is in `target/release/`. You can also launch it with a SQLite file, a DuckDB file (`.duckdb` or `.ddb`), `:memory:` or a
-PostgreSQL, MySQL, SQL Server, ClickHouse or Oracle URL, for example `castordb shop.db` or
+PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle or libSQL URL, for example `castordb shop.db` or
 `castordb sqlserver://sa@localhost/shop`.
 
 ## Contributing
@@ -835,12 +864,15 @@ crates/
       error.rs             DbError
       driver/mod.rs        DatabaseDriver trait + connect()
       driver/sqlite.rs     SQLite driver
+      driver/sqlite/catalog.rs  SQLite catalog queries, shared with libSQL
       driver/duckdb.rs     DuckDB driver and local file support
       driver/postgres.rs   PostgreSQL driver
       driver/mysql.rs      MySQL and MariaDB driver
       driver/sqlserver.rs  SQL Server driver (TDS via tiberius)
       driver/clickhouse.rs ClickHouse driver (HTTP interface via hyper)
       driver/oracle.rs     Oracle driver (oracledb) and the relay that cancels its calls
+      driver/libsql.rs     libSQL driver for Turso and sqld (Hrana over HTTP)
+      driver/http.rs       HTTP connections of the ClickHouse and libSQL drivers
       driver/ssh.rs        SSH tunnels (russh) and the driver that closes them
       driver/tls.rs        CA files and rejected certificates
       query.rs             QueryCursor (paged, cancellable) + generic row pump
@@ -860,6 +892,7 @@ crates/
     tests/sqlserver.rs     end-to-end tests (SQL Server, opt-in)
     tests/clickhouse.rs    end-to-end tests (ClickHouse, opt-in)
     tests/oracle.rs        end-to-end tests (Oracle, opt-in)
+    tests/libsql.rs        end-to-end tests (libSQL, opt-in)
     tests/ssh.rs           SSH tunnels against an in-process SSH server
     tests/tls.rs           certificate checks against in-process servers
     tests/sample.rs        sample database content and integrity
@@ -924,6 +957,14 @@ Oracle tests skip when `CASTORDB_ORACLE_URL` is unset:
 docker run -d --name castordb-oracle -e ORACLE_PWD=castordb -p 127.0.0.1:11521:1521 \
     container-registry.oracle.com/database/free:latest-lite
 CASTORDB_ORACLE_URL=oracle://system:castordb@127.0.0.1:11521/FREEPDB1 cargo test --workspace --locked
+```
+
+Most libSQL tests skip when `CASTORDB_LIBSQL_URL` is unset. They drop every table of that database:
+
+```sh
+docker run -d --name castordb-libsql -p 127.0.0.1:18080:8080 \
+    ghcr.io/tursodatabase/libsql-server:latest
+CASTORDB_LIBSQL_URL=http://127.0.0.1:18080 cargo test --workspace --locked
 ```
 
 SSH tunnel tests start their own SSH server and need no setup. With `CASTORDB_PG_URL` set,

@@ -44,7 +44,7 @@ impl EditPlan {
             return Err(DbError::Edit("A primary key is required to edit this table."));
         }
         let target = match (kind, &table.schema) {
-            (DriverKind::Sqlite, None) => format!("main.{}", table.sql_name()),
+            (DriverKind::Sqlite | DriverKind::LibSql, None) => format!("main.{}", table.sql_name()),
             (
                 DriverKind::DuckDb | DriverKind::Postgres | DriverKind::SqlServer | DriverKind::Oracle,
                 Some(_),
@@ -184,7 +184,7 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
                 format!("CAST({name} AS BINARY) = CAST({old} AS BINARY)")
             }
             (DriverKind::MySql, _) => format!("{name} = {old}"),
-            (DriverKind::Sqlite, _) => format!("{name} COLLATE BINARY IS {old}"),
+            (DriverKind::Sqlite | DriverKind::LibSql, _) => format!("{name} COLLATE BINARY IS {old}"),
             // Types such as json lack an equality operator. The simple query
             // protocol returned their server-side text representation.
             (DriverKind::Postgres, Value::Text(_)) => format!(r#"{name}::text COLLATE "C" = {old}"#),
@@ -248,7 +248,7 @@ pub(crate) fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError>
             let hex = value.to_text();
             let digits = &hex[2..];
             match kind {
-                DriverKind::Sqlite | DriverKind::MySql => format!("X'{digits}'"),
+                DriverKind::Sqlite | DriverKind::LibSql | DriverKind::MySql => format!("X'{digits}'"),
                 DriverKind::DuckDb => format!("from_hex('{digits}')"),
                 DriverKind::Postgres => format!("decode('{digits}', 'hex')"),
                 DriverKind::SqlServer => format!("0x{digits}"),

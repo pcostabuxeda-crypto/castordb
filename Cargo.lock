@@ -860,6 +860,7 @@ dependencies = [
  "arrow-array",
  "arrow-schema",
  "async-trait",
+ "base64 0.22.1",
  "csv",
  "duckdb",
  "encoding_rs",

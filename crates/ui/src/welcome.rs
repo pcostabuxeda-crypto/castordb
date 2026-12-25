@@ -86,6 +86,13 @@ pub fn view(busy: bool, session_enabled: Option<bool>) -> Element<'static, Messa
             (!busy).then_some(Message::NewOracle)
         ),
         shortcut(
+            Icon::Database,
+            ui::BLUE,
+            "Connect to Turso",
+            "Turso and libSQL databases",
+            (!busy).then_some(Message::NewLibSql)
+        ),
+        shortcut(
             Icon::Edit,
             ui::ORANGE,
             "Open SQL file",

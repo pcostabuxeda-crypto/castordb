@@ -77,12 +77,13 @@ pub(crate) fn statements(kind: DriverKind, sql: &str) -> Vec<Range<usize>> {
 }
 
 /// The statement around byte `offset`, as [`crate::sql::statement_at`] finds
-/// it, but with Oracle's rules for PL/SQL when `kind` is Oracle.
+/// it, but with Oracle's rules for PL/SQL and libSQL's for triggers, because
+/// their drivers send one statement at a time.
 pub fn statement_at(kind: Option<DriverKind>, sql: &str, offset: usize) -> Option<Range<usize>> {
-    if kind != Some(DriverKind::Oracle) {
+    let Some(kind @ (DriverKind::Oracle | DriverKind::LibSql)) = kind else {
         return crate::sql::statement_at(sql, offset);
-    }
-    let pieces = pieces(DriverKind::Oracle, sql);
+    };
+    let pieces = pieces(kind, sql);
     let next = pieces.partition_point(|(end, _)| *end < offset) + 1;
     let mut before = pieces.iter().take(next).rev();
     before
@@ -99,9 +100,9 @@ fn pieces(kind: DriverKind, sql: &str) -> Vec<(usize, Option<Range<usize>>)> {
         .into_iter()
         .map(|(end, code)| {
             let piece = &sql[start..end];
-            // Oracle's driver looks at the first word, so comments stay out.
+            // These drivers look at the first word, so comments stay out.
             let from = match code {
-                Some(code) if kind == DriverKind::Oracle => code,
+                Some(code) if matches!(kind, DriverKind::Oracle | DriverKind::LibSql) => code,
                 _ => end - piece.trim_start().len(),
             };
             start = end + 1;
@@ -147,17 +148,31 @@ fn pl_sql(statement: &str) -> Option<PlSql> {
     }
 }
 
+fn is_trigger(statement: &str) -> bool {
+    let mut words = statement
+        .split(|c| !is_word_char(c))
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_uppercase);
+    words.next().as_deref() == Some("CREATE")
+        && words
+            .find(|word| !matches!(word.as_str(), "TEMP" | "TEMPORARY"))
+            .as_deref()
+            == Some("TRIGGER")
+}
+
 /// A statement's end, before its `;`, and where its code starts, if it has any.
 type End = (usize, Option<usize>);
 
 /// Byte ranges of `:name` and the ends of statements, outside strings, comments and quoted names.
 fn scan(kind: DriverKind, sql: &str) -> (Vec<Range<usize>>, Vec<End>) {
-    use DriverKind::{ClickHouse, DuckDb, MySql, Oracle, Postgres, SqlServer, Sqlite};
+    use DriverKind::{ClickHouse, DuckDb, MySql, Oracle, Postgres, SqlServer};
     let postgres_like = matches!(kind, Postgres | DuckDb);
     let mut found = Vec::new();
     let mut ends = Vec::new();
     let mut code = None;
     let mut block = None;
+    // Inside `CREATE TRIGGER` of SQLite: where its last statement starts.
+    let mut trigger = None;
     let mut pos = 0;
     while let Some(c) = sql[pos..].chars().next() {
         let rest = &sql[pos..];
@@ -171,23 +186,32 @@ fn scan(kind: DriverKind, sql: &str) -> (Vec<Range<usize>>, Vec<End>) {
             }
             '#' if kind == MySql => line(rest),
             '#' if kind == ClickHouse && rest[1..].starts_with([' ', '!']) => line(rest),
-            '/' if rest.starts_with("/*") => comment(rest, !matches!(kind, MySql | Sqlite | Oracle)),
+            '/' if rest.starts_with("/*") => {
+                comment(rest, !(kind.is_sqlite() || matches!(kind, MySql | Oracle)))
+            }
             c if c.is_whitespace() => c.len_utf8(),
             _ => 0,
         };
         if skipped > 0 {
+            trigger = trigger.map(|at| if at == pos { pos + skipped } else { at });
             pos += skipped;
+            continue;
+        }
+        if c == ';' && trigger.is_some_and(|at| !sql[at..pos].trim_end().eq_ignore_ascii_case("END")) {
+            pos += 1;
+            trigger = Some(pos);
             continue;
         }
         if c == ';' && block.is_none() || kind == Oracle && alone_on_line(sql, pos) {
             ends.push((pos, code.take()));
-            block = None;
+            (block, trigger) = (None, None);
             pos += 1;
             continue;
         }
         if code.is_none() {
             code = Some(pos);
             block = if kind == Oracle { pl_sql(rest) } else { None };
+            trigger = (kind.is_sqlite() && is_trigger(rest)).then_some(pos);
         }
         let len = match c {
             '\'' if kind == Oracle && delimited_prefix(&sql[..pos]) => delimited(rest),
@@ -197,9 +221,11 @@ fn scan(kind: DriverKind, sql: &str) -> (Vec<Range<usize>>, Vec<End>) {
                 matches!(kind, MySql | ClickHouse) || (postgres_like && escape_prefix(&sql[..pos])),
             ),
             '"' => quoted(rest, '"', matches!(kind, MySql | ClickHouse)),
-            '`' if matches!(kind, MySql | Sqlite | ClickHouse) => quoted(rest, '`', kind == ClickHouse),
+            '`' if kind.is_sqlite() || matches!(kind, MySql | ClickHouse) => {
+                quoted(rest, '`', kind == ClickHouse)
+            }
             '[' if kind == SqlServer => quoted(rest, ']', false),
-            '[' if kind == Sqlite => rest.find(']').map_or(rest.len(), |end| end + 1),
+            '[' if kind.is_sqlite() => rest.find(']').map_or(rest.len(), |end| end + 1),
             '$' if (postgres_like || kind == ClickHouse) && !is_word_char(before) => dollar_quoted(rest),
             // Glued to an operand it is a cast (`x::int`), a slice (`a[1:n]`),
             // a struct key (`{'k':v}`) or a label.
@@ -457,5 +483,21 @@ mod tests {
         for good in ["0", "+1", ".5", "1e-3", "123456789012345678901234567890"] {
             assert!(is_number(good), "{good}");
         }
+    }
+
+    #[test]
+    fn libsql_triggers_stay_whole() {
+        let trigger = "CREATE TEMP TRIGGER a AFTER INSERT ON t BEGIN
+  UPDATE t SET n = CASE WHEN n THEN 1 END; -- not the last
+  DELETE FROM [a;b];
+  /* now */ end";
+        let script = format!("/* a */ SELECT ';' AS x;\n{trigger};\n-- done\n;SELECT 2 AS trigger");
+        let found: Vec<_> = statements(LibSql, &script)
+            .into_iter()
+            .map(|range| &script[range])
+            .collect();
+        assert_eq!(found, ["SELECT ';' AS x", trigger, "SELECT 2 AS trigger"]);
+        let at = statement_at(Some(LibSql), &script, 70).map(|range| &script[range]);
+        assert_eq!(at, Some(trigger));
     }
 }

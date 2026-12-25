@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use castordb_core::{
-    ClickHouseConfig, ConnectionConfig, DriverKind, MySqlConfig, OracleConfig, PostgresConfig,
+    ClickHouseConfig, ConnectionConfig, DriverKind, LibSqlConfig, MySqlConfig, OracleConfig, PostgresConfig,
     SqlServerConfig, SslMode,
 };
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input, TextInput};
@@ -135,6 +135,7 @@ impl ConnectionForm {
             user: config.user,
             password: config.password.unwrap_or_default(),
             ssl_mode: config.ssl_mode,
+            ca_file: display(&config.ca_file),
             ..Self::default()
         }
     }
@@ -149,6 +150,7 @@ impl ConnectionForm {
             user: config.user,
             password: config.password.unwrap_or_default(),
             ssl_mode: config.ssl_mode,
+            ca_file: display(&config.ca_file),
             ..Self::default()
         }
     }
@@ -163,6 +165,7 @@ impl ConnectionForm {
             user: config.user,
             password: config.password.unwrap_or_default(),
             ssl_mode: config.ssl_mode,
+            ca_file: display(&config.ca_file),
             ..Self::default()
         }
     }
@@ -177,6 +180,7 @@ impl ConnectionForm {
             user: config.user,
             password: config.password.unwrap_or_default(),
             ssl_mode: config.ssl_mode,
+            ca_file: display(&config.ca_file),
             ..Self::default()
         }
     }
@@ -191,6 +195,22 @@ impl ConnectionForm {
             user: config.user,
             password: config.password.unwrap_or_default(),
             ssl_mode: config.ssl_mode,
+            ca_file: display(&config.ca_file),
+            ..Self::default()
+        }
+    }
+
+    /// A form filled from a libSQL configuration (e.g. a command-line URL).
+    pub fn from_libsql(config: LibSqlConfig) -> Self {
+        Self {
+            kind: DriverKind::LibSql,
+            host: config.host,
+            port: config.port.to_string(),
+            database: String::new(),
+            user: String::new(),
+            password: config.token.unwrap_or_default(),
+            ssl_mode: config.ssl_mode,
+            ca_file: display(&config.ca_file),
             ..Self::default()
         }
     }
@@ -251,28 +271,50 @@ impl ConnectionForm {
                 ca_file,
                 ssh,
             } => {
-                form.host = host.clone();
-                form.port = port.to_string();
                 form.database = database.clone();
                 form.user = user.clone();
-                form.ssl_mode = *ssl_mode;
-                form.ca_file = display(ca_file);
-                if let Some(ssh) = ssh {
-                    form.ssh = SshForm {
-                        open: true,
-                        enabled: true,
-                        host: ssh.host.clone(),
-                        port: ssh.port.to_string(),
-                        user: ssh.user.clone(),
-                        use_key: ssh.key_path.is_some(),
-                        key_path: display(&ssh.key_path),
-                        host_key: ssh.host_key.clone(),
-                        ..SshForm::default()
-                    };
-                }
+                form.set_server(host, *port, *ssl_mode, ca_file, ssh.as_ref());
+            }
+            Target::Libsql {
+                host,
+                port,
+                ssl_mode,
+                ca_file,
+                ssh,
+            } => {
+                form.database.clear();
+                form.user.clear();
+                form.set_server(host, *port, *ssl_mode, ca_file, ssh.as_ref());
             }
         }
         form
+    }
+
+    fn set_server(
+        &mut self,
+        host: &str,
+        port: u16,
+        ssl_mode: SslMode,
+        ca_file: &Option<PathBuf>,
+        ssh: Option<&SshTunnel>,
+    ) {
+        self.host = host.to_owned();
+        self.port = port.to_string();
+        self.ssl_mode = ssl_mode;
+        self.ca_file = display(ca_file);
+        if let Some(ssh) = ssh {
+            self.ssh = SshForm {
+                open: true,
+                enabled: true,
+                host: ssh.host.clone(),
+                port: ssh.port.to_string(),
+                user: ssh.user.clone(),
+                use_key: ssh.key_path.is_some(),
+                key_path: display(&ssh.key_path),
+                host_key: ssh.host_key.clone(),
+                ..SshForm::default()
+            };
+        }
     }
 
     /// Applies a field change. Returns a message for the status bar, if any.
@@ -295,6 +337,7 @@ impl ConnectionForm {
                     DriverKind::SqlServer => Some((SqlServerConfig::DEFAULT_PORT, "sa", "")),
                     DriverKind::ClickHouse => Some((ClickHouseConfig::DEFAULT_PORT, "default", "default")),
                     DriverKind::Oracle => Some((OracleConfig::DEFAULT_PORT, "system", "")),
+                    DriverKind::LibSql => Some((LibSqlConfig::DEFAULT_PORT, "", "")),
                     DriverKind::Postgres => Some((PostgresConfig::default().port, "postgres", "postgres")),
                     DriverKind::Sqlite | DriverKind::DuckDb => None,
                 };
@@ -307,6 +350,14 @@ impl ConnectionForm {
                     }
                     if self.database == old.2 {
                         self.database = new.2.into();
+                    }
+                    // A token on its way to the internet needs a checked certificate.
+                    let ssl = |kind| match kind {
+                        DriverKind::LibSql => LibSqlConfig::default().ssl_mode,
+                        _ => SslMode::default(),
+                    };
+                    if self.ssl_mode == ssl(self.kind) {
+                        self.ssl_mode = ssl(kind);
                     }
                 }
                 if self.kind != kind && matches!(kind, DriverKind::Sqlite | DriverKind::DuckDb) {
@@ -374,7 +425,8 @@ impl ConnectionForm {
     }
 
     /// Fills the server fields from a pasted `postgres://`, `mysql://`,
-    /// `mariadb://`, `sqlserver://`, `mssql://`, `clickhouse://`, `ch://` or `oracle://` URL.
+    /// `mariadb://`, `sqlserver://`, `mssql://`, `clickhouse://`, `ch://`, `oracle://` or `libsql://`
+    /// URL. An `https://` or `http://` address is a libSQL server too.
     fn apply_url(&mut self) -> String {
         let url = self.url.trim();
         let parsed = if url.starts_with("clickhouse://") || url.starts_with("ch://") {
@@ -398,6 +450,21 @@ impl ConnectionForm {
                     c.database,
                     c.user,
                     c.password,
+                    (c.ssl_mode, c.ca_file),
+                )
+            })
+        } else if ["libsql://", "https://", "http://"]
+            .iter()
+            .any(|scheme| url.starts_with(scheme))
+        {
+            LibSqlConfig::from_url(url).map(|c| {
+                (
+                    DriverKind::LibSql,
+                    c.host,
+                    c.port,
+                    String::new(),
+                    String::new(),
+                    c.token,
                     (c.ssl_mode, c.ca_file),
                 )
             })
@@ -611,6 +678,19 @@ impl ConnectionForm {
                     ssh: self.ssh_tunnel()?,
                 })
             }
+            DriverKind::LibSql => {
+                let host = self.host.trim();
+                if host.is_empty() {
+                    return Err(String::from("Host is required"));
+                }
+                Ok(Target::Libsql {
+                    host: host.to_owned(),
+                    port: self.port()?,
+                    ssl_mode: self.ssl_mode,
+                    ca_file: self.ca_file(),
+                    ssh: self.ssh_tunnel()?,
+                })
+            }
         }
     }
 
@@ -696,7 +776,11 @@ impl ConnectionForm {
                 option(DriverKind::ClickHouse, "ClickHouse")
             ]
             .spacing(4),
-            option(DriverKind::Oracle, "Oracle")
+            row![
+                option(DriverKind::Oracle, "Oracle"),
+                option(DriverKind::LibSql, "Turso / libSQL")
+            ]
+            .spacing(4)
         ]
         .spacing(4);
         let target: Element<'_, Message> = match self.kind {
@@ -741,12 +825,15 @@ impl ConnectionForm {
             | DriverKind::MySql
             | DriverKind::SqlServer
             | DriverKind::ClickHouse
-            | DriverKind::Oracle => {
+            | DriverKind::Oracle
+            | DriverKind::LibSql => {
+                let token = self.kind == DriverKind::LibSql;
                 let (port, database, user, url) = match self.kind {
                     DriverKind::MySql => ("3306", "database", "root", "mysql://host/db"),
                     DriverKind::SqlServer => ("1433", "master", "sa", "sqlserver://host/db"),
                     DriverKind::ClickHouse => ("8123", "default", "default", "clickhouse://host/db"),
                     DriverKind::Oracle => ("1521", "ORCLPDB1", "system", "oracle://host/service"),
+                    DriverKind::LibSql => ("443", "", "", "libsql://name-org.turso.io"),
                     _ => ("5432", "postgres", "postgres", "postgres://host/db"),
                 };
                 let remember = checkbox(self.save_password)
@@ -754,10 +841,10 @@ impl ConnectionForm {
                     .size(14)
                     .text_size(12)
                     .on_toggle(|save| Message::Form(FormMessage::SavePassword(save)));
-                let password_hint = if self.has_stored_passwords() {
-                    "saved in keychain"
-                } else {
-                    "password"
+                let password_hint = match (self.has_stored_passwords(), token) {
+                    (true, _) => "saved in keychain",
+                    (false, true) => "if the server asks for one",
+                    (false, false) => "password",
                 };
                 column![
                     row![
@@ -765,7 +852,7 @@ impl ConnectionForm {
                         field("Port", input(port, &self.port, FormMessage::Port).width(64)),
                     ]
                     .spacing(6),
-                    row![
+                    (!token).then(|| row![
                         field(
                             if self.kind == DriverKind::Oracle {
                                 "Service name"
@@ -776,9 +863,9 @@ impl ConnectionForm {
                         ),
                         field("User", input(user, &self.user, FormMessage::User)),
                     ]
-                    .spacing(6),
+                    .spacing(6)),
                     field(
-                        "Password",
+                        if token { "Auth token" } else { "Password" },
                         input(password_hint, &self.password, FormMessage::Password).secure(true)
                     ),
                     remember,

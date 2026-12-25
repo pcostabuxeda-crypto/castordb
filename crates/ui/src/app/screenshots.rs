@@ -275,6 +275,64 @@ ORDER BY total DESC;",
 }
 
 #[tokio::test]
+#[ignore = "generates libSQL images in target/readme; empties the database of CASTORDB_LIBSQL_URL"]
+async fn render_libsql() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let url = std::env::var("CASTORDB_LIBSQL_URL")?;
+    let config = castordb_core::LibSqlConfig::from_url(&url)?;
+    let server = castordb_core::connect(&castordb_core::ConnectionConfig::LibSql(config)).await?;
+    let mut setup = String::from("PRAGMA foreign_keys = OFF;");
+    for info in server.list_tables().await? {
+        let kind = match info.kind {
+            castordb_core::TableKind::View => "VIEW",
+            _ => "TABLE",
+        };
+        let name = info.table.sql_name_for(server.kind());
+        setup.push_str(&format!("DROP {kind} {name};"));
+    }
+    setup.push_str(
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price REAL NOT NULL, stock INTEGER);
+         CREATE TABLE orders (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products,
+             units INTEGER NOT NULL);
+         CREATE TABLE alerts (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products,
+             missing INTEGER NOT NULL);
+         CREATE VIEW low_stock AS SELECT * FROM products WHERE stock < 20;
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
+         INSERT INTO products SELECT i, 'Product ' || i, 5 + (i * 7919 % 9500) / 100.0, i * 31 % 200 FROM n;",
+    );
+    let mut cursor = server.execute(setup, castordb_core::QueryOptions::new(10));
+    while cursor.next_page().await?.is_some() {}
+
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    app.notice = None;
+    capture(&app, &mut renderer, "libsql-home")?;
+    let _ = app.update(Message::NewLibSql);
+    capture(&app, &mut renderer, "libsql-form")?;
+    let _ = app.update(Message::Form(FormMessage::PastedUrl(url)));
+    let _ = app.update(Message::Connect);
+    receive(&mut app, &mut events).await?;
+    query(
+        &mut app,
+        "CREATE TRIGGER warn_stock AFTER INSERT ON orders BEGIN
+  INSERT INTO alerts (product_id, missing)
+  SELECT id, NEW.units - stock FROM products WHERE id = NEW.product_id AND stock < NEW.units;
+END;
+
+INSERT INTO orders (product_id, units) SELECT id, 120 FROM products;
+
+SELECT p.name, p.price, p.stock, a.missing
+FROM alerts a JOIN products p ON p.id = a.product_id
+ORDER BY a.missing DESC;",
+    );
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "libsql")
+}
+
+#[tokio::test]
 #[ignore = "generates README images in target/readme"]
 async fn render_readme() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))

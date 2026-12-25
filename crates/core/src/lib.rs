@@ -23,7 +23,7 @@ pub mod structure;
 pub mod types;
 
 pub use config::{
-    ClickHouseConfig, ConnectionConfig, DriverKind, MySqlConfig, OracleConfig, PostgresConfig,
+    ClickHouseConfig, ConnectionConfig, DriverKind, LibSqlConfig, MySqlConfig, OracleConfig, PostgresConfig,
     SqlServerConfig, SshAuth, SshConfig, SslMode,
 };
 pub use driver::{connect, DatabaseDriver};
