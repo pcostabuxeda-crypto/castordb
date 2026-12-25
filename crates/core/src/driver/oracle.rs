@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_util::sync::CancellationToken;
 
-use super::DatabaseDriver;
+use super::{tls, DatabaseDriver};
 use crate::config::{DriverKind, OracleConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
@@ -63,20 +63,29 @@ pub struct OracleDriver {
 
 impl OracleDriver {
     pub async fn connect(config: &OracleConfig) -> Result<Self, DbError> {
-        Self::connect_with_access(config, false).await
+        Self::connect_with_access(config, false, None).await
     }
 
-    pub(super) async fn connect_with_access(config: &OracleConfig, read_only: bool) -> Result<Self, DbError> {
+    pub(super) async fn connect_with_access(
+        config: &OracleConfig,
+        read_only: bool,
+        tunnel: Option<u16>,
+    ) -> Result<Self, DbError> {
         if config.database.trim().is_empty() {
             return Err(DbError::InvalidConfig(
                 "Enter the service name, such as FREEPDB1 or ORCLPDB1.".into(),
             ));
         }
-        let tls = tokio::time::timeout(CONNECT_TIMEOUT, tls(config))
+        let address = match tunnel {
+            Some(port) => ("127.0.0.1".into(), port),
+            None => (config.host.clone(), config.port),
+        };
+        let tls = tokio::time::timeout(CONNECT_TIMEOUT, choose_tls(config, &address))
             .await
             .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??;
         let pool = Pool {
             config: config.clone(),
+            address,
             tls,
             read_only,
             idle: Mutex::new(Vec::new()),
@@ -94,18 +103,18 @@ impl OracleDriver {
 }
 
 /// Decides once whether this server gets TLS.
-async fn tls(config: &OracleConfig) -> Result<Option<Tls>, DbError> {
+async fn choose_tls(config: &OracleConfig, address: &(String, u16)) -> Result<Option<Tls>, DbError> {
     if config.ssl_mode == SslMode::Disable {
         return Ok(None);
     }
     let tls = Tls {
-        connector: super::clickhouse::tls_connector()?,
+        connector: tls::connector(config.ssl_mode, config.ca_file.as_deref()).await?,
         name: ServerName::try_from(config.host.clone())
             .map_err(|_| DbError::InvalidConfig("The host name is not valid.".into()))?,
     };
     if config.ssl_mode == SslMode::Prefer {
         // A port without TLS hangs up at once when it gets the greeting.
-        let socket = TcpStream::connect((config.host.as_str(), config.port)).await?;
+        let socket = TcpStream::connect((address.0.as_str(), address.1)).await?;
         if tls.start(socket).await.is_err() {
             return Ok(None);
         }
@@ -117,6 +126,8 @@ async fn tls(config: &OracleConfig) -> Result<Option<Tls>, DbError> {
 /// any error or cancellation it is dropped, which closes the socket.
 struct Pool {
     config: OracleConfig,
+    /// Not the host of `config` when an SSH tunnel leads to it.
+    address: (String, u16),
     tls: Option<Tls>,
     read_only: bool,
     idle: Mutex<Vec<(Session, Instant)>>,
@@ -173,7 +184,7 @@ impl Pool {
 
     async fn open(&self) -> Result<Session, DbError> {
         let config = &self.config;
-        let mut relay = Relay::open(&config.host, config.port, self.tls.as_ref()).await?;
+        let mut relay = Relay::open(&self.address.0, self.address.1, self.tls.as_ref()).await?;
         let options = oracledb::Config::default()
             .set_credentials(&config.user, config.password.as_deref().unwrap_or_default())
             .set_program("CastorDB")?

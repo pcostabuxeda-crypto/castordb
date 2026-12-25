@@ -28,7 +28,7 @@ use tokio_rustls::rustls::{self, pki_types::ServerName};
 use tokio_rustls::TlsConnector;
 use tokio_util::sync::CancellationToken;
 
-use super::DatabaseDriver;
+use super::{tls, DatabaseDriver};
 use crate::browse::literal;
 use crate::config::{ClickHouseConfig, DriverKind, SslMode};
 use crate::error::DbError;
@@ -65,15 +65,16 @@ pub struct ClickHouseDriver {
 
 impl ClickHouseDriver {
     pub async fn connect(config: &ClickHouseConfig) -> Result<Self, DbError> {
-        Self::connect_with_access(config, false).await
+        Self::connect_with_access(config, false, None).await
     }
 
     pub(super) async fn connect_with_access(
         config: &ClickHouseConfig,
         read_only: bool,
+        tunnel: Option<u16>,
     ) -> Result<Self, DbError> {
         // Report "wrong password" or "unknown database" now, not on first use.
-        let client = tokio::time::timeout(CONNECT_TIMEOUT, Client::open(config))
+        let client = tokio::time::timeout(CONNECT_TIMEOUT, Client::open(config, tunnel))
             .await
             .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??;
         Ok(Self {
@@ -491,6 +492,8 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Socket for T {}
 #[derive(Clone)]
 struct Client {
     target: Arc<ClickHouseConfig>,
+    /// The local port of the SSH tunnel to `target`.
+    tunnel: Option<u16>,
     headers: HeaderMap,
     tls: Option<TlsConnector>,
     /// The account itself is read-only, so it cannot change that setting.
@@ -498,7 +501,7 @@ struct Client {
 }
 
 impl Client {
-    async fn open(config: &ClickHouseConfig) -> Result<Self, DbError> {
+    async fn open(config: &ClickHouseConfig, tunnel: Option<u16>) -> Result<Self, DbError> {
         let header = |value: &str| {
             HeaderValue::from_str(value).or_else(|_| {
                 HeaderValue::from_bytes(value.as_bytes()).map_err(|_| {
@@ -520,10 +523,11 @@ impl Client {
 
         let mut client = Self {
             target: Arc::new(config.clone()),
+            tunnel,
             headers,
             tls: match config.ssl_mode {
                 SslMode::Disable => None,
-                SslMode::Prefer | SslMode::Require => Some(tls_connector()?),
+                mode => Some(tls::connector(mode, config.ca_file.as_deref()).await?),
             },
             limited: false,
         };
@@ -550,7 +554,10 @@ impl Client {
 
     async fn dial(&self) -> Result<Box<dyn Socket>, DialError> {
         let ClickHouseConfig { host, port, .. } = &*self.target;
-        let socket = TcpStream::connect((host.as_str(), *port)).await?;
+        let address = self
+            .tunnel
+            .map_or((host.as_str(), *port), |port| ("127.0.0.1", port));
+        let socket = TcpStream::connect(address).await?;
         socket.set_nodelay(true)?;
         let Some(tls) = &self.tls else {
             return Ok(Box::new(socket));
@@ -946,57 +953,6 @@ fn escape(bytes: &[u8], out: &mut Vec<u8>) {
             b'\\' => out.extend_from_slice(br"\\"),
             byte => out.push(byte),
         }
-    }
-}
-
-pub(super) fn tls_connector() -> Result<TlsConnector, DbError> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
-        .with_safe_default_protocol_versions()
-        .map_err(|error| DbError::Internal(error.to_string()))?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(AnyCertificate(provider)))
-        .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
-}
-
-/// Like the other engines, and libpq's `prefer` and `require`: encrypt, but
-/// accept any certificate, since most installations have a self-signed one.
-#[derive(Debug)]
-struct AnyCertificate(Arc<rustls::crypto::CryptoProvider>);
-
-impl rustls::client::danger::ServerCertVerifier for AnyCertificate {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
     }
 }
 

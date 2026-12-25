@@ -9,6 +9,7 @@ mod postgres;
 mod sqlite;
 mod sqlserver;
 mod ssh;
+mod tls;
 
 use std::sync::Arc;
 
@@ -114,20 +115,26 @@ pub async fn connect_with_access(
     read_only: bool,
 ) -> Result<Arc<dyn DatabaseDriver>, DbError> {
     let Some((ssh, host, port)) = config.ssh() else {
-        return connect_direct(config, read_only).await;
+        return connect_direct(config, read_only, None)
+            .await
+            .map_err(tls::explain);
     };
     let tunnel = Tunnel::open(ssh, host, port).await?;
-    let local = config.direct_to("127.0.0.1", tunnel.local_port());
     Ok(Arc::new(ssh::TunneledDriver {
-        inner: connect_direct(&local, read_only).await?,
+        inner: connect_direct(config, read_only, Some(tunnel.local_port()))
+            .await
+            .map_err(tls::explain)?,
         label: format!("{} via {}", config.label(), ssh.host),
         tunnel,
     }))
 }
 
+/// With `tunnel`, a server is reached at that local port. It keeps its own host
+/// name, which is the one its certificate must have.
 async fn connect_direct(
     config: &ConnectionConfig,
     read_only: bool,
+    tunnel: Option<u16>,
 ) -> Result<Arc<dyn DatabaseDriver>, DbError> {
     match config {
         ConnectionConfig::DuckDb { path } => {
@@ -137,19 +144,19 @@ async fn connect_direct(
             Ok(Arc::new(SqliteDriver::open_with_access(path, read_only).await?))
         }
         ConnectionConfig::MySql(config) => Ok(Arc::new(
-            MySqlDriver::connect_with_access(config, read_only).await?,
+            MySqlDriver::connect_with_access(config, read_only, tunnel).await?,
         )),
         ConnectionConfig::SqlServer(config) => Ok(Arc::new(
-            SqlServerDriver::connect_with_access(config, read_only).await?,
+            SqlServerDriver::connect_with_access(config, read_only, tunnel).await?,
         )),
         ConnectionConfig::ClickHouse(config) => Ok(Arc::new(
-            ClickHouseDriver::connect_with_access(config, read_only).await?,
+            ClickHouseDriver::connect_with_access(config, read_only, tunnel).await?,
         )),
         ConnectionConfig::Oracle(config) => Ok(Arc::new(
-            OracleDriver::connect_with_access(config, read_only).await?,
+            OracleDriver::connect_with_access(config, read_only, tunnel).await?,
         )),
         ConnectionConfig::Postgres(config) => Ok(Arc::new(
-            PostgresDriver::connect_with_access(config, read_only).await?,
+            PostgresDriver::connect_with_access(config, read_only, tunnel).await?,
         )),
     }
 }

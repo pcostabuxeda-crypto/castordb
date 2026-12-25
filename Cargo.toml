@@ -20,10 +20,11 @@ async-trait = "0.1"
 
 # Database access: no default features, so no `any`, `macros` or `migrate`.
 duckdb = { version = "1.20001.0", features = ["bundled", "parquet", "json"] }
-# `sqlite` builds SQLite from source (bundled); TLS uses rustls + ring (no OpenSSL, no CMake).
+# `sqlite` builds SQLite from source (bundled); TLS uses rustls + ring (no OpenSSL, no CMake)
+# and trusts the certificates of the operating system, like tiberius.
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
-    "tls-rustls-ring",
+    "tls-rustls-ring-native-roots",
     "sqlite",
     "postgres",
     "mysql",
@@ -37,6 +38,7 @@ oracledb = "=26.0.0-beta.7"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
+rustls-native-certs = "0.8"
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 # SSH tunnels. `ring` instead of the default aws-lc-rs keeps CMake and NASM out of the build.
 russh = { version = "0.66", default-features = false, features = [
@@ -79,6 +81,7 @@ keyring = "4.2"
 ring = "0.17"
 
 # Tests
+rcgen = "0.14"
 tempfile = "3"
 # Reads exported .xlsx files back in tests; the version rust_xlsxwriter builds.
 zip = { version = "9", default-features = false, features = ["deflate"] }
