@@ -169,6 +169,7 @@ pub struct ImportWizard {
     new_name: String,
     new_columns: Vec<NewColumn>,
     table: Option<TableRef>,
+    driver: Option<DriverKind>,
     columns: Columns,
     mappings: Vec<Mapping>,
     phase: Phase,
@@ -187,6 +188,7 @@ impl ImportWizard {
             new_name: String::new(),
             new_columns: Vec::new(),
             table: None,
+            driver: None,
             columns: Columns::NotChosen,
             mappings: Vec::new(),
             phase: Phase::Editing,
@@ -304,7 +306,7 @@ impl ImportWizard {
                     if kind == Some(ColumnType::Text) {
                         mapping.kind = ColumnType::Text;
                     } else if source.index.is_some() {
-                        mapping.kind = ColumnType::for_sql_type(&mapping.column.data_type);
+                        mapping.kind = ColumnType::for_sql_type(self.driver, &mapping.column.data_type);
                     }
                 }
             }
@@ -342,10 +344,16 @@ impl ImportWizard {
     }
 
     /// Columns of the chosen existing table, once loaded.
-    pub fn columns_loaded(&mut self, table: &TableRef, columns: Result<&[ColumnInfo], &str>) {
+    pub fn columns_loaded(
+        &mut self,
+        driver: Option<DriverKind>,
+        table: &TableRef,
+        columns: Result<&[ColumnInfo], &str>,
+    ) {
         if self.table.as_ref() != Some(table) {
             return;
         }
+        self.driver = driver;
         match columns {
             Ok(columns) => {
                 self.mappings = columns
@@ -353,7 +361,7 @@ impl ImportWizard {
                     .map(|column| Mapping {
                         column: column.clone(),
                         source: None,
-                        kind: ColumnType::for_sql_type(&column.data_type),
+                        kind: ColumnType::for_sql_type(driver, &column.data_type),
                     })
                     .collect();
                 self.columns = Columns::Loaded;
@@ -1317,7 +1325,7 @@ mod tests {
             column("full_name", "text"),
             column("note", "text"),
         ];
-        wizard.columns_loaded(&table, Ok(&columns));
+        wizard.columns_loaded(None, &table, Ok(&columns));
         let plan = wizard.plan().expect("plan");
         assert!(!plan.create);
         assert_eq!(

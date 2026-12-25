@@ -35,6 +35,7 @@ pub(crate) struct Writer<W> {
     started: bool,
     /// Rows and bytes in the open statement.
     open: (usize, usize),
+    max_rows: usize,
 }
 
 impl<W: Write> Writer<W> {
@@ -49,6 +50,12 @@ impl<W: Write> Writer<W> {
             target: (table, names),
             started: false,
             open: (0, 0),
+            // Before version 23, Oracle takes one row per statement.
+            max_rows: if into.kind == DriverKind::Oracle {
+                1
+            } else {
+                MAX_ROWS
+            },
         }
     }
 
@@ -57,6 +64,10 @@ impl<W: Write> Writer<W> {
             if !self.started {
                 self.started = true;
                 self.identity("ON")?;
+                if self.kind == DriverKind::Oracle {
+                    // Other tools read dates and decimals the way their computer writes them.
+                    writeln!(self.out, "{};", crate::driver::oracle::SESSION)?;
+                }
             }
             let values = row
                 .iter()
@@ -66,7 +77,7 @@ impl<W: Write> Writer<W> {
             let (count, bytes) = self.open;
             let separator = if count == 0 {
                 self.head.as_str()
-            } else if count == MAX_ROWS || bytes + values.len() > MAX_BYTES {
+            } else if count == self.max_rows || bytes + values.len() > MAX_BYTES {
                 self.open = (0, 0);
                 self.out.write_all(b";\n")?;
                 self.head.as_str()
@@ -111,7 +122,10 @@ impl<W: Write> Writer<W> {
 fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
     match value {
         // Easier to read than the escaped forms, and safe in every dialect and mode.
-        Value::Text(text) if kind != DriverKind::SqlServer && !text.contains(['\\', '\0']) => {
+        Value::Text(text)
+            if !matches!(kind, DriverKind::SqlServer | DriverKind::Oracle)
+                && !text.contains(['\\', '\0']) =>
+        {
             Ok(format!("'{}'", text.replace('\'', "''")))
         }
         Value::Float(number) if !number.is_finite() => non_finite(kind, *number),
@@ -131,6 +145,11 @@ fn non_finite(kind: DriverKind, number: f64) -> Result<String, DbError> {
         DriverKind::Sqlite if !number.is_nan() => text.replace("Infinity", "9e999"),
         // SQLite itself stores NaN as NULL.
         DriverKind::Sqlite => "NULL".into(),
+        DriverKind::Oracle => format!(
+            "{}BINARY_DOUBLE_{}",
+            if number < 0.0 { "-" } else { "" },
+            if number.is_nan() { "NAN" } else { "INFINITY" }
+        ),
         DriverKind::MySql | DriverKind::SqlServer => {
             return Err(DbError::Edit(
                 "MySQL and SQL Server cannot store NaN or infinite numbers.",
@@ -187,6 +206,10 @@ mod tests {
             (
                 DriverKind::ClickHouse,
                 r"NULL, true, 0.5, 'O''Neil', 'a\\b', unhex('cafe')",
+            ),
+            (
+                DriverKind::Oracle,
+                r"NULL, 1, 0.5d, 'O''Neil', 'a\b', HEXTORAW('cafe')",
             ),
         ] {
             let values: Vec<_> = row.iter().map(|value| encode(kind, value).unwrap()).collect();

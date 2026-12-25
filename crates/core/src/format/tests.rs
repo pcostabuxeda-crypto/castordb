@@ -272,3 +272,12 @@ fn fragments_and_blank_input() {
         "SELECT\n  1 -- one\nFROM\n  t\n"
     );
 }
+
+#[test]
+fn oracle_blocks_and_quotes_survive() {
+    check(
+        "begin x := 2**3; end;\n/\nselect q'[it's; -- fine]' from dual where a ^= 1/2",
+        upper(),
+        "BEGIN x := 2 ** 3;\n\nEND;\n/\n\nSELECT\n  q'[it's; -- fine]'\nFROM\n  dual\nWHERE\n  a ^= 1 / 2",
+    );
+}

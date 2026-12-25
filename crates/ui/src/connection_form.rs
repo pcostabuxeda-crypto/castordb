@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use castordb_core::{
-    ClickHouseConfig, ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SslMode,
+    ClickHouseConfig, ConnectionConfig, DriverKind, MySqlConfig, OracleConfig, PostgresConfig,
+    SqlServerConfig, SslMode,
 };
 use iced::widget::{button, checkbox, column, pick_list, row, text, text_input, TextInput};
 use iced::{Element, Fill};
@@ -180,6 +181,20 @@ impl ConnectionForm {
         }
     }
 
+    /// A form filled from an Oracle configuration (e.g. a command-line URL).
+    pub fn from_oracle(config: OracleConfig) -> Self {
+        Self {
+            kind: DriverKind::Oracle,
+            host: config.host,
+            port: config.port.to_string(),
+            database: config.database,
+            user: config.user,
+            password: config.password.unwrap_or_default(),
+            ssl_mode: config.ssl_mode,
+            ..Self::default()
+        }
+    }
+
     pub fn from_profile(profile: &Profile) -> Self {
         let mut form = Self {
             profile_id: Some(profile.id.clone()),
@@ -226,6 +241,15 @@ impl ConnectionForm {
                 ssl_mode,
                 ca_file,
                 ssh,
+            }
+            | Target::Oracle {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+                ca_file,
+                ssh,
             } => {
                 form.host = host.clone();
                 form.port = port.to_string();
@@ -265,11 +289,12 @@ impl ConnectionForm {
             FormMessage::Color(value) => self.safety.color = value,
             FormMessage::Kind(kind) => {
                 // Swap the other server's defaults, but keep anything typed.
-                // Port, user and database; MySQL and SQL Server have no default database.
+                // Port, user and database; MySQL, SQL Server and Oracle have no default database.
                 let defaults = |kind| match kind {
                     DriverKind::MySql => Some((MySqlConfig::DEFAULT_PORT, "root", "")),
                     DriverKind::SqlServer => Some((SqlServerConfig::DEFAULT_PORT, "sa", "")),
                     DriverKind::ClickHouse => Some((ClickHouseConfig::DEFAULT_PORT, "default", "default")),
+                    DriverKind::Oracle => Some((OracleConfig::DEFAULT_PORT, "system", "")),
                     DriverKind::Postgres => Some((PostgresConfig::default().port, "postgres", "postgres")),
                     DriverKind::Sqlite | DriverKind::DuckDb => None,
                 };
@@ -349,13 +374,25 @@ impl ConnectionForm {
     }
 
     /// Fills the server fields from a pasted `postgres://`, `mysql://`,
-    /// `mariadb://`, `sqlserver://`, `mssql://`, `clickhouse://` or `ch://` URL.
+    /// `mariadb://`, `sqlserver://`, `mssql://`, `clickhouse://`, `ch://` or `oracle://` URL.
     fn apply_url(&mut self) -> String {
         let url = self.url.trim();
         let parsed = if url.starts_with("clickhouse://") || url.starts_with("ch://") {
             ClickHouseConfig::from_url(url).map(|c| {
                 (
                     DriverKind::ClickHouse,
+                    c.host,
+                    c.port,
+                    c.database,
+                    c.user,
+                    c.password,
+                    (c.ssl_mode, c.ca_file),
+                )
+            })
+        } else if url.starts_with("oracle://") || url.starts_with("oracledb://") {
+            OracleConfig::from_url(url).map(|c| {
+                (
+                    DriverKind::Oracle,
                     c.host,
                     c.port,
                     c.database,
@@ -555,6 +592,25 @@ impl ConnectionForm {
                     ssh: self.ssh_tunnel()?,
                 })
             }
+            DriverKind::Oracle => {
+                let host = self.host.trim();
+                if host.is_empty() {
+                    return Err(String::from("Host is required"));
+                }
+                let service = self.database.trim();
+                if service.is_empty() {
+                    return Err(String::from("Service name is required for Oracle"));
+                }
+                Ok(Target::Oracle {
+                    host: host.to_owned(),
+                    port: self.port()?,
+                    database: service.to_owned(),
+                    user: non_empty_or(&self.user, "system"),
+                    ssl_mode: self.ssl_mode,
+                    ca_file: self.ca_file(),
+                    ssh: self.ssh_tunnel()?,
+                })
+            }
         }
     }
 
@@ -639,7 +695,8 @@ impl ConnectionForm {
                 option(DriverKind::SqlServer, "SQL Server"),
                 option(DriverKind::ClickHouse, "ClickHouse")
             ]
-            .spacing(4)
+            .spacing(4),
+            option(DriverKind::Oracle, "Oracle")
         ]
         .spacing(4);
         let target: Element<'_, Message> = match self.kind {
@@ -680,11 +737,16 @@ impl ConnectionForm {
                 ]
                 .spacing(4),
             ),
-            DriverKind::Postgres | DriverKind::MySql | DriverKind::SqlServer | DriverKind::ClickHouse => {
+            DriverKind::Postgres
+            | DriverKind::MySql
+            | DriverKind::SqlServer
+            | DriverKind::ClickHouse
+            | DriverKind::Oracle => {
                 let (port, database, user, url) = match self.kind {
                     DriverKind::MySql => ("3306", "database", "root", "mysql://host/db"),
                     DriverKind::SqlServer => ("1433", "master", "sa", "sqlserver://host/db"),
                     DriverKind::ClickHouse => ("8123", "default", "default", "clickhouse://host/db"),
+                    DriverKind::Oracle => ("1521", "ORCLPDB1", "system", "oracle://host/service"),
                     _ => ("5432", "postgres", "postgres", "postgres://host/db"),
                 };
                 let remember = checkbox(self.save_password)
@@ -704,7 +766,14 @@ impl ConnectionForm {
                     ]
                     .spacing(6),
                     row![
-                        field("Database", input(database, &self.database, FormMessage::Database)),
+                        field(
+                            if self.kind == DriverKind::Oracle {
+                                "Service name"
+                            } else {
+                                "Database"
+                            },
+                            input(database, &self.database, FormMessage::Database)
+                        ),
                         field("User", input(user, &self.user, FormMessage::User)),
                     ]
                     .spacing(6),

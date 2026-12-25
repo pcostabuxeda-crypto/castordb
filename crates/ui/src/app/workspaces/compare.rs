@@ -368,9 +368,11 @@ fn label(kind: Kind) -> &'static str {
 /// Keeps the account and server address out of shared reports.
 fn database(s: &Source) -> Option<&str> {
     match s.kind {
-        DriverKind::Postgres | DriverKind::MySql | DriverKind::SqlServer | DriverKind::ClickHouse => {
-            s.label.rsplit_once('/').map(|(_, database)| database)
-        }
+        DriverKind::Postgres
+        | DriverKind::MySql
+        | DriverKind::SqlServer
+        | DriverKind::ClickHouse
+        | DriverKind::Oracle => s.label.rsplit_once('/').map(|(_, database)| database),
         DriverKind::Sqlite | DriverKind::DuckDb => Some(s.label.as_str()),
     }
 }

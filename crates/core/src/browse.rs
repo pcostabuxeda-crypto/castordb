@@ -104,6 +104,8 @@ impl Browse {
                 DriverKind::ClickHouse => {
                     return format!("positionCaseInsensitiveUTF8(toString({field}), {value}) > 0")
                 }
+                // Every type but LONG and XMLTYPE converts to CLOB, also long text.
+                DriverKind::Oracle => return format!("INSTR(LOWER(TO_CLOB({field})), LOWER({value})) > 0"),
                 DriverKind::SqlServer => {
                     return format!("CHARINDEX(lower({value}), lower(CAST({field} AS NVARCHAR(MAX)))) > 0")
                 }
@@ -169,7 +171,7 @@ pub(crate) fn literal(kind: DriverKind, input: &str) -> Result<String, &'static 
             "CONVERT(X'{}' USING utf8mb4)",
             &crate::types::hex(input.as_bytes())[2..]
         ),
-        DriverKind::Sqlite | DriverKind::DuckDb => format!("'{quoted}'"),
+        DriverKind::Sqlite | DriverKind::DuckDb | DriverKind::Oracle => format!("'{quoted}'"),
         // In T-SQL a backslash before a line break removes both, so split the text there.
         DriverKind::SqlServer if quoted.contains("\\\n") || quoted.contains("\\\r\n") => format!(
             "(CAST(N'' AS nvarchar(max)) + N'{}')",
@@ -260,6 +262,10 @@ ORDER BY "a""bc" ASC"#
             (
                 DriverKind::ClickHouse,
                 r#""id" = 7 AND "co""de" = 'a''\\b' AND "raw" = unhex('ff')"#,
+            ),
+            (
+                DriverKind::Oracle,
+                r#""id" = 7 AND "co""de" = 'a''\b' AND "raw" = HEXTORAW('ff')"#,
             ),
         ] {
             let sql = view.sql(&table, kind, &[]).unwrap().replace("\n  AND ", " AND ");

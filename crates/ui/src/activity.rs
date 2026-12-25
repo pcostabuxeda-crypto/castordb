@@ -106,6 +106,9 @@ impl View {
             DriverKind::SqlServer => {
                 "Updated every 2 seconds. SQL Server asks for the VIEW SERVER STATE permission."
             }
+            DriverKind::Oracle => {
+                "Updated every 2 seconds. Oracle asks for SELECT_CATALOG_ROLE, and for ALTER SYSTEM to stop a query."
+            }
             _ => {
                 "Updated every 2 seconds. Without permission to see other users, the server lists \
                  only your own queries."

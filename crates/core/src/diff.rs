@@ -347,11 +347,7 @@ mod tests {
             Family::Time,
         );
         same(text("03:04:05.000+02"), text("03:04:05+02"), Family::Time);
-        same(
-            text("2026-01-02 00:00:00.000"),
-            text("2026-01-02"),
-            Family::Time,
-        );
+        same(text("2026-01-02 00:00:00.000"), text("2026-01-02"), Family::Time);
         same(text("AB-1"), text("ab-1"), Family::Uuid);
         assert_ne!(
             canonical(&text("1.50"), Family::Other),

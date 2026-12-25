@@ -17,6 +17,10 @@ pub enum DbError {
     #[error("{0}")]
     ClickHouse(String),
 
+    /// An Oracle error, with the server's own message when it sent one.
+    #[error("{0}")]
+    Oracle(String),
+
     #[error("database file not found: {}", .0.display())]
     FileNotFound(PathBuf),
 
