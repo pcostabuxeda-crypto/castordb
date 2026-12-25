@@ -93,6 +93,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Choosing a server after SQLite or DuckDB in the connection form fills in the port, user
+  and SSL mode of that server. It used to keep PostgreSQL's, such as port 5432 for MySQL.
 - DuckDB lists, structs and maps show quotes around text that needs them, such as
   `['a,b', c]`, so one text with a comma no longer looks like two.
 - Editing a SQL Server cell no longer drops a backslash at the end of a line together
