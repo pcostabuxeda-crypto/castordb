@@ -142,9 +142,9 @@ fn non_finite(kind: DriverKind, number: f64) -> Result<String, DbError> {
     Ok(match kind {
         DriverKind::Postgres | DriverKind::DuckDb => format!("'{text}'"),
         DriverKind::ClickHouse => text.replace("Infinity", "inf").replace("NaN", "nan"),
-        DriverKind::Sqlite if !number.is_nan() => text.replace("Infinity", "9e999"),
+        kind if kind.is_sqlite() && !number.is_nan() => text.replace("Infinity", "9e999"),
         // SQLite itself stores NaN as NULL.
-        DriverKind::Sqlite => "NULL".into(),
+        DriverKind::Sqlite | DriverKind::LibSql => "NULL".into(),
         DriverKind::Oracle => format!(
             "{}BINARY_DOUBLE_{}",
             if number < 0.0 { "-" } else { "" },

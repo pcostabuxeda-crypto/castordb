@@ -1,3 +1,5 @@
+pub(super) mod catalog;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,8 +16,8 @@ use crate::config::DriverKind;
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::query::{self, QueryCursor, QueryOptions, RowCodec};
-use crate::structure::{self, Item, Structure};
-use crate::types::{quote_identifier, ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
+use crate::structure::Structure;
+use crate::types::{quote_identifier, ColumnInfo, Row, TableInfo, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
 const MAX_CONNECTIONS: u32 = 8;
@@ -96,207 +98,32 @@ impl DatabaseDriver for SqliteDriver {
     }
 
     async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {
-        let rows = sqlx::query(
-            "SELECT name, type FROM sqlite_master \
-             WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
-             ORDER BY name COLLATE NOCASE",
-        )
-        .fetch_all(&self.pool)
-        .await?;
-
-        rows.iter()
-            .map(|row| {
-                let name: String = row.try_get_unchecked(0)?;
-                let kind: String = row.try_get_unchecked(1)?;
-                Ok(TableInfo {
-                    table: TableRef { schema: None, name },
-                    kind: if kind == "view" {
-                        TableKind::View
-                    } else {
-                        TableKind::Table
-                    },
-                })
-            })
-            .collect()
+        let mut conn = self.pool.acquire().await?;
+        Ok(catalog::tables(&rows(&mut conn, catalog::TABLES, None).await?))
     }
 
     async fn list_columns(&self, table: &TableRef) -> Result<Vec<ColumnInfo>, DbError> {
-        let rows =
-            sqlx::query(r#"SELECT name, type, "notnull", pk FROM pragma_table_xinfo(?1) WHERE hidden != 1"#)
-                .bind(&table.name)
-                .fetch_all(&self.pool)
-                .await?;
-
-        rows.iter()
-            .map(|row| {
-                let not_null: i64 = row.try_get_unchecked(2)?;
-                let pk_position: i64 = row.try_get_unchecked(3)?;
-                Ok(ColumnInfo {
-                    name: row.try_get_unchecked(0)?,
-                    data_type: row.try_get_unchecked(1)?,
-                    nullable: not_null == 0,
-                    primary_key: pk_position > 0,
-                })
-            })
-            .collect()
+        let mut conn = self.pool.acquire().await?;
+        let found = rows(&mut conn, catalog::COLUMNS, Some(&table.name)).await?;
+        Ok(found.iter().map(|row| catalog::column(row, 0)).collect())
     }
 
     async fn schema(&self) -> Result<crate::schema::Schema, DbError> {
-        let mut builder = crate::schema::Builder::new(self.kind());
-        let table = |name| TableRef { schema: None, name };
         let mut tx = self.pool.begin().await?;
-        let columns = sqlx::query(
-            r#"
-            SELECT t.name, c.name, c.type, c."notnull", c.pk
-            FROM main.sqlite_master t CROSS JOIN pragma_table_xinfo(t.name, 'main') c
-            WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_*' AND c.hidden != 1
-            ORDER BY t.name COLLATE NOCASE, c.cid"#,
-        )
-        .fetch_all(&mut *tx)
-        .await?;
-        for row in columns {
-            builder.column(
-                table(row.try_get_unchecked(0)?),
-                ColumnInfo {
-                    name: row.try_get_unchecked(1)?,
-                    data_type: row.try_get_unchecked(2)?,
-                    nullable: row.try_get_unchecked::<i64, _>(3)? == 0,
-                    primary_key: row.try_get_unchecked::<i64, _>(4)? > 0,
-                },
-            );
-        }
-        // REFERENCES parent without a column list uses the parent's PK order.
-        let links = sqlx::query(
-            r#"
-            SELECT t.name, f."from", f."table", COALESCE(f."to", (
-                SELECT p.name FROM pragma_table_info(f."table", 'main') p
-                WHERE p.pk = f.seq + 1)), f.id
-            FROM main.sqlite_master t CROSS JOIN pragma_foreign_key_list(t.name, 'main') f
-            WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_*'
-            ORDER BY t.name, f.id, f.seq"#,
-        )
-        .fetch_all(&mut *tx)
-        .await?;
+        let columns = rows(&mut tx, catalog::ALL_COLUMNS, None).await?;
+        let links = rows(&mut tx, catalog::LINKS, None).await?;
         tx.commit().await?;
-        for row in links {
-            builder.link(
-                row.try_get_unchecked::<i64, _>(4)?.to_string(),
-                table(row.try_get_unchecked(0)?),
-                row.try_get_unchecked(1)?,
-                table(row.try_get_unchecked(2)?),
-                // Without a matching key column the pair, and so its key, is dropped.
-                row.try_get_unchecked::<Option<String>, _>(3)?.unwrap_or_default(),
-            );
-        }
-        Ok(builder.finish())
+        Ok(catalog::schema(self.kind(), &columns, &links))
     }
 
     async fn structure(&self, table: &TableRef) -> Result<Structure, DbError> {
-        let mut out = Structure::default();
         let mut tx = self.pool.begin().await?;
-        let objects = sqlx::query(
-            "SELECT type, name, COALESCE(sql, '') FROM main.sqlite_master
-             WHERE tbl_name = ?1 COLLATE NOCASE
-             ORDER BY type NOT IN ('table', 'view'), type, name",
-        )
-        .bind(&table.name)
-        .fetch_all(&mut *tx)
-        .await?;
-        if objects.is_empty() {
-            return Err(structure::missing(table));
+        let mut found = Vec::new();
+        for sql in catalog::STRUCTURE {
+            found.push(rows(&mut tx, sql, Some(&table.name)).await?);
         }
-        for row in &objects {
-            let kind: String = row.try_get_unchecked(0)?;
-            let sql: String = row.try_get_unchecked(2)?;
-            out.push_sql(&sql);
-            if kind == "trigger" {
-                let name: String = row.try_get_unchecked(1)?;
-                out.triggers.push(Item {
-                    detail: structure::trigger_event(&sql, &name),
-                    name,
-                });
-            }
-        }
-        let primary: Vec<String> =
-            sqlx::query_scalar("SELECT name FROM pragma_table_xinfo(?1, 'main') WHERE pk > 0 ORDER BY pk")
-                .bind(&table.name)
-                .fetch_all(&mut *tx)
-                .await?;
-        if !primary.is_empty() {
-            out.keys.push(Item {
-                name: String::new(),
-                detail: format!("PRIMARY KEY {}", structure::list(&primary)),
-            });
-        }
-        let indexes = sqlx::query(
-            r#"SELECT l.name, l."unique", l.origin, l.partial,
-                      COALESCE(x.name, 'expression') || CASE x."desc" WHEN 1 THEN ' DESC' ELSE '' END
-               FROM pragma_index_list(?1, 'main') l CROSS JOIN pragma_index_xinfo(l.name, 'main') x
-               WHERE x.key = 1 AND l.origin != 'pk' ORDER BY l.name, x.seqno"#,
-        )
-        .bind(&table.name)
-        .fetch_all(&mut *tx)
-        .await?;
-        let indexes = indexes
-            .iter()
-            .map(|row| Ok((row.try_get_unchecked::<String, _>(0)?, row)))
-            .collect::<Result<Vec<_>, sqlx::Error>>()?;
-        for (name, rows) in structure::group(indexes) {
-            let columns = rows
-                .iter()
-                .map(|row| row.try_get_unchecked(4))
-                .collect::<Result<Vec<String>, _>>()?;
-            let unique = rows[0].try_get_unchecked::<i64, _>(1)? != 0;
-            let mut detail = structure::list(&columns);
-            if unique {
-                detail = format!("UNIQUE {detail}");
-            }
-            if rows[0].try_get_unchecked::<i64, _>(3)? != 0 {
-                detail.push_str(" partial");
-            }
-            // SQLite names the index of a UNIQUE constraint itself.
-            if rows[0].try_get_unchecked::<String, _>(2)? == "u" {
-                out.keys.push(Item {
-                    name: String::new(),
-                    detail,
-                });
-            } else {
-                out.indexes.push(Item { name, detail });
-            }
-        }
-        let links = sqlx::query(
-            r#"SELECT CAST(id AS TEXT), "from", "table", "to", on_update, on_delete
-               FROM pragma_foreign_key_list(?1, 'main') ORDER BY id DESC, seq"#,
-        )
-        .bind(&table.name)
-        .fetch_all(&mut *tx)
-        .await?;
         tx.commit().await?;
-        let links = links
-            .iter()
-            .map(|row| Ok((row.try_get_unchecked::<String, _>(0)?, row)))
-            .collect::<Result<Vec<_>, sqlx::Error>>()?;
-        for (_, rows) in structure::group(links) {
-            let columns = rows
-                .iter()
-                .map(|row| row.try_get_unchecked(1))
-                .collect::<Result<Vec<String>, _>>()?;
-            let references = rows
-                .iter()
-                .filter_map(|row| row.try_get_unchecked::<Option<String>, _>(3).transpose())
-                .collect::<Result<Vec<_>, _>>()?;
-            out.keys.push(Item {
-                name: String::new(),
-                detail: structure::foreign_key(
-                    &columns,
-                    &rows[0].try_get_unchecked::<String, _>(2)?,
-                    &references,
-                    &rows[0].try_get_unchecked::<String, _>(4)?,
-                    &rows[0].try_get_unchecked::<String, _>(5)?,
-                ),
-            });
-        }
-        Ok(out)
+        catalog::structure(table, &found)
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
@@ -373,6 +200,19 @@ impl DatabaseDriver for SqliteDriver {
     async fn close(&self) {
         self.pool.close().await;
     }
+}
+
+/// Runs one of the queries of [`catalog`], with the name of a table as `?1`.
+async fn rows(
+    conn: &mut SqliteConnection,
+    sql: &'static str,
+    table: Option<&str>,
+) -> Result<Vec<Row>, DbError> {
+    let mut query = sqlx::query(sql);
+    if let Some(table) = table {
+        query = query.bind(table);
+    }
+    query.fetch_all(conn).await?.iter().map(decode_row).collect()
 }
 
 /// One prepared `INSERT` per row: SQLite is fast inside a transaction and
