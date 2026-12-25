@@ -332,33 +332,34 @@ impl ConnectionForm {
             FormMessage::Kind(kind) => {
                 // Swap the other server's defaults, but keep anything typed.
                 // Port, user and database; MySQL, SQL Server and Oracle have no default database.
+                // A file has none of them: its form holds the PostgreSQL ones it started with.
                 let defaults = |kind| match kind {
-                    DriverKind::MySql => Some((MySqlConfig::DEFAULT_PORT, "root", "")),
-                    DriverKind::SqlServer => Some((SqlServerConfig::DEFAULT_PORT, "sa", "")),
-                    DriverKind::ClickHouse => Some((ClickHouseConfig::DEFAULT_PORT, "default", "default")),
-                    DriverKind::Oracle => Some((OracleConfig::DEFAULT_PORT, "system", "")),
-                    DriverKind::LibSql => Some((LibSqlConfig::DEFAULT_PORT, "", "")),
-                    DriverKind::Postgres => Some((PostgresConfig::default().port, "postgres", "postgres")),
-                    DriverKind::Sqlite | DriverKind::DuckDb => None,
+                    DriverKind::MySql => (MySqlConfig::DEFAULT_PORT, "root", ""),
+                    DriverKind::SqlServer => (SqlServerConfig::DEFAULT_PORT, "sa", ""),
+                    DriverKind::ClickHouse => (ClickHouseConfig::DEFAULT_PORT, "default", "default"),
+                    DriverKind::Oracle => (OracleConfig::DEFAULT_PORT, "system", ""),
+                    DriverKind::LibSql => (LibSqlConfig::DEFAULT_PORT, "", ""),
+                    DriverKind::Postgres | DriverKind::Sqlite | DriverKind::DuckDb => {
+                        (PostgresConfig::default().port, "postgres", "postgres")
+                    }
                 };
-                if let (Some(old), Some(new)) = (defaults(self.kind), defaults(kind)) {
-                    if self.port == old.0.to_string() {
-                        self.port = new.0.to_string();
-                    }
-                    if self.user == old.1 {
-                        self.user = new.1.into();
-                    }
-                    if self.database == old.2 {
-                        self.database = new.2.into();
-                    }
-                    // A token on its way to the internet needs a checked certificate.
-                    let ssl = |kind| match kind {
-                        DriverKind::LibSql => LibSqlConfig::default().ssl_mode,
-                        _ => SslMode::default(),
-                    };
-                    if self.ssl_mode == ssl(self.kind) {
-                        self.ssl_mode = ssl(kind);
-                    }
+                let (old, new) = (defaults(self.kind), defaults(kind));
+                if self.port == old.0.to_string() {
+                    self.port = new.0.to_string();
+                }
+                if self.user == old.1 {
+                    self.user = new.1.into();
+                }
+                if self.database == old.2 {
+                    self.database = new.2.into();
+                }
+                // A token on its way to the internet needs a checked certificate.
+                let ssl = |kind| match kind {
+                    DriverKind::LibSql => LibSqlConfig::default().ssl_mode,
+                    _ => SslMode::default(),
+                };
+                if self.ssl_mode == ssl(self.kind) {
+                    self.ssl_mode = ssl(kind);
                 }
                 if self.kind != kind && matches!(kind, DriverKind::Sqlite | DriverKind::DuckDb) {
                     self.local_path.clear();
@@ -1155,6 +1156,48 @@ fn non_empty_or(value: &str, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_picked_after_a_file_gets_its_own_defaults() {
+        let shown = |form: &ConnectionForm| {
+            (
+                form.port.clone(),
+                form.user.clone(),
+                form.database.clone(),
+                form.ssl_mode,
+            )
+        };
+        for file in [DriverKind::Sqlite, DriverKind::DuckDb] {
+            let mut form = ConnectionForm::default();
+            form.update(FormMessage::Kind(file));
+            form.update(FormMessage::Kind(DriverKind::LibSql));
+            let libsql = LibSqlConfig::default();
+            assert_eq!(
+                shown(&form),
+                (
+                    libsql.port.to_string(),
+                    String::new(),
+                    String::new(),
+                    libsql.ssl_mode
+                )
+            );
+            form.update(FormMessage::Kind(file));
+            form.update(FormMessage::Kind(DriverKind::MySql));
+            assert_eq!(
+                shown(&form),
+                ("3306".into(), "root".into(), String::new(), SslMode::default())
+            );
+            // What was typed stays.
+            form.update(FormMessage::Port("4000".into()));
+            form.update(FormMessage::User("ana".into()));
+            form.update(FormMessage::Kind(file));
+            form.update(FormMessage::Kind(DriverKind::Postgres));
+            assert_eq!(
+                shown(&form),
+                ("4000".into(), "ana".into(), "postgres".into(), SslMode::default())
+            );
+        }
+    }
 
     #[test]
     fn port_accepts_only_digits() {
