@@ -15,23 +15,35 @@ fn capture(app: &App, renderer: &mut Renderer, name: &str) -> Result<()> {
     draw(app.view(), renderer, name)
 }
 
-fn draw<M>(mut view: Element<'_, M>, renderer: &mut Renderer, name: &str) -> Result<()> {
+fn draw<M>(view: Element<'_, M>, renderer: &mut Renderer, name: &str) -> Result<()> {
+    draw_scrolled(view, renderer, name, 0.0)
+}
+
+/// Draws the view after turning the wheel down over its center.
+fn draw_scrolled<M>(mut view: Element<'_, M>, renderer: &mut Renderer, name: &str, down: f32) -> Result<()> {
     let size = Size::new(1280.0, 820.0);
     let bounds = Rectangle::with_size(size);
     let mut tree = Tree::new(view.as_widget());
     let root = view.as_widget_mut();
     let node = root.layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, size));
+    let wheel = iced::Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -down },
+    });
     // Iced resolves the enabled state of buttons on the redraw event.
-    root.update(
-        &mut tree,
-        &iced::Event::Window(window::Event::RedrawRequested(iced::time::Instant::now())),
-        Layout::new(&node),
-        mouse::Cursor::Unavailable,
-        renderer,
-        &mut clipboard::Null,
-        &mut Shell::new(&mut Vec::new()),
-        &bounds,
-    );
+    let redraw = iced::Event::Window(window::Event::RedrawRequested(iced::time::Instant::now()));
+    let center = mouse::Cursor::Available(bounds.center());
+    for (event, cursor) in [(wheel, center), (redraw, mouse::Cursor::Unavailable)] {
+        root.update(
+            &mut tree,
+            &event,
+            Layout::new(&node),
+            cursor,
+            renderer,
+            &mut clipboard::Null,
+            &mut Shell::new(&mut Vec::new()),
+            &bounds,
+        );
+    }
     renderer.reset(bounds);
     root.draw(
         &tree,
@@ -1681,7 +1693,7 @@ async fn render_session() -> Result<()> {
         .ok_or("Missing headless renderer")?;
     let (mut app, _) = App::with_startup(None);
     app.session_enabled = Some(true);
-    capture(&app, &mut renderer, "session")
+    draw_scrolled(app.view(), &mut renderer, "session", 1000.0)
 }
 
 #[tokio::test]
