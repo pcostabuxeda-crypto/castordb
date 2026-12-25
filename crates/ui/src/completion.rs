@@ -348,7 +348,7 @@ impl Menu {
                 Some(DriverKind::SqlServer) => SQL_SERVER,
                 Some(DriverKind::ClickHouse) => CLICKHOUSE,
                 Some(DriverKind::Oracle) => ORACLE,
-                Some(DriverKind::Sqlite) => SQLITE,
+                Some(DriverKind::Sqlite | DriverKind::LibSql) => SQLITE,
                 Some(DriverKind::DuckDb) => DUCKDB,
                 None => &[],
             };

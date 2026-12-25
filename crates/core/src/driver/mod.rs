@@ -3,6 +3,8 @@
 
 mod clickhouse;
 mod duckdb;
+mod http;
+mod libsql;
 mod mysql;
 pub(crate) mod oracle;
 mod postgres;
@@ -19,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use clickhouse::ClickHouseDriver;
 pub use duckdb::DuckDbDriver;
+pub use libsql::LibSqlDriver;
 pub use mysql::MySqlDriver;
 pub use oracle::OracleDriver;
 pub use postgres::PostgresDriver;
@@ -169,6 +172,9 @@ async fn connect_direct(
         )),
         ConnectionConfig::Oracle(config) => Ok(Arc::new(
             OracleDriver::connect_with_access(config, read_only, tunnel).await?,
+        )),
+        ConnectionConfig::LibSql(config) => Ok(Arc::new(
+            LibSqlDriver::connect_with_access(config, read_only, tunnel).await?,
         )),
         ConnectionConfig::Postgres(config) => Ok(Arc::new(
             PostgresDriver::connect_with_access(config, read_only, tunnel).await?,

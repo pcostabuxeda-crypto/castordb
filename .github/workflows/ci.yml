@@ -211,6 +211,27 @@ jobs:
       - *server-cache
       - run: cargo test -p castordb-core --test oracle --locked
 
+  libsql:
+    name: libSQL
+    runs-on: ubuntu-latest
+    services:
+      libsql:
+        image: ghcr.io/tursodatabase/libsql-server:latest
+        ports:
+          - 8080:8080
+        options: >-
+          --health-cmd "bash -c '</dev/tcp/127.0.0.1/8080'"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      CASTORDB_LIBSQL_URL: http://127.0.0.1:8080
+    steps:
+      - *checkout
+      - uses: dtolnay/rust-toolchain@stable
+      - *server-cache
+      - run: cargo test -p castordb-core --test libsql --locked
+
   msrv:
     name: MSRV (Rust 1.94)
     runs-on: ubuntu-latest

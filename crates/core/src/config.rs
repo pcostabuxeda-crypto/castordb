@@ -16,6 +16,15 @@ pub enum DriverKind {
     SqlServer,
     ClickHouse,
     Oracle,
+    /// A server with SQLite's SQL, such as a Turso database.
+    LibSql,
+}
+
+impl DriverKind {
+    /// Do its SQL and its catalog follow SQLite's rules?
+    pub fn is_sqlite(self) -> bool {
+        matches!(self, Self::Sqlite | Self::LibSql)
+    }
 }
 
 impl fmt::Display for DriverKind {
@@ -28,6 +37,7 @@ impl fmt::Display for DriverKind {
             Self::SqlServer => "SQL Server",
             Self::ClickHouse => "ClickHouse",
             Self::Oracle => "Oracle",
+            Self::LibSql => "libSQL",
         })
     }
 }
@@ -49,6 +59,7 @@ pub enum ConnectionConfig {
     SqlServer(SqlServerConfig),
     ClickHouse(ClickHouseConfig),
     Oracle(OracleConfig),
+    LibSql(LibSqlConfig),
 }
 
 impl ConnectionConfig {
@@ -61,6 +72,7 @@ impl ConnectionConfig {
             Self::SqlServer(_) => DriverKind::SqlServer,
             Self::ClickHouse(_) => DriverKind::ClickHouse,
             Self::Oracle(_) => DriverKind::Oracle,
+            Self::LibSql(_) => DriverKind::LibSql,
         }
     }
 
@@ -72,6 +84,7 @@ impl ConnectionConfig {
             Self::SqlServer(c) => (&c.ssh, &c.host, c.port),
             Self::ClickHouse(c) => (&c.ssh, &c.host, c.port),
             Self::Oracle(c) => (&c.ssh, &c.host, c.port),
+            Self::LibSql(c) => (&c.ssh, &c.host, c.port),
             Self::Sqlite { .. } | Self::DuckDb { .. } => return None,
         };
         ssh.as_ref().map(|ssh| (ssh, host.as_str(), port))
@@ -86,6 +99,7 @@ impl ConnectionConfig {
             Self::SqlServer(c) => c.label(),
             Self::ClickHouse(c) => c.label(),
             Self::Oracle(c) => c.label(),
+            Self::LibSql(c) => c.label(),
         }
     }
 }
@@ -601,6 +615,102 @@ impl OracleConfig {
     }
 }
 
+/// A libSQL server: a Turso database or `sqld`. The address is the whole target,
+/// and a token takes the place of the user and password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LibSqlConfig {
+    pub host: String,
+    pub port: u16,
+    pub token: Option<String>,
+    /// Checks the certificate unless told otherwise, like Turso's own clients.
+    pub ssl_mode: SslMode,
+    /// PEM file with the CA to trust besides the system's, for [`SslMode::VerifyFull`].
+    pub ca_file: Option<PathBuf>,
+    pub ssh: Option<SshConfig>,
+}
+
+impl Default for LibSqlConfig {
+    fn default() -> Self {
+        Self {
+            host: "localhost".into(),
+            port: Self::DEFAULT_PORT,
+            token: None,
+            ssl_mode: SslMode::VerifyFull,
+            ca_file: None,
+            ssh: None,
+        }
+    }
+}
+
+impl LibSqlConfig {
+    pub const DEFAULT_PORT: u16 = 443;
+
+    /// Parses `libsql://host?authToken=...`, or the `https://` and `http://`
+    /// addresses of the same server.
+    pub fn from_url(input: &str) -> Result<Self, DbError> {
+        let error = |text: &str| Err(DbError::InvalidConfig(text.into()));
+        let invalid = "Enter a libSQL URL such as libsql://database-org.turso.io?authToken=TOKEN";
+        let Ok(url) = Url::parse(input.trim()) else {
+            return error(invalid);
+        };
+        let (default_port, ssl_mode) = match url.scheme() {
+            "libsql" | "https" => (Self::DEFAULT_PORT, SslMode::VerifyFull),
+            "http" => (80, SslMode::Disable),
+            _ => return error(invalid),
+        };
+        let host = url.host_str().unwrap_or_default();
+        if host.is_empty() || !matches!(url.path(), "" | "/") || url.port() == Some(0) {
+            return error(invalid);
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return error("libSQL uses a token instead of a user and password. Add it as ?authToken=TOKEN");
+        }
+        let mut config = Self {
+            host: host.trim_start_matches('[').trim_end_matches(']').into(),
+            port: url.port().unwrap_or(default_port),
+            ssl_mode,
+            ..Self::default()
+        };
+        for (key, value) in url.query_pairs() {
+            match (key.to_ascii_lowercase().as_str(), &*value) {
+                ("authtoken", _) => config.token = Some(value.into_owned()),
+                ("tls", "0") => config.ssl_mode = SslMode::Disable,
+                ("tls", "1") => {}
+                ("sslmode", "disable") => config.ssl_mode = SslMode::Disable,
+                ("sslmode", "prefer") => config.ssl_mode = SslMode::Prefer,
+                ("sslmode", "require") => config.ssl_mode = SslMode::Require,
+                ("sslmode", "verify-ca" | "verify-full") => config.ssl_mode = SslMode::VerifyFull,
+                ("sslrootcert", _) => config.ca_file = root_cert(&value),
+                _ => {
+                    return error(
+                        "Unsupported libSQL URL option. Only authToken, tls, sslmode and sslrootcert are supported.",
+                    )
+                }
+            }
+        }
+        config.ssl_mode = with_root_cert(config.ssl_mode, &config.ca_file);
+        Ok(config)
+    }
+
+    pub fn label(&self) -> String {
+        match self.port {
+            Self::DEFAULT_PORT => self.host.clone(),
+            port => format!("{}:{port}", self.host),
+        }
+    }
+}
+
+impl fmt::Debug for LibSqlConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LibSqlConfig")
+            .field("target", &self.label())
+            .field("ssl_mode", &self.ssl_mode)
+            .field("ca_file", &self.ca_file)
+            .field("ssh", &self.ssh)
+            .finish_non_exhaustive()
+    }
+}
+
 impl fmt::Debug for OracleConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OracleConfig")
@@ -708,6 +818,42 @@ mod tests {
     }
 
     #[test]
+    fn parses_libsql_urls() {
+        let parse = |url: &str| LibSqlConfig::from_url(url).map(|c| (c.host, c.port, c.token, c.ssl_mode));
+        let token = Some("s3cret".to_owned());
+        for (url, expected) in [
+            (
+                "libsql://shop-acme.turso.io?authToken=s3cret",
+                ("shop-acme.turso.io", 443, token.clone(), SslMode::VerifyFull),
+            ),
+            ("https://db.local/", ("db.local", 443, None, SslMode::VerifyFull)),
+            (
+                "http://127.0.0.1:8080",
+                ("127.0.0.1", 8080, None, SslMode::Disable),
+            ),
+            (
+                "libsql://localhost:8080?tls=0&authToken=s3cret",
+                ("localhost", 8080, token, SslMode::Disable),
+            ),
+        ] {
+            let (host, port, token, mode) = expected;
+            assert_eq!(parse(url).unwrap(), (host.into(), port, token, mode), "{url}");
+        }
+        let config = LibSqlConfig::from_url("libsql://h?authToken=s3cret").unwrap();
+        assert!(!format!("{config:?} {}", config.label()).contains("s3cret"));
+        for url in [
+            "libsql://",
+            "libsql://h/db",
+            "wss://h",
+            "libsql://u:s3cret@h",
+            "libsql://h?s3cret=1",
+        ] {
+            let error = parse(url).unwrap_err().to_string();
+            assert!(!error.contains("s3cret"), "{error}");
+        }
+    }
+
+    #[test]
     fn urls_ask_for_certificate_checks() {
         for (query, mode, file) in [
             ("sslmode=verify-full", SslMode::VerifyFull, None),
@@ -739,6 +885,8 @@ mod tests {
             );
             let ora = OracleConfig::from_url(&format!("oracle://h/db?{query}")).unwrap();
             assert_eq!((ora.ssl_mode, &ora.ca_file), (mode, &file), "{query}");
+            let lib = LibSqlConfig::from_url(&format!("libsql://h?{query}")).unwrap();
+            assert_eq!((lib.ssl_mode, &lib.ca_file), (mode, &file), "{query}");
         }
     }
 

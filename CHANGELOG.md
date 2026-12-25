@@ -42,6 +42,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   CSV files. A script is one transaction, and a line with only `/` ends a PL/SQL block.
 - The core API adds `DriverKind::Oracle`, `OracleConfig`, `OracleDriver` and
   `params::statement_at`.
+- Connect to Turso databases and other libSQL servers with a `libsql://` URL and an auth
+  token, over TLS with a checked certificate or through an SSH tunnel. Browse, filter,
+  edit and export tables, run scripts with triggers and transactions, cancel queries, see
+  plans, structure and diagrams, compare schemas and import CSV files.
+- The core API adds `DriverKind::LibSql`, `DriverKind::is_sqlite`, `LibSqlConfig` and
+  `LibSqlDriver`.
 - Passwords without quotes after `IDENTIFIED BY` are left out of the query history.
 - Light theme. Choose **Dark**, **Light** or **System** on the home page or in the
   command palette. The change applies at once, and charts and diagrams are exported

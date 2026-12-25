@@ -373,7 +373,7 @@ fn database(s: &Source) -> Option<&str> {
         | DriverKind::SqlServer
         | DriverKind::ClickHouse
         | DriverKind::Oracle => s.label.rsplit_once('/').map(|(_, database)| database),
-        DriverKind::Sqlite | DriverKind::DuckDb => Some(s.label.as_str()),
+        DriverKind::Sqlite | DriverKind::DuckDb | DriverKind::LibSql => Some(s.label.as_str()),
     }
 }
 

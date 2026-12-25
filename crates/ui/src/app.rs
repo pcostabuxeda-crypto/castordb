@@ -25,8 +25,8 @@ use castordb_core::export::Output;
 use castordb_core::sample::SAMPLE_FILE_NAME;
 use castordb_core::schema::{Reference, Schema};
 use castordb_core::{
-    ClickHouseConfig, ColumnMeta, InsertInto, MySqlConfig, OracleConfig, PostgresConfig, SqlServerConfig,
-    TableRef,
+    ClickHouseConfig, ColumnMeta, InsertInto, LibSqlConfig, MySqlConfig, OracleConfig, PostgresConfig,
+    SqlServerConfig, TableRef,
 };
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
@@ -82,6 +82,7 @@ pub enum Message {
     NewSqlServer,
     NewClickHouse,
     NewOracle,
+    NewLibSql,
     Home,
     ToggleSidebar,
     SetSession(bool),
@@ -270,8 +271,8 @@ enum Keys {
 
 /// A database given on the command line: `castordb file.db` or
 /// `castordb postgres://user@host/db`, `castordb mysql://user@host/db`,
-/// `castordb sqlserver://user@host/db`, `castordb clickhouse://user@host/db` or
-/// `castordb oracle://user@host/service`.
+/// `castordb sqlserver://user@host/db`, `castordb clickhouse://user@host/db`,
+/// `castordb oracle://user@host/service` or `castordb libsql://host`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Startup {
     Local(PathBuf),
@@ -280,6 +281,7 @@ pub enum Startup {
     SqlServer(SqlServerConfig),
     ClickHouse(ClickHouseConfig),
     Oracle(OracleConfig),
+    LibSql(LibSqlConfig),
 }
 
 impl Startup {
@@ -304,6 +306,10 @@ impl Startup {
         } else if text.starts_with("oracle://") || text.starts_with("oracledb://") {
             OracleConfig::from_url(&text)
                 .map(Self::Oracle)
+                .map_err(|error| error.to_string())
+        } else if text.starts_with("libsql://") {
+            LibSqlConfig::from_url(&text)
+                .map(Self::LibSql)
                 .map_err(|error| error.to_string())
         } else {
             Ok(Self::Local(PathBuf::from(argument)))
@@ -534,6 +540,7 @@ impl App {
                     | Message::NewSqlServer
                     | Message::NewClickHouse
                     | Message::NewOracle
+                    | Message::NewLibSql
                     | Message::OpenSample
                     | Message::FileDropped(_)
                     | Message::FilePicked(_)
@@ -779,6 +786,10 @@ impl App {
                         self.form = ConnectionForm::from_oracle(config);
                         self.connect()
                     }
+                    Some(Startup::LibSql(config)) => {
+                        self.form = ConnectionForm::from_libsql(config);
+                        self.connect()
+                    }
                     None => Task::none(),
                 }
             }
@@ -901,7 +912,8 @@ impl App {
             | Message::NewMySql
             | Message::NewSqlServer
             | Message::NewClickHouse
-            | Message::NewOracle => {
+            | Message::NewOracle
+            | Message::NewLibSql => {
                 self.sidebar_open = true;
                 self.form_open = true;
                 self.form = match message {
@@ -909,6 +921,7 @@ impl App {
                     Message::NewSqlServer => ConnectionForm::from_sql_server(SqlServerConfig::default()),
                     Message::NewClickHouse => ConnectionForm::from_clickhouse(ClickHouseConfig::default()),
                     Message::NewOracle => ConnectionForm::from_oracle(OracleConfig::default()),
+                    Message::NewLibSql => ConnectionForm::from_libsql(LibSqlConfig::default()),
                     _ => ConnectionForm::from_postgres(PostgresConfig::default()),
                 };
                 self.pending_delete = None;
@@ -4427,6 +4440,10 @@ mod startup_tests {
             panic!("expected an Oracle target");
         };
         assert_eq!((config.port, config.database.as_str()), (1521, "ORCLPDB1"));
+        let Ok(Startup::LibSql(config)) = Startup::parse(OsStr::new("libsql://shop.turso.io")) else {
+            panic!("expected a libSQL target");
+        };
+        assert_eq!((config.port, config.host.as_str()), (443, "shop.turso.io"));
     }
 
     #[test]
@@ -4466,6 +4483,20 @@ mod startup_tests {
             panic!("expected an Oracle config");
         };
         assert_eq!((config.port, config.database.as_str()), (1521, "ORCLPDB1"));
+        let mut form = ConnectionForm::from_mysql(MySqlConfig::default());
+        form.update(FormMessage::Kind(DriverKind::LibSql));
+        assert_eq!((form.port.as_str(), form.ssl_mode), ("443", SslMode::VerifyFull));
+        form.update(FormMessage::Kind(DriverKind::MySql));
+        assert_eq!((form.port.as_str(), form.ssl_mode), ("3306", SslMode::Prefer));
+        assert_eq!(form.user, "root");
+        form.update(FormMessage::PastedUrl(
+            "https://shop.turso.io?authToken=s3cret".into(),
+        ));
+        assert!(form.url.is_empty());
+        let Ok(ConnectionConfig::LibSql(config)) = form.to_config(None, None) else {
+            panic!("expected a libSQL config");
+        };
+        assert_eq!((config.port, config.token.as_deref()), (443, Some("s3cret")));
     }
 
     #[test]

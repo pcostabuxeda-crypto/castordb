@@ -107,7 +107,7 @@ impl Builder {
     }
 
     fn key(&self, mut table: TableRef, mut name: String) -> (TableRef, String) {
-        if matches!(self.kind, DriverKind::Sqlite | DriverKind::DuckDb) {
+        if self.kind.is_sqlite() || self.kind == DriverKind::DuckDb {
             table.name.make_ascii_lowercase();
             name.make_ascii_lowercase();
         }

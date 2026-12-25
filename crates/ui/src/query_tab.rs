@@ -55,6 +55,7 @@ impl ExportChoice {
         Self::Insert(DriverKind::SqlServer),
         Self::Insert(DriverKind::ClickHouse),
         Self::Insert(DriverKind::Oracle),
+        Self::Insert(DriverKind::LibSql),
     ];
 
     pub fn extension(self) -> &'static str {

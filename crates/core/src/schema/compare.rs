@@ -149,7 +149,7 @@ fn index(schema: &Schema, kind: DriverKind, sqlite: bool, mixed: bool) -> BTreeM
         let dbo = kind == DriverKind::SqlServer && table.schema.as_deref() == Some("dbo");
         let duck_main = kind == DriverKind::DuckDb && table.schema.as_deref() == Some("main");
         if matches!(kind, DriverKind::MySql | DriverKind::ClickHouse)
-            || (mixed && (kind == DriverKind::Sqlite || duck_main || dbo))
+            || (mixed && (kind.is_sqlite() || duck_main || dbo))
         {
             format!("public.{}", identifier(&table.name))
         } else {
@@ -213,8 +213,8 @@ fn pairs<'a, T>(
 /// public. Preserve
 /// PostgreSQL identifier case and compare the engines' actual type names.
 pub fn compare(before: (&Schema, DriverKind), after: (&Schema, DriverKind)) -> Vec<Difference> {
-    let mixed = before.1 != after.1;
-    let sqlite = !mixed && before.1 == DriverKind::Sqlite;
+    let sqlite = before.1.is_sqlite() && after.1.is_sqlite();
+    let mixed = !sqlite && before.1 != after.1;
     let left = index(before.0, before.1, sqlite, mixed);
     let right = index(after.0, after.1, sqlite, mixed);
     let mut changes = Vec::new();

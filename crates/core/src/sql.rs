@@ -26,7 +26,7 @@ pub(crate) fn single_statement(kind: DriverKind, sql: &str) -> Result<&str, DbEr
             "Remove nested block comments from SQLite queries.".into(),
         ));
     }
-    let ranges = if kind == DriverKind::Oracle {
+    let ranges = if matches!(kind, DriverKind::Oracle | DriverKind::LibSql) {
         crate::params::statements(kind, sql)
     } else {
         split_statements(sql)
@@ -67,7 +67,7 @@ pub(crate) fn read_only_statement(kind: DriverKind, sql: &str) -> Result<&str, D
         // Oracle runs the PL/SQL functions of `WITH FUNCTION`.
         "WITH" if kind == DriverKind::Oracle && crate::params::is_pl_sql(statement) => Err(DbError::ReadOnly),
         "SELECT" | "WITH" | "VALUES" => Ok(statement),
-        "SHOW" | "TABLE" if kind != DriverKind::Sqlite => Ok(statement),
+        "SHOW" | "TABLE" if !kind.is_sqlite() => Ok(statement),
         _ => Err(DbError::ReadOnly),
     }
 }
