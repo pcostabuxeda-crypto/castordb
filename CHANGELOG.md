@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Compare the rows of two tables from different connections, even in different
+  engines. Choose **Compare**, then **Rows**, to count the equal, added, removed and
+  changed rows and see the old and new values. The **Compare schemas** button is now
+  called **Compare**.
+- The core API adds the `diff` module and `Request::Stream`.
 - Copy rows as `INSERT` statements with **Copy selection as** or **Copy row as**, and
   export a whole result as a `.sql` file for any of the supported engines. Exported
   files hold up to 500 rows per statement and handle SQL Server `IDENTITY` columns.

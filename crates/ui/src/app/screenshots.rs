@@ -887,31 +887,20 @@ ORDER BY orders DESC;",
     capture(&app, &mut renderer, "find")
 }
 
-#[tokio::test]
-#[ignore = "generates a workspace image in target/readme"]
-async fn render_comparison() -> Result<()> {
-    use castordb_core::{schema::compare::compare, DriverKind::Sqlite};
+/// Opens the comparison of two sample stores, with both schemas loaded.
+async fn comparison(
+    folder: &std::path::Path,
+    baseline: &str,
+    target: &str,
+) -> Result<(Desktop, Vec<Arc<castordb_core::schema::Schema>>, u64)> {
     use workspaces::{Action as Workspace, Command};
-    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
-        .await
-        .ok_or("Missing headless renderer")?;
-    let temp = tempfile::tempdir()?;
     let mut desktop = Desktop::from_app(App::with_startup(None).0);
     let mut engines = Vec::new();
-    let baseline = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT, phone TEXT);
-        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER, total REAL NOT NULL, paid INTEGER);
-        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER);
-        CREATE TABLE legacy_tags(id INTEGER, tag TEXT);";
-    let target = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT NOT NULL, country TEXT);
-        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id),
-          total NUMERIC NOT NULL, status TEXT NOT NULL);
-        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER NOT NULL);
-        CREATE TABLE shipments(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), carrier TEXT);";
     for (name, sql) in [("store-live.db", baseline), ("store-preview.db", target)] {
         if !engines.is_empty() {
             let _ = desktop.update(Workspace::New);
         }
-        let path = temp.path().join(name);
+        let path = folder.join(name);
         std::fs::File::create(&path)?;
         let app = desktop.active_app();
         let (handle, mut events) = engine::spawn(PAGE_SIZE);
@@ -939,11 +928,80 @@ async fn render_comparison() -> Result<()> {
         schemas.push(schema.clone());
         let _ = desktop.update(Workspace::Scoped(index as u64 + 1, Message::Engine(event)));
     }
+    Ok((desktop, schemas, token))
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_comparison() -> Result<()> {
+    use castordb_core::{schema::compare::compare, DriverKind::Sqlite};
+    use workspaces::{Action as Workspace, Command};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let baseline = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT, phone TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER, total REAL NOT NULL, paid INTEGER);
+        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER);
+        CREATE TABLE legacy_tags(id INTEGER, tag TEXT);";
+    let target = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT NOT NULL, country TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id),
+          total NUMERIC NOT NULL, status TEXT NOT NULL);
+        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER NOT NULL);
+        CREATE TABLE shipments(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), carrier TEXT);";
+    let (mut desktop, schemas, token) = comparison(temp.path(), baseline, target).await?;
     // The headless renderer has no Iced task executor. Deliver the same result explicitly.
     let report = compare((&schemas[0], Sqlite), (&schemas[1], Sqlite));
     assert_eq!(report.len(), 10);
     let _ = desktop.update(Workspace::Compare(Command::Computed(token, Ok(report.into()))));
     draw(desktop.view(), &mut renderer, "compare")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_row_comparison() -> Result<()> {
+    use castordb_core::diff::{self, Side};
+    use castordb_core::DriverKind::Sqlite;
+    use workspaces::compare::data::{Choice, Event as Rows};
+    use workspaces::{Action as Workspace, Command};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let baseline = "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT, price REAL, stock INTEGER);
+        INSERT INTO products WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
+          SELECT i, 'Product ' || i, i * 1.5, i % 40 FROM n;";
+    // UPDATE and DELETE would wait for a confirmation.
+    let target = "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT, price REAL, stock INTEGER);
+        INSERT INTO products VALUES (1201, 'Desk lamp', 34.5, 12), (1202, 'Bookshelf', 89, 4),
+          (8, 'Product 8', 19.95, 8), (21, 'Oak desk', 31.5, 3), (340, 'Product 340', 510, NULL);
+        INSERT INTO products WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
+          SELECT i, 'Product ' || i, i * 1.5, i % 40 FROM n WHERE i NOT IN (8, 21, 77, 340, 902);";
+    let (mut desktop, schemas, _) = comparison(temp.path(), baseline, target).await?;
+    let table = schemas[0].tables[0].table.clone();
+    for event in [Rows::Show(true), Rows::Table(0, Choice(table.clone())), Rows::Run] {
+        let _ = desktop.update(Workspace::Compare(Command::Data(event)));
+    }
+    // The same comparison, because the headless renderer runs no tasks.
+    let mut sides = Vec::new();
+    for name in ["store-live.db", "store-preview.db"] {
+        let (engine, mut events) = engine::spawn(PAGE_SIZE);
+        let path = temp.path().join(name);
+        engine.send(Request::Connect(castordb_core::ConnectionConfig::Sqlite { path }))?;
+        while !matches!(events.recv().await, Some(Event::Connected { .. })) {}
+        sides.push(Side {
+            engine,
+            kind: Sqlite,
+            table: table.clone(),
+            columns: schemas[0].tables[0].columns.clone(),
+        });
+    }
+    let sides = <[Side; 2]>::try_from(sides).map_err(|_| "Expected two sides")?;
+    let report = diff::compare(&sides, &[0], &Default::default()).await?;
+    assert_eq!((report.equal, report.changed, report.only), (1195, 3, [2, 2]));
+    let done = Rows::Done(1, Ok(Arc::new(report)));
+    let _ = desktop.update(Workspace::Compare(Command::Data(done)));
+    draw(desktop.view(), &mut renderer, "compare-rows")
 }
 
 fn query(app: &mut App, sql: &str) {

@@ -1,15 +1,16 @@
-use super::{label, summarize, Action, Command, Comparison, Counts, Difference, Export, Kind, Source, State};
+pub(super) use super::label;
+use super::{data, summarize, Action, Command, Comparison, Counts, Difference, Export, Kind, Source, State};
 use crate::design::{self as ui, Icon};
 use iced::widget::{
     button, column, container, pick_list, row, scrollable, space, text, text_input, Column, Row,
 };
 use iced::{Center, Element, Fill, Length, Padding};
 
-fn cmd(command: Command) -> Action {
+pub(super) fn cmd(command: Command) -> Action {
     Action::Compare(command)
 }
 
-fn color(kind: Kind) -> ui::Tone {
+pub(super) fn color(kind: Kind) -> ui::Tone {
     match kind {
         Kind::Added => ui::ACCENT,
         Kind::Removed => ui::RED,
@@ -17,7 +18,11 @@ fn color(kind: Kind) -> ui::Tone {
     }
 }
 
-fn control(icon: Icon, title: &'static str, action: Command) -> iced::widget::Button<'static, Action> {
+pub(super) fn control(
+    icon: Icon,
+    title: &'static str,
+    action: Command,
+) -> iced::widget::Button<'static, Action> {
     button(
         row![icon.draw(16.0, ui::SOFT), text(title).size(13)]
             .spacing(7)
@@ -28,7 +33,7 @@ fn control(icon: Icon, title: &'static str, action: Command) -> iced::widget::Bu
     .on_press(cmd(action))
 }
 
-fn divider() -> Element<'static, Action> {
+pub(super) fn divider() -> Element<'static, Action> {
     container(space())
         .width(Fill)
         .height(1)
@@ -36,7 +41,7 @@ fn divider() -> Element<'static, Action> {
         .into()
 }
 
-fn info(message: &str, color: ui::Tone) -> Element<'_, Action> {
+pub(super) fn info(message: &str, color: ui::Tone) -> Element<'_, Action> {
     container(text(message).size(15).color(color).center())
         .padding(24)
         .center(Fill)
@@ -51,16 +56,25 @@ impl Comparison {
     }
 
     pub(in super::super) fn view(&self, sources: Vec<Source>) -> Element<'_, Action> {
+        let rows = self.data.shown;
+        let tab = |title: &'static str, shown: bool| {
+            button(text(title).size(13))
+                .style(if rows == shown { ui::selected } else { ui::quiet })
+                .padding([7, 12])
+                .on_press(cmd(Command::Data(data::Event::Show(shown))))
+        };
         let title = row![
             Icon::Columns.draw(21.0, ui::ACCENT),
-            text("Schema comparison").font(ui::BOLD).size(19),
+            text("Compare").font(ui::BOLD).size(19),
+            tab("Schemas", false),
+            tab("Rows", true),
             container(text("Read only").color(ui::ACCENT).size(12))
                 .style(ui::frame(ui::TINT, ui::TINT))
                 .padding([4, 8]),
             space().width(Fill),
             control(Icon::Refresh, "Refresh", Command::Refresh),
-            self.export("Export JSON", Export::Json),
-            self.export("Export Markdown", Export::Markdown),
+            (!rows).then(|| self.export("Export JSON", Export::Json)),
+            (!rows).then(|| self.export("Export Markdown", Export::Markdown)),
             control(Icon::Close, "Close", Command::Close).style(ui::quiet)
         ]
         .spacing(10)
@@ -87,7 +101,7 @@ impl Comparison {
         .spacing(12)
         .align_y(Center);
         let mut top = column![title, direction].spacing(18);
-        if self.pair[0].kind != self.pair[1].kind {
+        if !rows && self.pair[0].kind != self.pair[1].kind {
             top = top.push(
                 text("SQLite and DuckDB main, the MySQL database and SQL Server dbo are matched to PostgreSQL public. Types are compared as declared.")
                     .size(13)
@@ -95,6 +109,7 @@ impl Comparison {
             );
         }
         let body = match &self.state {
+            _ if rows => self.data_view(),
             State::Loading(_) => info("Reading both schemas…", ui::SOFT),
             State::Computing => info("Comparing tables and columns…", ui::SOFT),
             State::Failed(reason) => info(reason, ui::RED),
@@ -104,7 +119,9 @@ impl Comparison {
             ),
             State::Ready(report) => self.results(report),
         };
-        let footer = self.notice.as_deref().unwrap_or(if self.is_filtered() {
+        let footer = self.notice.as_deref().unwrap_or(if rows {
+            "Rows pair up by the columns you choose. Numbers and dates that engines write in different ways count as equal."
+        } else if self.is_filtered() {
             "Export filtered saves every match as Markdown. The other exports include all differences."
         } else {
             "Only visible schema metadata is compared. Export includes all differences."

@@ -655,3 +655,17 @@ async fn insert_export_rebuilds_the_table() -> Result<(), DbError> {
     .await;
     Ok(())
 }
+
+#[tokio::test]
+async fn rows_match_another_engine() {
+    let Some(url) = url() else { return };
+    let types = [
+        "Nullable(Bool)",
+        "Nullable(Decimal(9, 2))",
+        "Nullable(DateTime64(3))",
+        "Nullable(Date)",
+        "Nullable(UUID)",
+        "Nullable(Float64)",
+    ];
+    common::rows_match_another_engine(config(&url, "default"), None, types, "ENGINE = MergeTree").await;
+}

@@ -743,3 +743,10 @@ async fn insert_export_rebuilds_the_table() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn rows_match_another_engine() {
+    let config = PostgresConfig::from_url(&require_pg!()).expect("url");
+    let types = ["BOOLEAN", "NUMERIC", "TIMESTAMP", "DATE", "UUID", "FLOAT8"];
+    common::rows_match_another_engine(ConnectionConfig::Postgres(config), Some("public"), types, "").await;
+}

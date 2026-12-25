@@ -584,3 +584,17 @@ async fn insert_export_rebuilds_the_table() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn rows_match_another_engine() {
+    let config = SqlServerConfig::from_url(&require_mssql!()).expect("url");
+    let types = [
+        "BIT",
+        "DECIMAL(9, 2)",
+        "DATETIME2",
+        "DATE",
+        "UNIQUEIDENTIFIER",
+        "FLOAT",
+    ];
+    common::rows_match_another_engine(ConnectionConfig::SqlServer(config), Some("dbo"), types, "").await;
+}

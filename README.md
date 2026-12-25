@@ -148,6 +148,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   column names and types.
 - **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
   triggers and SQL definition.
+- **[Compare rows](#compare-rows)**. In the next release, find the rows that are missing, extra or
+  changed between two tables, even in different engines.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
   Cancelling stops the row stream and requests server-side cancellation on
@@ -562,7 +564,8 @@ reuse its protections.
 
 ### Compare schemas
 
-Connect two workspaces and choose **Compare schemas** in the top bar. Pick a
+Connect two workspaces and choose **Compare schemas** in the top bar (**Compare** in
+the next release). Pick a
 **Baseline** and a **Target**. Green additions exist only in the target. Red
 removals exist only in the baseline. Orange changes show both definitions.
 Use **Swap** to reverse the comparison and **Refresh** to read both schemas again.
@@ -585,6 +588,29 @@ or removed counts once. When comparing engines, SQLite and DuckDB `main`, the My
 database and SQL Server `dbo` map to PostgreSQL `public` and types keep their native names.
 
 ![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
+
+### Compare rows
+
+In the next release, the comparison also finds the rows that differ between two
+tables. To try it now, build the `develop` branch.
+
+Connect two workspaces, choose **Compare** and open **Rows**. Pick a table on each side;
+the one with the same name is chosen for you. Rows pair up by the primary key. Select
+other columns under **Match rows by** when there is none or the keys differ. They must
+identify a single row. **Compare rows** then counts the equal, added, removed and changed
+rows, and shows the old and new value of each change.
+
+The tables can be in different engines. Columns pair up by name, and those found on
+one side only are listed and skipped. Numbers, dates and UUIDs are equal when only
+their format differs, such as `1.50` and `1.5`.
+
+Nothing is written. Both tables are read in full, so a large table on a busy server
+has a cost; **Stop** cancels both queries. The first 500 rows of each kind are listed,
+and the counts include all. Up to ten million rows can be waiting for their partner at
+once. The two tables are read at the same time but not in one transaction, so rows
+that change meanwhile can appear as differences.
+
+![Changed, removed and added products between the live and preview stores](docs/assets/workspace-compare-rows.png)
 
 ### Schema diagram
 
@@ -763,6 +789,7 @@ crates/
       driver/ssh.rs        SSH tunnels (russh) and the driver that closes them
       query.rs             QueryCursor (paged, cancellable) + generic row pump
       export.rs            streaming CSV, JSON, JSON Lines, Excel, Parquet and INSERT export
+      diff.rs              rows that differ between two tables
       insert.rs            rows as INSERT statements for each engine
       import.rs            CSV sniffing, preview and transactional import
       sample.rs            generated sample SQLite database

@@ -474,3 +474,17 @@ async fn insert_export_rebuilds_the_table() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn rows_match_another_engine() {
+    let config = MySqlConfig::from_url(&require_mysql!()).expect("url");
+    let types = [
+        "BOOLEAN",
+        "DECIMAL(9, 2)",
+        "DATETIME(6)",
+        "DATE",
+        "CHAR(36)",
+        "DOUBLE",
+    ];
+    common::rows_match_another_engine(ConnectionConfig::MySql(config), None, types, "").await;
+}
