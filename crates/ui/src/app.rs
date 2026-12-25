@@ -21,9 +21,12 @@ use std::sync::Arc;
 
 use castordb_core::browse::Browse;
 use castordb_core::engine::{self, EngineHandle, Event, QueryId, Request};
+use castordb_core::export::Output;
 use castordb_core::sample::SAMPLE_FILE_NAME;
 use castordb_core::schema::{Reference, Schema};
-use castordb_core::{ClickHouseConfig, ExportFormat, MySqlConfig, PostgresConfig, SqlServerConfig, TableRef};
+use castordb_core::{
+    ClickHouseConfig, ColumnMeta, InsertInto, MySqlConfig, PostgresConfig, SqlServerConfig, TableRef,
+};
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use iced::keyboard::{self, key::Named, Key};
@@ -41,12 +44,12 @@ use crate::editing::{self, Editing, Effect};
 use crate::editor::{self, RunScope};
 use crate::filters::{Action, Filters};
 use crate::formatting;
-use crate::grid::Selection;
+use crate::grid::{CopyFormat, Selection};
 use crate::history::{self, History, HistoryFile, HistoryStore, Outcome};
 use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWizard};
 use crate::plan::{self, Plan};
 use crate::profiles::{self, Profile, ProfileStore, Secret};
-use crate::query_tab::QueryTab;
+use crate::query_tab::{ExportChoice, QueryTab};
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 use crate::structure;
@@ -177,11 +180,11 @@ pub enum Message {
     CopyCell,
     CopyRowAs(crate::grid::CopyFormat),
     CopySelectionAs(crate::grid::CopyFormat),
-    ExportFormatPicked(ExportFormat),
+    ExportFormatPicked(ExportChoice),
     Export,
     CancelExport,
     /// The chosen file and format, for the query that was shown when export started.
-    ExportPathPicked(QueryId, ExportFormat, Option<PathBuf>),
+    ExportPathPicked(QueryId, ExportChoice, Option<PathBuf>),
 
     Import(ImportAction),
 }
@@ -1281,6 +1284,15 @@ impl App {
                     Task::none()
                 }
             },
+            Message::CopyRowAs(CopyFormat::Insert) => {
+                let grid = &self.tab().grid;
+                let row = grid.selected_row().map(|row| vec![row.clone()]);
+                let row = row.ok_or("Click a cell or a row number, then copy the row");
+                self.copy_insert("Row", row.map(|row| (grid.columns().to_vec(), row)))
+            }
+            Message::CopySelectionAs(CopyFormat::Insert) => {
+                self.copy_insert("Selection", self.tab().grid.selection_rows())
+            }
             Message::CopyRowAs(format) => match self.tab().grid.selected_row_as(format) {
                 Some(value) => {
                     self.notice = Some(format!("Row copied as {format}"));
@@ -1308,7 +1320,11 @@ impl App {
             Message::Export => match self.tab().query {
                 Some(id) => {
                     let format = self.tab().export_format;
-                    Task::perform(pick_export_path(format), move |path| {
+                    let name = match (format, &self.tab().preview_of) {
+                        (ExportChoice::Insert(_), Some(table)) => table.name.clone(),
+                        _ => "results".into(),
+                    };
+                    Task::perform(pick_export_path(format, name), move |path| {
                         Message::ExportPathPicked(id, format, path)
                     })
                 }
@@ -2796,15 +2812,74 @@ impl App {
         }
     }
 
-    fn export(&mut self, id: QueryId, format: ExportFormat, path: PathBuf) {
+    fn copy_insert(
+        &mut self,
+        what: &str,
+        rows: Result<(Vec<ColumnMeta>, Vec<castordb_core::Row>), &'static str>,
+    ) -> Task<Message> {
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            self.notice = Some("Connect to a database to copy rows as INSERT".into());
+            return Task::none();
+        };
+        let table = self.tab().preview_of.clone();
+        let unnamed = table.is_none();
+        let into = InsertInto {
+            kind,
+            table: table.unwrap_or_else(|| TableRef {
+                schema: None,
+                name: "my_table".into(),
+            }),
+        };
+        let result = rows.map_err(String::from).and_then(|(columns, rows)| {
+            into.statements(&columns, &rows)
+                .map_err(|error| error.to_string())
+        });
+        match result {
+            Ok(sql) => {
+                let hint = if unnamed {
+                    ". Replace my_table with your table"
+                } else {
+                    ""
+                };
+                self.notice = Some(format!("{what} copied as INSERT for {kind}{hint}"));
+                iced::clipboard::write(sql)
+            }
+            Err(reason) => {
+                self.notice = Some(reason);
+                Task::none()
+            }
+        }
+    }
+
+    fn export(&mut self, id: QueryId, format: ExportChoice, path: PathBuf) {
+        let connected = match self.connection {
+            ConnectionState::Connected { kind, .. } => Some(kind),
+            _ => None,
+        };
         let Some(tab) = self.tab_of_query(id) else {
             self.notice = Some(String::from("Those results are no longer open"));
             return;
         };
+        let output = match format {
+            ExportChoice::File(format) => format.into(),
+            ExportChoice::Insert(kind) => {
+                // The result of a query has no table: its rows go to one named like the file.
+                let mut table = tab.preview_of.clone().unwrap_or_else(|| TableRef {
+                    schema: None,
+                    name: path
+                        .file_stem()
+                        .map_or("my_table".into(), |name| name.to_string_lossy().into_owned()),
+                });
+                if connected != Some(kind) {
+                    table.schema = None; // Another engine does not have this one's schemas.
+                }
+                Output::Insert(InsertInto { kind, table })
+            }
+        };
         let request = Request::Export {
             id,
             path,
-            format,
+            output,
             columns: Arc::clone(tab.grid.columns()),
             loaded: Arc::clone(tab.grid.rows()),
         };
@@ -3318,11 +3393,11 @@ async fn pick_ssh_key() -> Option<PathBuf> {
     dialog.pick_file().await.map(|file| file.path().to_path_buf())
 }
 
-async fn pick_export_path(format: ExportFormat) -> Option<PathBuf> {
+async fn pick_export_path(format: ExportChoice, name: String) -> Option<PathBuf> {
     let extension = format.extension();
     rfd::AsyncFileDialog::new()
         .set_title(format!("Export results as {format}"))
-        .set_file_name(format!("results.{extension}"))
+        .set_file_name(format!("{name}.{extension}"))
         .add_filter(format.to_string(), &[extension])
         .save_file()
         .await
@@ -3894,6 +3969,51 @@ mod tests {
             app.notice.as_deref(),
             Some("Click a cell or drag over cells, then copy the selection")
         );
+    }
+
+    #[test]
+    fn rows_are_copied_as_insert_for_the_connected_engine() {
+        use castordb_core::{ColumnMeta, DriverKind, Page, Value};
+        let (mut app, _) = App::with_startup(None);
+        let _ = app.update(Message::SelectTab(0));
+        let copy = Message::CopyRowAs(CopyFormat::Insert);
+        let _ = app.update(copy.clone());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Connect to a database to copy rows as INSERT")
+        );
+        app.connection = ConnectionState::Connected {
+            label: "db".into(),
+            kind: DriverKind::MySql,
+        };
+        let _ = app.update(copy.clone());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Click a cell or a row number, then copy the row")
+        );
+        let grid = &mut app.tab_mut().grid;
+        grid.append(Page {
+            columns: vec![ColumnMeta {
+                name: "id".into(),
+                type_name: "INT".into(),
+            }]
+            .into(),
+            rows: vec![vec![Value::Int(1)]],
+            done: true,
+            rows_affected: None,
+        });
+        grid.select(Selection::Row(0));
+        let _ = app.update(copy.clone());
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Row copied as INSERT for MySQL. Replace my_table with your table")
+        );
+        app.tab_mut().preview_of = Some(TableRef {
+            schema: None,
+            name: "orders".into(),
+        });
+        let _ = app.update(copy);
+        assert_eq!(app.notice.as_deref(), Some("Row copied as INSERT for MySQL"));
     }
 
     #[test]

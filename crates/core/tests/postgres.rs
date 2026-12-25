@@ -722,6 +722,29 @@ async fn structure_can_be_run_again() -> Result<(), DbError> {
 }
 
 #[tokio::test]
+async fn insert_export_rebuilds_the_table() {
+    let driver = fixture(&require_pg!(), "castor_insert").await;
+    let columns = "(id BIGINT PRIMARY KEY, \"na\"\"me\" TEXT, score FLOAT8, small REAL, price NUMERIC, raw BYTEA, day DATE, \
+                   at TIMESTAMPTZ, span INTERVAL, flag BOOL, bits BIT(3), doc JSONB, tags TEXT[], who UUID, net INET, range INT4RANGE, \
+                   never DATE, blank BYTEA)";
+    common::inserts_rebuild_a_table(
+        driver.as_ref(),
+        &format!(
+            "CREATE TABLE castor_insert.source {columns}; CREATE TABLE castor_insert.copy {columns};
+             INSERT INTO castor_insert.source VALUES
+               (1, E'O''Neil \\\\ ☕\\n', 0.1, 0.1, 12345.6789, '\\x00ff', '2026-01-02', '2026-01-02 03:04:05.678901+02',
+                '1 day 02:03', true, B'101', '{{\"a\": \"x\\\\y\"}}', ARRAY['a,b', NULL, '\"'],
+                '00000000-0000-0000-0000-000000000001', '10.0.0.1/8', '[1,5)', NULL, NULL),
+               (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+               (-9223372036854775808, '', '-Infinity', '1e30', '1e40', '', 'infinity', '-infinity', '0', false, B'000',
+                '[]', ARRAY[]::TEXT[], NULL, '::1', 'empty', NULL, NULL);"
+        ),
+        TableRef { schema: Some("castor_insert".into()), name: "copy".into() },
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn a_running_query_is_listed_and_stopped() {
     let url = require_pg!();
     let driver = driver(&url).await;

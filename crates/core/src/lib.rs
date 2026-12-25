@@ -12,6 +12,7 @@ pub mod error;
 pub mod export;
 pub mod format;
 pub mod import;
+pub mod insert;
 pub mod params;
 pub mod plan;
 pub mod query;
@@ -28,6 +29,7 @@ pub use config::{
 pub use driver::{connect, DatabaseDriver};
 pub use error::DbError;
 pub use export::ExportFormat;
+pub use insert::InsertInto;
 pub use query::{QueryCursor, QueryOptions};
 pub use types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
 

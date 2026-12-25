@@ -1,5 +1,5 @@
-//! CSV, JSON, JSON Lines, Excel and Parquet export that streams rows to disk
-//! in bounded batches instead of collecting them in RAM.
+//! CSV, JSON, JSON Lines, Excel, Parquet and SQL `INSERT` export that streams
+//! rows to disk in bounded batches instead of collecting them in RAM.
 
 mod parquet;
 mod xlsx;
@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::DbError;
+use crate::insert::{self, InsertInto};
 use crate::query::QueryCursor;
 use crate::types::{ColumnMeta, Row, Value};
 
@@ -59,6 +60,19 @@ impl fmt::Display for ExportFormat {
     }
 }
 
+/// What an export writes: a data file, or `INSERT` statements for a table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Output {
+    File(ExportFormat),
+    Insert(InsertInto),
+}
+
+impl From<ExportFormat> for Output {
+    fn from(format: ExportFormat) -> Self {
+        Self::File(format)
+    }
+}
+
 /// Outcome of a successful export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportSummary {
@@ -74,7 +88,7 @@ pub struct ExportSummary {
 const BATCH_ROWS: usize = 1024;
 
 /// Writes `columns` + `loaded` rows, then every page still pending in
-/// `cursor` (if any), to `path` in `format`. `progress` is called with the
+/// `cursor` (if any), to `path` as `output`. `progress` is called with the
 /// number of rows written so far after each batch.
 ///
 /// File I/O runs on a blocking thread fed through a small channel, so at most
@@ -83,7 +97,7 @@ const BATCH_ROWS: usize = 1024;
 /// (`cancel`, which returns [`DbError::Cancelled`]) leaves `path` untouched.
 pub async fn export(
     path: PathBuf,
-    format: ExportFormat,
+    output: impl Into<Output>,
     columns: Arc<[ColumnMeta]>,
     loaded: Arc<Vec<Row>>,
     cursor: Option<Arc<Mutex<QueryCursor>>>,
@@ -91,12 +105,13 @@ pub async fn export(
     progress: impl Fn(u64) + Send + 'static,
 ) -> Result<ExportSummary, DbError> {
     let (tx, mut rx) = mpsc::channel::<Vec<Row>>(2);
+    let output = output.into();
     let part = partial_path(&path);
     let writer_path = part.clone();
     let writer_cancel = cancel.clone();
 
     let writer = tokio::task::spawn_blocking(move || -> Result<(u64, u64), DbError> {
-        let mut sink = Sink::create(&writer_path, format, &columns)?;
+        let mut sink = Sink::create(&writer_path, output, &columns)?;
         let mut written: u64 = 0;
         let mut write = |rows: &[Row]| -> Result<(), DbError> {
             if writer_cancel.is_cancelled() {
@@ -205,11 +220,18 @@ enum Sink {
     },
     Xlsx(Box<xlsx::Writer>),
     Parquet(Box<parquet::Writer>),
+    Insert(Box<insert::Writer<BufWriter<File>>>),
 }
 
 impl Sink {
-    fn create(path: &Path, format: ExportFormat, columns: &[ColumnMeta]) -> Result<Self, DbError> {
+    fn create(path: &Path, output: Output, columns: &[ColumnMeta]) -> Result<Self, DbError> {
         let mut out = BufWriter::new(File::create(path)?);
+        let format = match output {
+            Output::File(format) => format,
+            Output::Insert(into) => {
+                return Ok(Self::Insert(Box::new(insert::Writer::new(&into, columns, out))))
+            }
+        };
         Ok(match format {
             ExportFormat::Csv => {
                 let mut csv = csv::Writer::from_writer(out);
@@ -263,6 +285,7 @@ impl Sink {
             }
             Self::Xlsx(writer) => writer.rows(rows)?,
             Self::Parquet(writer) => writer.rows(rows)?,
+            Self::Insert(writer) => writer.rows(rows)?,
         }
         Ok(())
     }
@@ -279,6 +302,9 @@ impl Sink {
             }
             Self::Xlsx(writer) => return writer.finish(),
             Self::Parquet(writer) => writer.finish()?,
+            Self::Insert(writer) => {
+                writer.finish()?;
+            }
         }
         Ok(0)
     }
@@ -315,7 +341,7 @@ fn json_keys(columns: &[ColumnMeta]) -> Vec<String> {
 
 /// Column names where repeats (`SELECT a.id, b.id`) get a `_2`, `_3`...
 /// suffix, so no column is lost when a JSON object or Parquet file is read.
-fn unique_names(columns: &[ColumnMeta]) -> Vec<String> {
+pub(crate) fn unique_names(columns: &[ColumnMeta]) -> Vec<String> {
     let mut seen = HashSet::new();
     columns
         .iter()

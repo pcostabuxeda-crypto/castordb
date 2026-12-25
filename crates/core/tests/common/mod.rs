@@ -483,8 +483,62 @@ pub async fn exercise_structure(
     Ok(before)
 }
 
+/// Runs `setup`, which creates `source` with rows and an empty `copy` with the
+/// same columns, exports `source` as `INSERT` statements for `copy` with its
+/// first row "loaded", runs them and expects both tables to be equal.
+pub async fn inserts_rebuild_a_table(driver: &dyn DatabaseDriver, setup: &str, copy: TableRef) {
+    use std::sync::Arc;
+
+    use castordb_core::{export::export, export::Output, InsertInto};
+
+    async fn run(driver: &dyn DatabaseDriver, sql: String) -> Vec<Row> {
+        let mut cursor = driver.execute(sql.clone(), QueryOptions::new(100));
+        let mut rows = Vec::new();
+        while let Some(page) = cursor
+            .next_page()
+            .await
+            .unwrap_or_else(|error| panic!("{error}\n{sql}"))
+        {
+            rows.extend(page.rows);
+        }
+        rows
+    }
+    let kind = driver.kind();
+    run(driver, setup.to_owned()).await;
+    let source = TableRef {
+        name: "source".into(),
+        ..copy.clone()
+    };
+    let select = |table: &TableRef| format!("SELECT * FROM {} ORDER BY id", table.sql_name_for(kind));
+
+    let mut cursor = driver.execute(select(&source), QueryOptions::new(1));
+    let first = cursor.next_page().await.expect("first page").expect("page");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("copy.sql");
+    export(
+        path.clone(),
+        Output::Insert(InsertInto {
+            kind,
+            table: copy.clone(),
+        }),
+        first.columns,
+        Arc::new(first.rows),
+        Some(Arc::new(tokio::sync::Mutex::new(cursor))),
+        Default::default(),
+        |_| {},
+    )
+    .await
+    .expect("export");
+    let script = std::fs::read_to_string(path).expect("read export");
+    run(driver, script.clone()).await;
+    let expected = run(driver, select(&source)).await;
+    assert!(expected.len() > 1);
+    assert_eq!(run(driver, select(&copy)).await, expected, "\n{script}");
+}
+
 /// Starts `slow`, which must run for long and contain `castor_slow`, finds it
 /// in the list of active queries and stops it.
+#[allow(dead_code)] // SQLite and DuckDB have no server to ask.
 pub async fn a_running_query_is_listed_and_stopped(driver: &dyn DatabaseDriver, slow: &str) {
     use castordb_core::{activity, activity::Running, DbError};
     use std::time::{Duration, Instant};

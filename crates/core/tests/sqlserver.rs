@@ -561,6 +561,31 @@ async fn structure_can_be_run_again() -> Result<(), DbError> {
 }
 
 #[tokio::test]
+async fn insert_export_rebuilds_the_table() {
+    let driver = fixture(&require_mssql!(), "castor_insert").await;
+    let columns = "(id INT IDENTITY PRIMARY KEY, [na]]me] NVARCHAR(MAX), score FLOAT, price DECIMAL(20,4), cash MONEY, \
+                   raw VARBINARY(9), day DATE, at DATETIME2, old DATETIME, zone DATETIMEOFFSET, flag BIT, \
+                   who UNIQUEIDENTIFIER, doc XML, never DATE, blank VARBINARY(9), nothing XML)";
+    common::inserts_rebuild_a_table(
+        driver.as_ref(),
+        &format!(
+            "CREATE TABLE dbo.source {columns}; CREATE TABLE dbo.copy {columns};
+             INSERT INTO dbo.source VALUES
+               (N'O''Neil \\' + NCHAR(10) + N'☕ \\' + NCHAR(13) + NCHAR(10) + N'end\\', 0.1, 12345.6789, 1.5, 0x00FF,
+                '2026-01-02', '2026-01-02 03:04:05.6789012', '2026-01-02T03:04:05.997', '2026-01-02 03:04:05 +02:00', 1,
+                '00000000-0000-0000-0000-000000000001', '<a b=\"1\">x</a>', NULL, NULL, NULL),
+               (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+               (N'', 1e300, -1, -2, 0x, '0001-01-01', '0001-01-01', '1753-01-01', '0001-01-01', 0, NULL, '', NULL, NULL, NULL);
+             DELETE FROM dbo.source WHERE id = 1; SET IDENTITY_INSERT dbo.source ON;
+             INSERT INTO dbo.source (id, [na]]me]) VALUES (900, N'after a gap \\' + NCHAR(10) + N'x');
+             SET IDENTITY_INSERT dbo.source OFF;"
+        ),
+        TableRef { schema: Some("dbo".into()), name: "copy".into() },
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn a_running_query_is_listed_and_stopped() {
     let driver = fixture(&require_mssql!(), "castor_activity").await;
     common::a_running_query_is_listed_and_stopped(
