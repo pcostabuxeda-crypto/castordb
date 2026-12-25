@@ -4,8 +4,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CastorDB en 30 segundos — Demo del cliente SQL</title>
-  <meta name="description" content="Mira cómo CastorDB abre una base de datos SQLite de ejemplo con 810.500 filas, da formato al SQL, revisa una consulta DELETE y explora diagramas y gráficos.">
+  <title>CastorDB en 40 segundos — Demo del cliente SQL</title>
+  <meta name="description" content="Mira cómo CastorDB abre una base de datos SQLite de ejemplo, ejecuta una consulta, pasa al tema claro, detiene una consulta bloqueada de PostgreSQL, compara las filas de dos bases de datos y copia filas como INSERT.">
   <link rel="canonical" href="https://www.castordb.dev/es/demo/">
   <link rel="alternate" hreflang="en" href="https://www.castordb.dev/demo/">
   <link rel="alternate" hreflang="es" href="https://www.castordb.dev/es/demo/">
@@ -19,8 +19,8 @@
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <meta property="og:type" content="video.other">
   <meta property="og:site_name" content="CastorDB">
-  <meta property="og:title" content="CastorDB en 30 segundos">
-  <meta property="og:description" content="Mira cómo CastorDB abre una base de datos SQLite de ejemplo con 810.500 filas, da formato al SQL, revisa una consulta DELETE y explora diagramas y gráficos.">
+  <meta property="og:title" content="CastorDB en 40 segundos">
+  <meta property="og:description" content="Mira cómo CastorDB abre una base de datos SQLite de ejemplo, ejecuta una consulta, pasa al tema claro, detiene una consulta bloqueada de PostgreSQL, compara las filas de dos bases de datos y copia filas como INSERT.">
   <meta property="og:url" content="https://www.castordb.dev/es/demo/">
   <meta property="og:image" content="https://www.castordb.dev/assets/castordb-demo-poster.jpg">
   <meta property="og:image:width" content="1280">
@@ -38,11 +38,11 @@
     "@type": "VideoObject",
     "@id": "https://www.castordb.dev/es/demo/#video",
     "mainEntityOfPage": "https://www.castordb.dev/es/demo/",
-    "name": "CastorDB en 30 segundos",
-    "description": "Mira cómo CastorDB abre una base de datos SQLite de ejemplo con 810.500 filas, da formato al SQL, revisa una consulta DELETE y explora diagramas y gráficos.",
+    "name": "CastorDB en 40 segundos",
+    "description": "Mira cómo CastorDB abre una base de datos SQLite de ejemplo, ejecuta una consulta, pasa al tema claro, detiene una consulta bloqueada de PostgreSQL, compara las filas de dos bases de datos y copia filas como INSERT.",
     "thumbnailUrl": "https://www.castordb.dev/assets/castordb-demo-poster.jpg",
-    "uploadDate": "2026-12-20T17:25:55+01:00",
-    "duration": "PT30.4S",
+    "uploadDate": "2026-12-25T18:00:00+01:00",
+    "duration": "PT41S",
     "contentUrl": "https://www.castordb.dev/assets/castordb-demo.mp4",
     "encodingFormat": "video/mp4",
     "inLanguage": "en",
@@ -169,7 +169,7 @@
     </nav>
   </header>
   <main>
-    <h1 id="title">CastorDB en 30 segundos</h1>
+    <h1 id="title">CastorDB en 40 segundos</h1>
     <video id="video" aria-labelledby="title" aria-describedby="description" controls playsinline
            width="1920" height="1080" preload="metadata" poster="/assets/castordb-demo-poster.jpg">
       <source src="/assets/castordb-demo.mp4" type="video/mp4">
@@ -178,20 +178,20 @@
       <a href="/assets/castordb-demo.mp4">Abrir el vídeo MP4</a>
     </video>
     <div class="info">
-      <span>Audio en inglés, subtítulos en español · <time datetime="2026-12-20">20 de diciembre de 2026</time></span>
-      <a href="/assets/castordb-demo.mp4" download>Descargar el vídeo (2,8 MB)</a>
+      <span>Audio en inglés, subtítulos en español · <time datetime="2026-12-25">25 de diciembre de 2026</time></span>
+      <a href="/assets/castordb-demo.mp4" download>Descargar el vídeo (2,5 MB)</a>
     </div>
-    <p id="description" style="margin-top: 1rem">Mira cómo CastorDB abre una base de datos SQLite de ejemplo con 810.500 filas, da formato al SQL, revisa una consulta DELETE y explora diagramas y gráficos.</p>
+    <p id="description" style="margin-top: 1rem">Mira cómo CastorDB abre una base de datos SQLite de ejemplo, ejecuta una consulta, pasa al tema claro, detiene una consulta bloqueada de PostgreSQL, compara las filas de dos bases de datos y copia filas como INSERT.</p>
     <section aria-labelledby="transcript">
       <h2 id="transcript">Transcripción del vídeo</h2>
       <ol>
-        <li><time datetime="PT0S">0:00</time> Me cansé de las apps de bases de datos pesadas, así que hice la mía.</li>
-        <li><time datetime="PT4.2S">0:04</time> CastorDB abre una base de datos de ejemplo con más de 800.000 filas en un clic.</li>
-        <li><time datetime="PT9.9S">0:09</time> Está escrito en Rust puro. Sin Electron. Por eso el desplazamiento siempre va fluido.</li>
-        <li><time datetime="PT14.9S">0:14</time> Pega un SQL desordenado, pulsa Format y queda limpio.</li>
-        <li><time datetime="PT18.6S">0:18</time> Las consultas peligrosas piden confirmación antes de ejecutarse. Se acabaron los accidentes.</li>
-        <li><time datetime="PT22.8S">0:22</time> Los diagramas de esquema y los gráficos vienen incluidos.</li>
-        <li><time datetime="PT25.9S">0:25</time> CastorDB es gratis y de código abierto. Enlace en mi biografía.</li>
+        <li><time datetime="PT0S">0:00</time> CastorDB es una app de bases de datos que se abre en un parpadeo. Aquí tienes 800.000 filas, a un clic.</li>
+        <li><time datetime="PT6.7S">0:06</time> Habla SQLite, DuckDB, Postgres, MySQL, SQL Server, ClickHouse, Oracle y Turso.</li>
+        <li><time datetime="PT14.4S">0:14</time> Escribe una consulta, ejecútala y elige el tema que te guste.</li>
+        <li><time datetime="PT20.5S">0:20</time> ¿Una consulta atascada? Mira qué la bloquea y detenlo.</li>
+        <li><time datetime="PT25.7S">0:25</time> Compara dos tablas, incluso de bases de datos distintas, y verás cada fila que ha cambiado.</li>
+        <li><time datetime="PT30.9S">0:30</time> Después copia las filas como sentencias INSERT.</li>
+        <li><time datetime="PT35.4S">0:35</time> Gratis, de código abierto y hecho en Rust. Consíguelo en castordb.dev.</li>
       </ol>
       <p><a href="/es/#download">Prueba la base de datos de ejemplo en CastorDB</a></p>
     </section>

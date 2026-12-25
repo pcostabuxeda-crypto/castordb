@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CastorDB — Ein Desktop-SQL-Client in Rust</title>
-  <meta name="description" content="Durchsuche SQLite, DuckDB, PostgreSQL, MySQL und SQL Server, führe Abfragen aus und exportiere Ergebnisse unter Windows, macOS und Linux – ohne JVM, Electron oder WebView.">
+  <meta name="description" content="Durchsuche SQLite, DuckDB, PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle und Turso, führe Abfragen aus und exportiere Ergebnisse unter Windows, macOS und Linux – ohne JVM, Electron oder WebView.">
   <link rel="canonical" href="https://www.castordb.dev/de/">
   <link rel="alternate" hreflang="en" href="https://www.castordb.dev/">
   <link rel="alternate" hreflang="es" href="https://www.castordb.dev/es/">
@@ -19,11 +19,11 @@
   <meta property="og:site_name" content="CastorDB">
   <meta property="og:url" content="https://www.castordb.dev/de/">
   <meta property="og:title" content="CastorDB — Ein Desktop-SQL-Client in Rust">
-  <meta property="og:description" content="Durchsuche SQLite, DuckDB, PostgreSQL, MySQL und SQL Server, führe Abfragen aus und exportiere Ergebnisse unter Windows, macOS und Linux – ohne JVM, Electron oder WebView.">
+  <meta property="og:description" content="Durchsuche SQLite, DuckDB, PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle und Turso, führe Abfragen aus und exportiere Ergebnisse unter Windows, macOS und Linux – ohne JVM, Electron oder WebView.">
   <meta property="og:image" content="https://www.castordb.dev/assets/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="CastorDB, ein Desktop-SQL-Client in Rust für SQLite, DuckDB, PostgreSQL, MySQL und SQL Server unter Windows, macOS und Linux">
+  <meta property="og:image:alt" content="CastorDB, ein Desktop-SQL-Client in Rust für SQLite, DuckDB, PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle und Turso unter Windows, macOS und Linux">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -113,13 +113,13 @@
   <img src="/de/readme-banner.svg" width="1200" height="320" alt="CastorDB — Ein Desktop-SQL-Client in Rust"
        class="mx-auto w-full rounded-3xl shadow-xl shadow-brand/10">
   <p class="mx-auto mt-8 max-w-2xl text-lg leading-relaxed sm:text-xl">
-    Durchsuche SQLite, DuckDB, PostgreSQL, MySQL und SQL Server, führe Abfragen aus und exportiere Ergebnisse unter Windows, macOS und Linux – ohne JVM, Electron oder WebView.
+    Durchsuche SQLite, DuckDB, PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle und Turso, führe Abfragen aus und exportiere Ergebnisse unter Windows, macOS und Linux – ohne JVM, Electron oder WebView.
   </p>
   <div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-    <a id="hero-download" href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.5.0"
+    <a id="hero-download" href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.6.0"
        class="inline-flex items-center gap-2 rounded-xl bg-brand px-6 py-3.5 text-lg font-semibold text-white shadow-lg shadow-brand/20 hover:bg-brand-dark">
       <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
-      <span id="hero-label">CastorDB v0.5.0 herunterladen</span>
+      <span id="hero-label">CastorDB v0.6.0 herunterladen</span>
     </a>
     <a href="https://github.com/pcostabuxeda-crypto/castordb"
        class="inline-flex items-center gap-2 rounded-xl border border-line bg-white px-6 py-3.5 text-lg font-semibold hover:border-brand">
@@ -127,32 +127,32 @@
     </a>
   </div>
   <p class="mt-4 text-sm text-ink/70">
-    <span id="hero-note">Kostenlos und Open Source (MIT).</span> <a href="#download" class="font-medium text-brand underline-offset-2 hover:underline">Alle Plattformen</a> · <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.5.0" class="font-medium text-brand underline-offset-2 hover:underline">Versionshinweise</a>
+    <span id="hero-note">Kostenlos und Open Source (MIT).</span> <a href="#download" class="font-medium text-brand underline-offset-2 hover:underline">Alle Plattformen</a> · <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.6.0" class="font-medium text-brand underline-offset-2 hover:underline">Versionshinweise</a>
   </p>
 </section>
 
 <!-- 2b. Demo video -->
 <section id="demo" class="mx-auto max-w-5xl px-4 pb-16 sm:px-6">
   <h2 class="text-center text-3xl font-bold tracking-tight text-brand">CastorDB in Aktion</h2>
-  <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">Öffne die Beispieldatenbank, scrolle durch 810.500 Zeilen, formatiere SQL und fange ein riskantes DELETE ab, bevor es läuft.</p>
+  <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">Öffne die Beispieldatenbank, wechsle das Design, stoppe eine blockierte Abfrage, vergleiche die Zeilen zweier Datenbanken und kopiere sie als INSERT.</p>
   <video class="mt-8 w-full rounded-2xl border border-line shadow-xl shadow-brand/10"
          controls preload="none" playsinline width="1920" height="1080"
          poster="/assets/castordb-demo-poster.jpg"
-         aria-label="30-Sekunden-Demo von CastorDB mit englischem Ton und deutschen Untertiteln">
+         aria-label="40-Sekunden-Demo von CastorDB mit englischem Ton und deutschen Untertiteln">
     <source src="/assets/castordb-demo.mp4" type="video/mp4">
     <track kind="subtitles" src="/de/castordb-demo.vtt" srclang="de" label="Deutsch" default>
       <track kind="captions" src="/assets/castordb-demo.en.vtt" srclang="en" label="English">
-    <a href="/assets/castordb-demo.mp4">CastorDB-Demovideo herunterladen (MP4, 2,8 MB)</a>
+    <a href="/assets/castordb-demo.mp4">CastorDB-Demovideo herunterladen (MP4, 2,5 MB)</a>
   </video>
   <p class="mt-5 text-center">
-    <a class="font-semibold text-brand underline underline-offset-4 hover:text-brand-dark" href="/de/demo/">30-Sekunden-Demo mit Transkript ansehen</a>
+    <a class="font-semibold text-brand underline underline-offset-4 hover:text-brand-dark" href="/de/demo/">40-Sekunden-Demo mit Transkript ansehen</a>
   </p>
 </section>
 
 <!-- 2c. Engines -->
 <section id="engines" class="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
-  <h2 class="text-center text-3xl font-bold tracking-tight text-brand">Fünf Datenbanken, eine kleine App</h2>
-  <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">Abfragen, Pläne, Bearbeiten, Import, Vergleich und Diagramme funktionieren überall gleich. Neu in v0.5.0: DuckDB.</p>
+  <h2 class="text-center text-3xl font-bold tracking-tight text-brand">Acht Datenbanken, eine kleine App</h2>
+  <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">Abfragen, Pläne, Bearbeiten, Import, Vergleich und Diagramme funktionieren überall gleich. Neu in v0.6.0: ClickHouse, Oracle und Turso.</p>
   <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
     <div class="rounded-2xl border border-line bg-white p-5">
       <h3 class="font-semibold">SQLite</h3>
@@ -171,19 +171,19 @@
       <p class="mt-2 text-sm leading-relaxed text-ink/80">SQL Server 2008 oder neuer und Azure SQL Database, mit einer SQL-Server-Anmeldung.</p>
     </div>
     <div class="rounded-2xl border border-line bg-white p-5">
-      <h3 class="font-semibold">DuckDB <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
+      <h3 class="font-semibold">DuckDB</h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">Öffne eine <code>.duckdb</code>-Datei oder eine Sitzung im Arbeitsspeicher und frage lokale Parquet-, CSV- und JSON-Dateien direkt ab.</p>
     </div>
     <div class="rounded-2xl border border-line bg-white p-5">
-      <h3 class="font-semibold">ClickHouse <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+      <h3 class="font-semibold">ClickHouse <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">Verbindung über HTTP oder HTTPS. Tabellenvorschauen sind schreibgeschützt: Ändere Daten per SQL im Editor.</p>
     </div>
     <div class="rounded-2xl border border-line bg-white p-5">
-      <h3 class="font-semibold">Oracle <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+      <h3 class="font-semibold">Oracle <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">Verbindung über den Servicenamen, ohne Oracle-Client. Führt SQL- und PL/SQL-Skripte aus.</p>
     </div>
     <div class="rounded-2xl border border-line bg-white p-5">
-      <h3 class="font-semibold">Turso / libSQL <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+      <h3 class="font-semibold">Turso / libSQL <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">Turso-Datenbanken und eigene libSQL-Server. URL einfügen, Token ergänzen und wie in SQLite arbeiten.</p>
     </div>
   </div>
@@ -194,7 +194,7 @@
   <h2 class="text-center text-3xl font-bold tracking-tight text-brand">Schont deinen Rechner</h2>
   <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">Startzeit, Speicher und Größe auf der Festplatte neben DBeaver und anderen Datenbank-Clients, auf demselben Rechner mit Windows 11.</p>
   <img src="/de/benchmarks.svg" width="880" height="956" loading="lazy"
-       alt="CastorDB startet in 0,11 s mit 12 MiB privatem Speicher und 76 MiB auf der Festplatte; DBeaver braucht 4,44 s, 501 MiB und 197 MiB; Beekeeper Studio, DB Browser for SQLite und HeidiSQL sind ebenfalls aufgeführt"
+       alt="CastorDB startet in 0,12 s mit 12 MiB privatem Speicher und 80 MiB auf der Festplatte; DBeaver braucht 4,44 s, 501 MiB und 197 MiB; Beekeeper Studio, DB Browser for SQLite und HeidiSQL sind ebenfalls aufgeführt"
        class="mx-auto mt-8 w-full max-w-3xl">
   <p class="mx-auto mt-4 max-w-2xl text-center text-sm text-ink/70">CastorDB zeichnet standardmäßig per Software. Für flüssigeres Scrollen auf einem 4K-Bildschirm wähle <strong>Use GPU rendering</strong> in der Befehlspalette und starte die App neu. Dann belegt CastorDB etwa 210 MiB. <a href="https://github.com/pcostabuxeda-crypto/castordb/blob/develop/docs/benchmarks.md" class="font-medium text-brand underline-offset-2 hover:underline">So wurde gemessen</a></p>
   <div class="mx-auto mt-10 max-w-5xl overflow-x-auto rounded-2xl border border-line bg-white">
@@ -213,9 +213,9 @@
       <tbody class="divide-y divide-line">
           <tr><th scope="row" class="px-4 py-3 font-semibold">Lizenz</th><td class="px-4 py-3 font-semibold text-brand">MIT, Open Source</td><td class="px-4 py-3">Apache 2.0, Open Source</td><td class="px-4 py-3">Community Edition GPLv3, kostenpflichtige Editionen</td><td class="px-4 py-3">Proprietär, eingeschränkte kostenlose Version</td><td class="px-4 py-3">Proprietär, für nicht kommerzielle Nutzung kostenlos</td></tr>
           <tr><th scope="row" class="px-4 py-3 font-semibold">Technik</th><td class="px-4 py-3 font-semibold text-brand">Rust, Iced</td><td class="px-4 py-3">Java, Eclipse</td><td class="px-4 py-3">Electron</td><td class="px-4 py-3">Nativ</td><td class="px-4 py-3">Java, IntelliJ-Plattform</td></tr>
-          <tr><th scope="row" class="px-4 py-3 font-semibold">Start</th><td class="px-4 py-3 font-semibold text-brand">0,11 s</td><td class="px-4 py-3">4,44 s</td><td class="px-4 py-3">0,61 s</td><td class="px-4 py-3 text-ink/60">Nicht gemessen</td><td class="px-4 py-3 text-ink/60">Nicht gemessen</td></tr>
+          <tr><th scope="row" class="px-4 py-3 font-semibold">Start</th><td class="px-4 py-3 font-semibold text-brand">0,12 s</td><td class="px-4 py-3">4,44 s</td><td class="px-4 py-3">0,61 s</td><td class="px-4 py-3 text-ink/60">Nicht gemessen</td><td class="px-4 py-3 text-ink/60">Nicht gemessen</td></tr>
           <tr><th scope="row" class="px-4 py-3 font-semibold">Privater Speicher</th><td class="px-4 py-3 font-semibold text-brand">12 MiB</td><td class="px-4 py-3">501 MiB</td><td class="px-4 py-3">1.068 MiB</td><td class="px-4 py-3 text-ink/60">Nicht gemessen</td><td class="px-4 py-3 text-ink/60">Nicht gemessen</td></tr>
-          <tr><th scope="row" class="px-4 py-3 font-semibold">Größe auf Platte</th><td class="px-4 py-3 font-semibold text-brand">76 MiB</td><td class="px-4 py-3">197 MiB</td><td class="px-4 py-3">1.193 MiB</td><td class="px-4 py-3 text-ink/60">Nicht gemessen</td><td class="px-4 py-3 text-ink/60">Nicht gemessen</td></tr>
+          <tr><th scope="row" class="px-4 py-3 font-semibold">Größe auf Platte</th><td class="px-4 py-3 font-semibold text-brand">80 MiB</td><td class="px-4 py-3">197 MiB</td><td class="px-4 py-3">1.193 MiB</td><td class="px-4 py-3 text-ink/60">Nicht gemessen</td><td class="px-4 py-3 text-ink/60">Nicht gemessen</td></tr>
           <tr><th scope="row" class="px-4 py-3 font-semibold">Linux</th><td class="px-4 py-3 font-semibold text-brand">Ja</td><td class="px-4 py-3">Ja</td><td class="px-4 py-3">Ja</td><td class="px-4 py-3">Ja</td><td class="px-4 py-3">Ja</td></tr>
       </tbody>
     </table>
@@ -228,38 +228,38 @@
   <div class="mx-auto max-w-6xl px-4 sm:px-6">
     <h2 class="text-3xl font-bold tracking-tight text-brand">Herunterladen und in 30 Sekunden ausprobieren</h2>
     <p class="mt-3 max-w-3xl text-ink/80">
-      <strong>CastorDB v0.5.0</strong> ist eine frühe Version. Probiere zuerst die Beispieldatenbank aus. SQL läuft auf der verbundenen Datenbank und kann Daten ändern oder löschen.
+      <strong>CastorDB v0.6.0</strong> ist eine frühe Version. Probiere zuerst die Beispieldatenbank aus. SQL läuft auf der verbundenen Datenbank und kann Daten ändern oder löschen.
     </p>
 
     <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">Windows x64</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">Entpacke das ZIP und öffne <code class="rounded bg-page px-1">castordb.exe</code>.</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-windows-x86_64.zip"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-windows-x86_64.zip"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">.zip herunterladen</a>
       </div>
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">macOS Apple Silicon</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">Entpacke das ZIP und verschiebe <code class="rounded bg-page px-1">CastorDB.app</code> in den Ordner „Programme“.</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-arm64.zip"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-macos-arm64.zip"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">.zip herunterladen</a>
       </div>
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">macOS Intel</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">Entpacke das ZIP und verschiebe <code class="rounded bg-page px-1">CastorDB.app</code> in den Ordner „Programme“.</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-x86_64.zip"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-macos-x86_64.zip"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">.zip herunterladen</a>
       </div>
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">Linux x64</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">Entpacke das Archiv und starte <code class="rounded bg-page px-1">./castordb</code> im Ordner. Gebaut unter Ubuntu 22.04.</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-linux-x86_64.tar.gz"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-linux-x86_64.tar.gz"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">.tar.gz herunterladen</a>
       </div>
     </div>
 
     <div class="mt-6 rounded-2xl border border-line bg-page p-5 text-sm leading-relaxed text-ink/80">
-      <p><span class="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-white">Prüfen</span> Vergleiche den SHA-256-Wert des Archivs mit <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/SHA256SUMS">SHA256SUMS</a>. Die Windows-Versionen sind nicht signiert, die macOS-Versionen nur ad hoc signiert und nicht notarisiert. Falls dein System die App blockiert, <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb#build">baue sie aus dem Quellcode</a>. Installiere unter X11 <code class="rounded bg-white px-1">libxkbcommon-x11-0</code> auf Ubuntu oder Debian, falls es auf deinem Desktop fehlt.</p>
+      <p><span class="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-white">Prüfen</span> Vergleiche den SHA-256-Wert des Archivs mit <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/SHA256SUMS">SHA256SUMS</a>. Die Windows-Versionen sind nicht signiert, die macOS-Versionen nur ad hoc signiert und nicht notarisiert. Falls dein System die App blockiert, <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb#build">baue sie aus dem Quellcode</a>. Installiere unter X11 <code class="rounded bg-white px-1">libxkbcommon-x11-0</code> auf Ubuntu oder Debian, falls es auf deinem Desktop fehlt.</p>
     </div>
 
     <div id="try-it" class="mt-10 grid items-start gap-8 rounded-3xl border border-line bg-white p-6 sm:p-8 lg:grid-cols-2">
@@ -299,7 +299,7 @@
         <p class="mt-3 leading-relaxed text-ink/80">Jeder Tab hat seinen eigenen Editor mit Syntaxhervorhebung und schemabasierter Autovervollständigung (<kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl+Space</kbd>). Die virtualisierte Tabelle lädt beim Scrollen Seiten mit 500 Zeilen und zeichnet nur sichtbare Zellen. Ziehe Spaltenköpfe, um Spalten umzuordnen, fixiere oder verstecke sie, und markiere Bereiche mit Shift+Klick, um sie in Tabellenkalkulationen einzufügen. Bearbeite eine Tabellenvorschau, prüfe die Anweisungen mit <strong>Review SQL</strong> und übernimm sie in einer einzigen Transaktion.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Klicke mit der rechten Maustaste auf einen markierten Bereich und wähle <strong>Copy selection as</strong> CSV, JSON oder Markdown. Die Kopie berücksichtigt Filter, Sortierung, Spaltenreihenfolge und versteckte Spalten, und NULL wird nie zu leerem Text.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Suchen und Ersetzen kann nur <strong>ganze Wörter</strong> finden, sodass <code>id</code> nicht auf <code>customer_id</code> passt, oder sich auf <strong>die Auswahl</strong> beschränken. <strong>Replace all</strong> ändert dann nur diesen Block, und ein einziges Ctrl+Z macht es rückgängig.</p>
-        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Die Autovervollständigung kennt auch Common Table Expressions (CTEs). Tippe den Namen einer CTE nach <code>FROM</code> oder <code>JOIN</code> oder ihren Alias und einen Punkt, um ihre Spalten auszuwählen, ohne die Abfrage auszuführen.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Die Autovervollständigung kennt auch Common Table Expressions (CTEs). Tippe den Namen einer CTE nach <code>FROM</code> oder <code>JOIN</code> oder ihren Alias und einen Punkt, um ihre Spalten auszuwählen, ohne die Abfrage auszuführen.</p>
       </figcaption>
     </figure>
 
@@ -311,7 +311,7 @@
         <h3 class="text-xl font-bold">Interaktive Schemadiagramme</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Erkunde die Fremdschlüssel jeder Verbindung in einem durchsuchbaren Diagramm. Klicke auf eine Tabelle, um ihre Beziehungen hervorzuheben, verschiebe Karten, zoome und speichere mit <strong>Export SVG</strong> das ganze Diagramm.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Eine einklappbare Minikarte zeigt alle Tabellen und den sichtbaren Bereich. Klicke darauf oder ziehe sie, um dich in großen Schemas zu bewegen.</p>
-        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Die Suche findet auch Spalten. Wähle einen Treffer, um seine Tabelle zu zentrieren und die Spalte hervorzuheben.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Die Suche findet auch Spalten. Wähle einen Treffer, um seine Tabelle zu zentrieren und die Spalte hervorzuheben.</p>
       </figcaption>
     </figure>
 
@@ -320,7 +320,7 @@
            alt="Dialog für Abfrageparameter mit Text-, Zahlen- und NULL-Werten in der Beispieldatenbank"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
       <figcaption class="lg:col-span-2">
-        <h3 class="text-xl font-bold">Abfrageparameter <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <h3 class="text-xl font-bold">Abfrageparameter <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Schreibe <code>:name</code> an die Stelle eines Werts, und CastorDB fragt vor <strong>Run</strong>, <strong>Run all</strong> oder <strong>Explain</strong> danach. Wähle Text, Zahl oder NULL und lass die Anführungszeichen weg: CastorDB ergänzt sie passend zur verbundenen Datenbank, sodass ein Wert den Rest der Abfrage nicht verändern kann.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Die Werte bleiben ausgefüllt, bis du den Arbeitsbereich schließt. Editor und Verlauf behalten die Abfrage so, wie du sie geschrieben hast.</p>
       </figcaption>
@@ -331,7 +331,7 @@
            alt="Kontextmenü der Tabelle order_items mit Open referenced row, das zu products führt"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
       <figcaption class="lg:order-1 lg:col-span-2">
-        <h3 class="text-xl font-bold">Einem Fremdschlüssel folgen <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <h3 class="text-xl font-bold">Einem Fremdschlüssel folgen <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Öffne eine Tabelle, klicke mit der rechten Maustaste auf einen Fremdschlüsselwert und wähle <strong>Open referenced row</strong>. Die Zeile, auf die er verweist, öffnet sich in einem neuen Tab mit eigenem Filter.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Zusammengesetzte Schlüssel filtern nach allen Spalten, und Schlüssel in PostgreSQL und SQL Server können in ein anderes Schema führen.</p>
       </figcaption>
@@ -342,7 +342,7 @@
            alt="Schlüssel, Indizes und die CREATE-TABLE-Anweisung von order_items in der Beispieldatenbank"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
       <figcaption class="lg:col-span-2">
-        <h3 class="text-xl font-bold">Tabellenstruktur <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <h3 class="text-xl font-bold">Tabellenstruktur <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Klicke mit der rechten Maustaste auf eine Tabelle oder Sicht und wähle <strong>Structure</strong>, um ihre Schlüssel, Indizes und Trigger neben dem SQL zu sehen, das sie erstellt. <strong>Copy SQL</strong> kopiert alles.</p>
         <p class="mt-3 leading-relaxed text-ink/80">PostgreSQL und SQL Server speichern dieses SQL für Tabellen nicht. CastorDB schreibt es deshalb anhand des Katalogs und weist darauf hin.</p>
       </figcaption>
@@ -353,7 +353,7 @@
            alt="Abfrageergebnisse aus der Beispieldatenbank im hellen Design"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
       <figcaption class="lg:order-1 lg:col-span-2">
-        <h3 class="text-xl font-bold">Helles und dunkles Design <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <h3 class="text-xl font-bold">Helles und dunkles Design <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Wähle <strong>Dark</strong>, <strong>Light</strong> oder <strong>System</strong> auf der Startseite oder in der Befehlspalette. Der Wechsel gilt sofort, und <strong>System</strong> folgt dem Betriebssystem, solange die App geöffnet ist.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Charts und Diagramme werden mit den Farben exportiert, die du siehst.</p>
       </figcaption>
@@ -364,7 +364,7 @@
            alt="Laufende Abfragen auf einem PostgreSQL-Beispielserver, eine davon durch eine andere blockiert"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
       <figcaption class="lg:col-span-2">
-        <h3 class="text-xl font-bold">Aktive Abfragen <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <h3 class="text-xl font-bold">Aktive Abfragen <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Sieh, was ein PostgreSQL-, MySQL-, MariaDB-, SQL-Server-, ClickHouse- oder Oracle-Server gerade ausführt: wer jede Abfrage gesendet hat, aus welchem Programm, wie lange sie läuft und was sie blockiert.</p>
         <p class="mt-3 leading-relaxed text-ink/80"><strong>Stop</strong> bricht eine Abfrage nach einer Rückfrage ab. Schreibgeschützte Verbindungen können zusehen, aber nichts stoppen.</p>
       </figcaption>
@@ -375,7 +375,7 @@
            alt="Geänderte, entfernte und hinzugefügte Produkte zwischen zwei Beispielshops"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
       <figcaption class="lg:order-1 lg:col-span-2">
-        <h3 class="text-xl font-bold">Zeilen vergleichen <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <h3 class="text-xl font-bold">Zeilen vergleichen <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Wähle je eine Tabelle in zwei Verbindungen und finde fehlende, zusätzliche oder geänderte Zeilen, mit dem alten und neuen Wert jeder Änderung. Die beiden Tabellen können in verschiedenen Datenbanksystemen liegen.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Zeilen werden über den Primärschlüssel oder die von dir gewählten Spalten zugeordnet. In keine der beiden Datenbanken wird etwas geschrieben.</p>
       </figcaption>
@@ -388,7 +388,7 @@
       <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">Diagramme auf Knopfdruck</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Wähle <strong>Chart</strong> in der Ergebnisleiste und stelle geladene Zeilen als Balken, Linien, Kreis oder Punkte dar, ohne das SQL erneut auszuführen. Fahre mit der Maus darüber, um Werte zu sehen, und speichere mit <strong>Export PNG</strong> ein Bild mit 1440 × 810 Pixeln.</p>
-        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Markiere zwei oder mehr Zellen, um Anzahl, NULL-Werte, Summe, Durchschnitt, Minimum und Maximum zu sehen, ohne eine weitere Abfrage auszuführen.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Markiere zwei oder mehr Zellen, um Anzahl, NULL-Werte, Summe, Durchschnitt, Minimum und Maximum zu sehen, ohne eine weitere Abfrage auszuführen.</p>
       </figcaption>
     </figure>
 
@@ -432,13 +432,13 @@
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
         <h3 class="mt-4 font-semibold">Fünf Datenbanksysteme</h3>
-        <p class="mt-2 text-sm leading-relaxed text-ink/80">Zieh eine SQLite- oder DuckDB-Datei auf das Fenster, füge eine URL für PostgreSQL, MySQL, MariaDB oder SQL Server ein oder gib Host, Port, Datenbank, Benutzer, Passwort und SSL-Modus an.</p>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Zieh eine SQLite- oder DuckDB-Datei auf das Fenster, füge die URL eines Servers ein oder gib Host, Port, Datenbank, Benutzer, Passwort und SSL-Modus an.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
         <h3 class="mt-4 font-semibold">Zugangsdaten im Schlüsselbund des Systems</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Gespeicherte Passwörter landen in der Windows-Anmeldeinformationsverwaltung, im macOS-Schlüsselbund oder unter Linux im Secret Service, nie in der Verbindungsdatei.</p>
-        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Wähle <strong>verify-full</strong>, um einen Server abzulehnen, dessen Zertifikat abgelaufen ist, einen anderen Host nennt oder von einer unbekannten Stelle stammt. Bei Bedarf fügst du deine eigene CA-Datei hinzu.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80">Wähle <strong>verify-full</strong>, um einen Server abzulehnen, dessen Zertifikat abgelaufen ist, einen anderen Host nennt oder von einer unbekannten Stelle stammt. Bei Bedarf fügst du deine eigene CA-Datei hinzu.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -456,12 +456,12 @@
         <h3 class="mt-4 font-semibold">Export als Datenstrom</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80"><strong>Export</strong> schreibt die restlichen Seiten als CSV, JSON oder JSON Lines auf die Festplatte. Kopierte Zeilen lassen sich als tabulatorgetrennte Werte in Tabellenkalkulationen einfügen.</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">Excel-Arbeitsmappen mit fixierter, filterbarer Kopfzeile und neuen Blättern ab einer Million Zeilen sowie typisierte Parquet-Dateien. Brich einen Export jederzeit ab, und die vorherige Datei bleibt, wie sie war.</p>
-        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Kopiere Zeilen als <code>INSERT</code>-Anweisungen oder exportiere das ganze Ergebnis als <code>.sql</code>-Datei für das Datenbanksystem deiner Wahl, auch für ein anderes.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80">Kopiere Zeilen als <code>INSERT</code>-Anweisungen oder exportiere das ganze Ergebnis als <code>.sql</code>-Datei für das Datenbanksystem deiner Wahl, auch für ein anderes.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
         <h3 class="mt-4 font-semibold">Abbrechbare Abfragen</h3>
-        <p class="mt-2 text-sm leading-relaxed text-ink/80">Ein Abbruch stoppt den Zeilenstrom und fordert bei PostgreSQL, MySQL und SQL Server auch den Abbruch auf dem Server an. Die Statusleiste zeigt verstrichene Zeit und Zeilenzahl.</p>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Ein Abbruch stoppt den Zeilenstrom und fordert bei PostgreSQL, MySQL, SQL Server, ClickHouse und Oracle auch den Abbruch auf dem Server an. Die Statusleiste zeigt verstrichene Zeit und Zeilenzahl.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><path d="M17 14v6M14 17h6"/></svg>
@@ -473,7 +473,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
         <h3 class="mt-4 font-semibold">Schemas vergleichen</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Vergleiche Tabellen, Spalten, Typen, NULL-Zulässigkeit, Primär- und Fremdschlüssel zweier Verbindungen, sogar SQLite mit PostgreSQL, und exportiere die Unterschiede als JSON.</p>
-        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Sieh, wie viele Tabellen und Spalten hinzugefügt, entfernt oder geändert wurden, und speichere einen lesbaren Markdown-Bericht mit allen oder nur den gefilterten Unterschieden.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80">Sieh, wie viele Tabellen und Spalten hinzugefügt, entfernt oder geändert wurden, und speichere einen lesbaren Markdown-Bericht mit allen oder nur den gefilterten Unterschieden.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
@@ -482,19 +482,19 @@
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>
-        <h3 class="mt-4 font-semibold">SSH-Tunnel <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
-        <p class="mt-2 text-sm leading-relaxed text-ink/80">Erreiche PostgreSQL, MySQL, MariaDB und SQL Server über einen SSH-Server mit Passwort oder privatem Schlüssel. Hostschlüssel werden mit <code>known_hosts</code> abgeglichen oder beim ersten Verbinden bestätigt.</p>
+        <h3 class="mt-4 font-semibold">SSH-Tunnel</h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">Erreiche einen Datenbankserver über einen SSH-Server mit Passwort oder privatem Schlüssel. Hostschlüssel werden mit <code>known_hosts</code> abgeglichen oder beim ersten Verbinden bestätigt.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H7a2 2 0 00-2 2v4l-2 2 2 2v4a2 2 0 002 2h1M16 4h1a2 2 0 012 2v4l2 2-2 2v4a2 2 0 01-2 2h-1"/></svg>
-        <h3 class="mt-4 font-semibold">SQL-Snippets <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
+        <h3 class="mt-4 font-semibold">SQL-Snippets</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Speichere wiederverwendbares SQL in Ordnern, finde es mit <kbd>Ctrl+Shift+K</kbd>, fülle die Variablen aus und prüfe das Ergebnis, bevor du es in den Editor einfügst.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg>
-        <h3 class="mt-4 font-semibold">Lokale Dateien abfragen <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
+        <h3 class="mt-4 font-semibold">Lokale Dateien abfragen</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Zieh eine Parquet-, CSV- oder JSON-Datei hinein, um Zeilen anzusehen, Spaltenstatistiken auszuwerten und ausgewählte Spalten in einem DuckDB-Arbeitsbereich abzufragen, ohne die Daten zu importieren.</p>
-        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Hake mehrere Dateien desselben Formats an und wähle <strong>Combine</strong>, um ihre Spalten nach Namen zusammenzuführen, auf Wunsch mit einer Spalte für die Quelldatei.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80">Hake mehrere Dateien desselben Formats an und wähle <strong>Combine</strong>, um ihre Spalten nach Namen zusammenzuführen, auf Wunsch mit einer Spalte für die Quelldatei.</p>
       </div>
     </div>
 
@@ -566,12 +566,12 @@
 </footer>
 
 <script>
-  const RELEASE = 'https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/';
+  const RELEASE = 'https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/';
   const BUILDS = {
-    windows: ['Windows x64', 'castordb-v0.5.0-windows-x86_64.zip'],
-    macArm: ['macOS (Apple Silicon)', 'castordb-v0.5.0-macos-arm64.zip'],
-    macIntel: ['macOS (Intel)', 'castordb-v0.5.0-macos-x86_64.zip'],
-    linux: ['Linux x64', 'castordb-v0.5.0-linux-x86_64.tar.gz'],
+    windows: ['Windows x64', 'castordb-v0.6.0-windows-x86_64.zip'],
+    macArm: ['macOS (Apple Silicon)', 'castordb-v0.6.0-macos-arm64.zip'],
+    macIntel: ['macOS (Intel)', 'castordb-v0.6.0-macos-x86_64.zip'],
+    linux: ['Linux x64', 'castordb-v0.6.0-linux-x86_64.tar.gz'],
   };
 
   // Pure so it can be checked from the console: pickBuild('Win32', navigator.userAgent, '').
@@ -599,9 +599,9 @@
     if (key === 'macArm' || key === 'macIntel') {
       const other = key === 'macArm' ? 'macIntel' : 'macArm';
       document.getElementById('hero-note').innerHTML =
-        'v0.5.0 · Anderer Chip? <a class="font-medium text-brand hover:underline" href="' + RELEASE + BUILDS[other][1] + '">' + BUILDS[other][0] + '</a> ·';
+        'v0.6.0 · Anderer Chip? <a class="font-medium text-brand hover:underline" href="' + RELEASE + BUILDS[other][1] + '">' + BUILDS[other][0] + '</a> ·';
     } else {
-      document.getElementById('hero-note').textContent = 'v0.5.0 · Kostenlos und Open Source (MIT).';
+      document.getElementById('hero-note').textContent = 'v0.6.0 · Kostenlos und Open Source (MIT).';
     }
   }
   setupHero();

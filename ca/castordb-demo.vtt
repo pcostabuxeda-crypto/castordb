@@ -1,22 +1,22 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:03.800
-Volia fugir de les apps de bases de dades pesades, així que me n'he fet una.
+00:00:00.000 --> 00:00:06.500
+CastorDB és una app de bases de dades que s'obre en un tancar i obrir d'ulls. Aquí tens 800.000 files, a un clic.
 
-00:00:04.200 --> 00:00:09.300
-CastorDB obre una base de dades d'exemple amb més de 800.000 files amb un clic.
+00:00:06.700 --> 00:00:14.200
+Parla SQLite, DuckDB, Postgres, MySQL, SQL Server, ClickHouse, Oracle i Turso.
 
-00:00:09.900 --> 00:00:14.000
-Està escrit en Rust pur. Sense Electron. Per això el desplaçament sempre va fluid.
+00:00:14.400 --> 00:00:17.600
+Escriu una consulta, executa-la i tria el tema que t'agradi.
 
-00:00:14.900 --> 00:00:17.800
-Enganxa un SQL desendreçat, prem Format i queda net.
+00:00:20.500 --> 00:00:24.000
+Una consulta encallada? Mira què la bloqueja i atura-ho.
 
-00:00:18.600 --> 00:00:22.000
-Les consultes perilloses demanen confirmació abans d'executar-se. S'han acabat els accidents.
+00:00:25.700 --> 00:00:30.300
+Compara dues taules, fins i tot de bases de dades diferents, i veuràs cada fila que ha canviat.
 
-00:00:22.800 --> 00:00:25.000
-Els diagrames d'esquema i els gràfics ja venen inclosos.
+00:00:30.900 --> 00:00:33.500
+Després copia les files com a sentències INSERT.
 
-00:00:25.900 --> 00:00:29.900
-CastorDB és gratuït i de codi obert. Enllaç a la meva biografia.
+00:00:35.400 --> 00:00:40.400
+Gratuït, de codi obert i fet en Rust. El tens a castordb.dev.

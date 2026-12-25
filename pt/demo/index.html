@@ -4,8 +4,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CastorDB em 30 segundos — Demo do cliente SQL</title>
-  <meta name="description" content="Veja o CastorDB abrir um banco de dados SQLite de exemplo com 810.500 linhas, formatar SQL, conferir uma consulta DELETE e explorar diagramas e gráficos.">
+  <title>CastorDB em 40 segundos — Demo do cliente SQL</title>
+  <meta name="description" content="Veja o CastorDB abrir um banco de dados SQLite de exemplo, executar uma consulta, mudar para o tema claro, parar uma consulta bloqueada do PostgreSQL, comparar as linhas de dois bancos de dados e copiar linhas como INSERT.">
   <link rel="canonical" href="https://www.castordb.dev/pt/demo/">
   <link rel="alternate" hreflang="en" href="https://www.castordb.dev/demo/">
   <link rel="alternate" hreflang="es" href="https://www.castordb.dev/es/demo/">
@@ -19,8 +19,8 @@
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <meta property="og:type" content="video.other">
   <meta property="og:site_name" content="CastorDB">
-  <meta property="og:title" content="CastorDB em 30 segundos">
-  <meta property="og:description" content="Veja o CastorDB abrir um banco de dados SQLite de exemplo com 810.500 linhas, formatar SQL, conferir uma consulta DELETE e explorar diagramas e gráficos.">
+  <meta property="og:title" content="CastorDB em 40 segundos">
+  <meta property="og:description" content="Veja o CastorDB abrir um banco de dados SQLite de exemplo, executar uma consulta, mudar para o tema claro, parar uma consulta bloqueada do PostgreSQL, comparar as linhas de dois bancos de dados e copiar linhas como INSERT.">
   <meta property="og:url" content="https://www.castordb.dev/pt/demo/">
   <meta property="og:image" content="https://www.castordb.dev/assets/castordb-demo-poster.jpg">
   <meta property="og:image:width" content="1280">
@@ -38,11 +38,11 @@
     "@type": "VideoObject",
     "@id": "https://www.castordb.dev/pt/demo/#video",
     "mainEntityOfPage": "https://www.castordb.dev/pt/demo/",
-    "name": "CastorDB em 30 segundos",
-    "description": "Veja o CastorDB abrir um banco de dados SQLite de exemplo com 810.500 linhas, formatar SQL, conferir uma consulta DELETE e explorar diagramas e gráficos.",
+    "name": "CastorDB em 40 segundos",
+    "description": "Veja o CastorDB abrir um banco de dados SQLite de exemplo, executar uma consulta, mudar para o tema claro, parar uma consulta bloqueada do PostgreSQL, comparar as linhas de dois bancos de dados e copiar linhas como INSERT.",
     "thumbnailUrl": "https://www.castordb.dev/assets/castordb-demo-poster.jpg",
-    "uploadDate": "2026-12-20T17:25:55+01:00",
-    "duration": "PT30.4S",
+    "uploadDate": "2026-12-25T18:00:00+01:00",
+    "duration": "PT41S",
     "contentUrl": "https://www.castordb.dev/assets/castordb-demo.mp4",
     "encodingFormat": "video/mp4",
     "inLanguage": "en",
@@ -169,7 +169,7 @@
     </nav>
   </header>
   <main>
-    <h1 id="title">CastorDB em 30 segundos</h1>
+    <h1 id="title">CastorDB em 40 segundos</h1>
     <video id="video" aria-labelledby="title" aria-describedby="description" controls playsinline
            width="1920" height="1080" preload="metadata" poster="/assets/castordb-demo-poster.jpg">
       <source src="/assets/castordb-demo.mp4" type="video/mp4">
@@ -178,20 +178,20 @@
       <a href="/assets/castordb-demo.mp4">Abrir o vídeo MP4</a>
     </video>
     <div class="info">
-      <span>Áudio em inglês, legendas em português · <time datetime="2026-12-20">20 de dezembro de 2026</time></span>
-      <a href="/assets/castordb-demo.mp4" download>Baixar o vídeo (2,8 MB)</a>
+      <span>Áudio em inglês, legendas em português · <time datetime="2026-12-25">25 de dezembro de 2026</time></span>
+      <a href="/assets/castordb-demo.mp4" download>Baixar o vídeo (2,5 MB)</a>
     </div>
-    <p id="description" style="margin-top: 1rem">Veja o CastorDB abrir um banco de dados SQLite de exemplo com 810.500 linhas, formatar SQL, conferir uma consulta DELETE e explorar diagramas e gráficos.</p>
+    <p id="description" style="margin-top: 1rem">Veja o CastorDB abrir um banco de dados SQLite de exemplo, executar uma consulta, mudar para o tema claro, parar uma consulta bloqueada do PostgreSQL, comparar as linhas de dois bancos de dados e copiar linhas como INSERT.</p>
     <section aria-labelledby="transcript">
       <h2 id="transcript">Transcrição do vídeo</h2>
       <ol>
-        <li><time datetime="PT0S">0:00</time> Cansei de apps de banco de dados pesados, então criei o meu.</li>
-        <li><time datetime="PT4.2S">0:04</time> O CastorDB abre um banco de dados de exemplo com mais de 800.000 linhas em um clique.</li>
-        <li><time datetime="PT9.9S">0:09</time> É escrito em Rust puro. Sem Electron. Por isso a rolagem continua fluida.</li>
-        <li><time datetime="PT14.9S">0:14</time> Cole um SQL bagunçado, clique em Format e ele fica limpo.</li>
-        <li><time datetime="PT18.6S">0:18</time> Consultas perigosas pedem confirmação antes de rodar. Chega de acidentes.</li>
-        <li><time datetime="PT22.8S">0:22</time> Diagramas de esquema e gráficos já vêm incluídos.</li>
-        <li><time datetime="PT25.9S">0:25</time> O CastorDB é gratuito e de código aberto. Link na minha bio.</li>
+        <li><time datetime="PT0S">0:00</time> O CastorDB é um app de banco de dados que abre num piscar de olhos. Aqui estão 800.000 linhas, a um clique.</li>
+        <li><time datetime="PT6.7S">0:06</time> Ele fala SQLite, DuckDB, Postgres, MySQL, SQL Server, ClickHouse, Oracle e Turso.</li>
+        <li><time datetime="PT14.4S">0:14</time> Escreva uma consulta, execute e escolha o tema de que você gosta.</li>
+        <li><time datetime="PT20.5S">0:20</time> Uma consulta travou? Veja o que a bloqueia e pare.</li>
+        <li><time datetime="PT25.7S">0:25</time> Compare duas tabelas, mesmo em bancos de dados diferentes, e veja cada linha alterada.</li>
+        <li><time datetime="PT30.9S">0:30</time> Depois copie as linhas como instruções INSERT.</li>
+        <li><time datetime="PT35.4S">0:35</time> Gratuito, de código aberto e feito em Rust. Baixe em castordb.dev.</li>
       </ol>
       <p><a href="/pt/#download">Experimente o banco de dados de exemplo no CastorDB</a></p>
     </section>

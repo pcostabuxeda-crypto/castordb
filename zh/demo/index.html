@@ -4,8 +4,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>30 秒了解 CastorDB — SQL 客户端演示</title>
-  <meta name="description" content="观看 CastorDB 打开包含 810,500 行的 SQLite 示例数据库、格式化 SQL、检查 DELETE 查询，并浏览关系图和图表。">
+  <title>40 秒了解 CastorDB — SQL 客户端演示</title>
+  <meta name="description" content="观看 CastorDB 打开 SQLite 示例数据库、运行查询、切换到浅色主题、停止被阻塞的 PostgreSQL 查询、比较两个数据库的行，并将行复制为 INSERT。">
   <link rel="canonical" href="https://www.castordb.dev/zh/demo/">
   <link rel="alternate" hreflang="en" href="https://www.castordb.dev/demo/">
   <link rel="alternate" hreflang="es" href="https://www.castordb.dev/es/demo/">
@@ -19,8 +19,8 @@
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <meta property="og:type" content="video.other">
   <meta property="og:site_name" content="CastorDB">
-  <meta property="og:title" content="30 秒了解 CastorDB">
-  <meta property="og:description" content="观看 CastorDB 打开包含 810,500 行的 SQLite 示例数据库、格式化 SQL、检查 DELETE 查询，并浏览关系图和图表。">
+  <meta property="og:title" content="40 秒了解 CastorDB">
+  <meta property="og:description" content="观看 CastorDB 打开 SQLite 示例数据库、运行查询、切换到浅色主题、停止被阻塞的 PostgreSQL 查询、比较两个数据库的行，并将行复制为 INSERT。">
   <meta property="og:url" content="https://www.castordb.dev/zh/demo/">
   <meta property="og:image" content="https://www.castordb.dev/assets/castordb-demo-poster.jpg">
   <meta property="og:image:width" content="1280">
@@ -38,11 +38,11 @@
     "@type": "VideoObject",
     "@id": "https://www.castordb.dev/zh/demo/#video",
     "mainEntityOfPage": "https://www.castordb.dev/zh/demo/",
-    "name": "30 秒了解 CastorDB",
-    "description": "观看 CastorDB 打开包含 810,500 行的 SQLite 示例数据库、格式化 SQL、检查 DELETE 查询，并浏览关系图和图表。",
+    "name": "40 秒了解 CastorDB",
+    "description": "观看 CastorDB 打开 SQLite 示例数据库、运行查询、切换到浅色主题、停止被阻塞的 PostgreSQL 查询、比较两个数据库的行，并将行复制为 INSERT。",
     "thumbnailUrl": "https://www.castordb.dev/assets/castordb-demo-poster.jpg",
-    "uploadDate": "2026-12-20T17:25:55+01:00",
-    "duration": "PT30.4S",
+    "uploadDate": "2026-12-25T18:00:00+01:00",
+    "duration": "PT41S",
     "contentUrl": "https://www.castordb.dev/assets/castordb-demo.mp4",
     "encodingFormat": "video/mp4",
     "inLanguage": "en",
@@ -169,7 +169,7 @@
     </nav>
   </header>
   <main>
-    <h1 id="title">30 秒了解 CastorDB</h1>
+    <h1 id="title">40 秒了解 CastorDB</h1>
     <video id="video" aria-labelledby="title" aria-describedby="description" controls playsinline
            width="1920" height="1080" preload="metadata" poster="/assets/castordb-demo-poster.jpg">
       <source src="/assets/castordb-demo.mp4" type="video/mp4">
@@ -178,20 +178,20 @@
       <a href="/assets/castordb-demo.mp4">打开 MP4 视频</a>
     </video>
     <div class="info">
-      <span>英文配音，中文字幕 · <time datetime="2026-12-20">2026 年 12 月 20 日</time></span>
-      <a href="/assets/castordb-demo.mp4" download>下载视频（2.8 MB）</a>
+      <span>英文配音，中文字幕 · <time datetime="2026-12-25">2026 年 12 月 25 日</time></span>
+      <a href="/assets/castordb-demo.mp4" download>下载视频（2.5 MB）</a>
     </div>
-    <p id="description" style="margin-top: 1rem">观看 CastorDB 打开包含 810,500 行的 SQLite 示例数据库、格式化 SQL、检查 DELETE 查询，并浏览关系图和图表。</p>
+    <p id="description" style="margin-top: 1rem">观看 CastorDB 打开 SQLite 示例数据库、运行查询、切换到浅色主题、停止被阻塞的 PostgreSQL 查询、比较两个数据库的行，并将行复制为 INSERT。</p>
     <section aria-labelledby="transcript">
       <h2 id="transcript">视频文字稿</h2>
       <ol>
-        <li><time datetime="PT0S">0:00</time> 我受够了笨重的数据库应用，于是自己做了一个。</li>
-        <li><time datetime="PT4.2S">0:04</time> CastorDB 一键即可打开超过 800,000 行的示例数据库。</li>
-        <li><time datetime="PT9.9S">0:09</time> 它完全用 Rust 编写，没有 Electron，因此滚动始终流畅。</li>
-        <li><time datetime="PT14.9S">0:14</time> 粘贴杂乱的 SQL，按下 Format，立刻变得整洁。</li>
-        <li><time datetime="PT18.6S">0:18</time> 危险的查询在运行前会要求确认，不再出意外。</li>
-        <li><time datetime="PT22.8S">0:22</time> 内置数据库关系图和图表。</li>
-        <li><time datetime="PT25.9S">0:25</time> CastorDB 免费且开源。链接在我的个人简介中。</li>
+        <li><time datetime="PT0S">0:00</time> CastorDB 是一款瞬间启动的数据库应用。80 万行数据，一键即达。</li>
+        <li><time datetime="PT6.7S">0:06</time> 它支持 SQLite、DuckDB、Postgres、MySQL、SQL Server、ClickHouse、Oracle 和 Turso。</li>
+        <li><time datetime="PT14.4S">0:14</time> 编写查询，运行它，再选择你喜欢的主题。</li>
+        <li><time datetime="PT20.5S">0:20</time> 查询卡住了？看看是什么阻塞了它，然后停止它。</li>
+        <li><time datetime="PT25.7S">0:25</time> 比较两张表，即使在不同的数据库中，也能看到每一行变化。</li>
+        <li><time datetime="PT30.9S">0:30</time> 然后将这些行复制为 INSERT 语句。</li>
+        <li><time datetime="PT35.4S">0:35</time> 免费、开源，用 Rust 构建。访问 castordb.dev 获取。</li>
       </ol>
       <p><a href="/zh/#download">在 CastorDB 中试用示例数据库</a></p>
     </section>
