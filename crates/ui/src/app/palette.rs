@@ -202,6 +202,15 @@ impl Palette {
                 Message::Diagram(crate::diagram::Action::Open),
             );
         }
+        if matches!(app.connection, ConnectionState::Connected { kind, .. } if crate::activity::available(kind))
+        {
+            command(
+                "Show active queries",
+                Icon::Clock,
+                "Server",
+                Message::Activity(crate::activity::Action::Open),
+            );
+        }
         let tab = app.tab();
         if !app.home {
             if tab.chart.is_some() {

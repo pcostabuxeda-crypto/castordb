@@ -759,3 +759,17 @@ async fn insert_export_rebuilds_the_table() -> Result<(), DbError> {
     .await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_running_query_is_listed_and_stopped() -> Result<(), DbError> {
+    let config = admin(&require_oracle!());
+    let driver = connect(&ConnectionConfig::Oracle(config)).await?;
+    common::a_running_query_is_listed_and_stopped(
+        driver.as_ref(),
+        "SELECT /* castor_slow */ COUNT(*) FROM (SELECT LEVEL FROM dual CONNECT BY LEVEL <= 10000),
+           (SELECT LEVEL FROM dual CONNECT BY LEVEL <= 10000),
+           (SELECT LEVEL FROM dual CONNECT BY LEVEL <= 10000)",
+    )
+    .await;
+    Ok(())
+}

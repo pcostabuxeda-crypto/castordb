@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::http::{Connection, Endpoint};
 use super::DatabaseDriver;
+use crate::activity::{Running, MAX_SQL};
 use crate::browse::literal;
 use crate::config::{ClickHouseConfig, DriverKind};
 use crate::error::DbError;
@@ -92,6 +93,43 @@ impl DatabaseDriver for ClickHouseDriver {
 
     fn label(&self) -> &str {
         &self.label
+    }
+
+    async fn running_queries(&self) -> Result<Vec<Running>, DbError> {
+        let sql = format!(
+            "SELECT query_id, user, current_database, \
+               arrayStringConcat(arrayFilter(part -> part != '', \
+                 [if(client_name = '', http_user_agent, client_name), \
+                  replaceOne(toString(address), '::ffff:', '')]), ' · '), \
+               toString(elapsed), substringUTF8(query, 1, {MAX_SQL}) \
+             FROM system.processes WHERE is_initial_query AND query_id != queryID() ORDER BY elapsed DESC"
+        );
+        let rows = self.client.rows(&sql).await?;
+        Ok(rows
+            .iter()
+            .map(|row| Running {
+                id: text(row, 0),
+                user: text(row, 1),
+                database: text(row, 2),
+                client: text(row, 3),
+                seconds: text(row, 4).parse().unwrap_or_default(),
+                state: String::new(),
+                sql: text(row, 5),
+            })
+            .collect())
+    }
+
+    async fn stop_query(&self, id: &str) -> Result<(), DbError> {
+        let id = literal(DriverKind::ClickHouse, id).map_err(|_| DbError::Finished)?;
+        let killed = self
+            .client
+            .rows(&format!("KILL QUERY WHERE query_id = {id} ASYNC"))
+            .await?;
+        if killed.is_empty() {
+            Err(DbError::Finished)
+        } else {
+            Ok(())
+        }
     }
 
     async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {

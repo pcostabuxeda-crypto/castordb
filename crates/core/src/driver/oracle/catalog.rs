@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use oracledb::{Connection, ToDbValue};
 
+use crate::activity::Running;
 use crate::config::DriverKind;
 use crate::error::DbError;
 use crate::schema::{Builder, Schema};
@@ -78,6 +79,31 @@ fn owner(conn: &Connection, table: &TableRef) -> Result<String, DbError> {
             .map(|row| text(row, 0))
             .unwrap_or_default()),
     }
+}
+
+pub(super) fn running(conn: &Connection) -> Result<Vec<Running>, DbError> {
+    // V$SQLSTATS keeps the first 1,000 characters of each statement in SQL_TEXT.
+    let sql = "SELECT s.sid || ',' || s.serial#, s.username, s.service_name, \
+           s.program || CASE WHEN s.machine IS NOT NULL THEN ' · ' || s.machine END, \
+           TO_CHAR(ROUND(COALESCE((SYSDATE - s.sql_exec_start) * 86400, s.last_call_et))), \
+           CASE WHEN s.blocking_session IS NOT NULL THEN 'Blocked by ' || s.blocking_session \
+             WHEN s.state = 'WAITING' THEN s.event END, \
+           (SELECT MAX(q.sql_text) FROM v$sqlstats q WHERE q.sql_id = s.sql_id) \
+         FROM v$session s \
+         WHERE s.type = 'USER' AND s.status = 'ACTIVE' AND s.sid <> SYS_CONTEXT('USERENV', 'SID') \
+         ORDER BY COALESCE((SYSDATE - s.sql_exec_start) * 86400, s.last_call_et) DESC";
+    Ok(rows(conn, sql, &[])?
+        .iter()
+        .map(|row| Running {
+            id: text(row, 0),
+            user: text(row, 1),
+            database: text(row, 2),
+            client: text(row, 3),
+            seconds: text(row, 4).parse().unwrap_or_default(),
+            state: text(row, 5),
+            sql: text(row, 6),
+        })
+        .collect())
 }
 
 pub(super) fn tables(conn: &Connection) -> Result<Vec<TableInfo>, DbError> {

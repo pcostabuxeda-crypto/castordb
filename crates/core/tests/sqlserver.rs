@@ -594,3 +594,13 @@ async fn insert_export_rebuilds_the_table() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_running_query_is_listed_and_stopped() {
+    let driver = fixture(&require_mssql!(), "castor_activity").await;
+    common::a_running_query_is_listed_and_stopped(
+        driver.as_ref(),
+        "WAITFOR DELAY '00:00:30' /* castor_slow */",
+    )
+    .await;
+}

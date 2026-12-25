@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- See the **Active queries** of a PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse
+  or Oracle server: user, program, time, SQL and what blocks each one. **Stop** cancels one after
+  asking. Read-only connections cannot stop queries.
+- The core API adds the `activity` module, `DatabaseDriver::running_queries` and
+  `DatabaseDriver::stop_query`, and `DbError::Finished`.
 - **verify-full** SSL mode for PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse and
   Oracle. It refuses a server whose certificate has expired, names another host or comes from an
   unknown authority, also through an SSH tunnel. CastorDB trusts the system's certificates

@@ -27,6 +27,7 @@ use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_util::sync::CancellationToken;
 
 use super::{tls, DatabaseDriver};
+use crate::activity::Running;
 use crate::config::{DriverKind, OracleConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
@@ -302,6 +303,22 @@ impl DatabaseDriver for OracleDriver {
 
     fn label(&self) -> &str {
         &self.label
+    }
+
+    async fn running_queries(&self) -> Result<Vec<Running>, DbError> {
+        self.pool.read(catalog::running).await
+    }
+
+    /// Needs Oracle 18c. The session goes on; only its call fails.
+    async fn stop_query(&self, id: &str) -> Result<(), DbError> {
+        let session = id
+            .split_once(',')
+            .and_then(|(sid, serial)| Some((sid.parse::<u32>().ok()?, serial.parse::<u32>().ok()?)));
+        let (sid, serial) = session.ok_or(DbError::Finished)?;
+        let sql = format!("ALTER SYSTEM CANCEL SQL '{sid}, {serial}'");
+        self.pool
+            .read(move |conn| Ok(conn.execute(&sql, &[]).map(drop)?))
+            .await
     }
 
     async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {

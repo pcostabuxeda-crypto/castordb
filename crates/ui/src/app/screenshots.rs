@@ -1718,3 +1718,100 @@ async fn render_structure() -> Result<()> {
     let (app, mut driver, _temp) = sample_structure().await?;
     capture(&app, &mut driver.renderer, "structure")
 }
+
+/// The active queries of a PostgreSQL server, as if it had just answered.
+fn active_queries(read_only: bool) -> Result<App> {
+    use crate::activity::Action;
+    use castordb_core::{activity::Running, DriverKind};
+    let (mut app, _) = App::with_startup(None);
+    let (handle, _events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    app.connection = ConnectionState::Connected {
+        label: "reporting@orders.db.example.com/orders".into(),
+        kind: DriverKind::Postgres,
+    };
+    app.safety.read_only = read_only;
+    let _ = app.update(Message::Activity(Action::Open));
+    let id = app.activity.as_ref().ok_or("the view did not open")?.id;
+    let query = |id: &str, user: &str, client: &str, seconds, state: &str, sql: &str| Running {
+        id: id.into(),
+        user: user.into(),
+        database: "orders".into(),
+        client: client.into(),
+        seconds,
+        state: state.into(),
+        sql: sql.into(),
+    };
+    let _ = app.update(Message::Engine(Event::QueriesListed {
+        id,
+        result: Ok(vec![
+            query(
+                "4121",
+                "reports",
+                "nightly-report · 10.0.4.17",
+                4_980.0,
+                "IO DataFileRead",
+                "SELECT c.country, date_trunc('month', o.ordered_at) AS month, sum(i.quantity * i.unit_price)\n\
+                 FROM orders o JOIN order_items i ON i.order_id = o.id JOIN customers c ON c.id = o.customer_id\n\
+                 GROUP BY 1, 2 ORDER BY 1, 2",
+            ),
+            query(
+                "4377",
+                "migrations",
+                "psql · 10.0.4.9",
+                83.4,
+                "Blocked by 4121",
+                "ALTER TABLE orders ADD COLUMN delivered_at timestamptz",
+            ),
+            query(
+                "4402",
+                "shop",
+                "web · 10.0.4.21",
+                61.2,
+                "Blocked by 4377",
+                "SELECT * FROM orders WHERE customer_id = $1 ORDER BY ordered_at DESC LIMIT 20",
+            ),
+            query("4419", "shop", "web · 10.0.4.22", 0.3, "", "UPDATE products SET stock = stock - $1 WHERE id = $2"),
+        ]),
+    }));
+    Ok(app)
+}
+
+#[tokio::test]
+async fn stopping_an_active_query_asks_first() -> Result<()> {
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let mut app = active_queries(false)?;
+    let mut driver = Driver::new(&app, renderer);
+    let count = |driver: &mut Driver, app: &App, label: &str| {
+        let texts = driver.texts(app);
+        texts.iter().filter(|(_, text)| text == label).count()
+    };
+    assert_eq!(count(&mut driver, &app, "1 h 23 min"), 1);
+    assert_eq!(count(&mut driver, &app, "Stop"), 4);
+    let texts = driver.texts(&app);
+    let (bounds, _) = texts.iter().find(|(_, text)| text == "Stop").ok_or("Stop")?;
+    driver.moved(&mut app, bounds.center());
+    driver.press(&mut app, mouse::Button::Left);
+    driver.release(&mut app, mouse::Button::Left);
+    assert_eq!(count(&mut driver, &app, "Stop it"), 1);
+    assert_eq!(count(&mut driver, &app, "Stop"), 3);
+    let _ = app.update(Message::Activity(crate::activity::Action::Keep));
+    assert_eq!(count(&mut driver, &app, "Stop"), 4);
+    let _ = app.update(Message::Cancel);
+    assert!(app.activity.is_none());
+
+    let app = active_queries(true)?;
+    assert_eq!(count(&mut driver, &app, "Stop"), 0, "read-only");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_active_queries() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    capture(&active_queries(false)?, &mut renderer, "active-queries")
+}

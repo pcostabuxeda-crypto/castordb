@@ -5,6 +5,7 @@ use castordb_core::{ColumnInfo, DriverKind, TableInfo, TableKind, TableRef};
 use iced::widget::{button, column, container, mouse_area, row, scrollable, space, text, text_input, Column};
 use iced::{Element, Fill, Padding};
 
+use crate::activity;
 use crate::app::{data_files, Message};
 use crate::connection_form::ConnectionForm;
 use crate::design::{self as ui, Icon};
@@ -130,6 +131,17 @@ impl<'a> SidebarView<'a> {
                     .width(Fill)
                     .style(ui::secondary),
                 );
+            if matches!(self.state, ConnectionState::Connected { kind, .. } if activity::available(*kind)) {
+                content = content.push(
+                    ui::action(
+                        Icon::Clock,
+                        "Active queries",
+                        Message::Activity(activity::Action::Open),
+                    )
+                    .width(Fill)
+                    .style(ui::secondary),
+                );
+            }
             if data_files::available(self.state, self.safety.read_only) {
                 content = content.push(
                     ui::action(
