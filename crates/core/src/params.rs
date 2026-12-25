@@ -70,32 +70,127 @@ fn placeholders(kind: DriverKind, sql: &str) -> Vec<Range<usize>> {
 
 /// Ranges of the statements in a script, split with the quoting of its engine.
 pub(crate) fn statements(kind: DriverKind, sql: &str) -> Vec<Range<usize>> {
-    let ends = scan(kind, sql).1;
-    let mut start = 0;
-    let mut found = Vec::new();
-    for end in ends.into_iter().chain([sql.len()]) {
-        let piece = sql[start..end].trim();
-        // Leaves out the pieces that are empty or only a comment.
-        if !crate::sql::split_statements(piece).is_empty() {
-            let from = start + (sql[start..end].len() - sql[start..end].trim_start().len());
-            found.push(from..from + piece.len());
-        }
-        start = end + 1;
-    }
-    found
+    pieces(kind, sql)
+        .into_iter()
+        .filter_map(|(_, range)| range)
+        .collect()
 }
 
-/// Byte ranges of `:name` and offsets of `;`, outside strings, comments and quoted names.
-fn scan(kind: DriverKind, sql: &str) -> (Vec<Range<usize>>, Vec<usize>) {
-    use DriverKind::{ClickHouse, DuckDb, MySql, Postgres, SqlServer, Sqlite};
+/// The statement around byte `offset`, as [`crate::sql::statement_at`] finds
+/// it, but with Oracle's rules for PL/SQL when `kind` is Oracle.
+pub fn statement_at(kind: Option<DriverKind>, sql: &str, offset: usize) -> Option<Range<usize>> {
+    if kind != Some(DriverKind::Oracle) {
+        return crate::sql::statement_at(sql, offset);
+    }
+    let pieces = pieces(DriverKind::Oracle, sql);
+    let next = pieces.partition_point(|(end, _)| *end < offset) + 1;
+    let mut before = pieces.iter().take(next).rev();
+    before
+        .find_map(|(_, range)| range.clone())
+        .or_else(|| pieces.iter().find_map(|(_, range)| range.clone()))
+}
+
+/// Where each piece of a script ends, after its `;`, and its statement. There
+/// is none in a piece that is empty or only a comment.
+fn pieces(kind: DriverKind, sql: &str) -> Vec<(usize, Option<Range<usize>>)> {
+    let mut start = 0;
+    scan(kind, sql)
+        .1
+        .into_iter()
+        .map(|(end, code)| {
+            let piece = &sql[start..end];
+            // Oracle's driver looks at the first word, so comments stay out.
+            let from = match code {
+                Some(code) if kind == DriverKind::Oracle => code,
+                _ => end - piece.trim_start().len(),
+            };
+            start = end + 1;
+            (
+                start,
+                code.map(|_| from..end - (piece.len() - piece.trim_end().len())),
+            )
+        })
+        .collect()
+}
+
+/// PL/SQL has a `;` after every line, so only a `/` on a line of its own ends it.
+#[derive(Clone, Copy, PartialEq)]
+enum PlSql {
+    Block,
+    /// Its `:new` and `:old` are not parameters.
+    Create,
+}
+
+/// Does Oracle need the `;` at the end of this statement?
+pub(crate) fn is_pl_sql(statement: &str) -> bool {
+    pl_sql(statement).is_some()
+}
+
+fn pl_sql(statement: &str) -> Option<PlSql> {
+    let mut words = statement
+        .split(|c| !is_word_char(c))
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_uppercase);
+    match words.next()?.as_str() {
+        "BEGIN" | "DECLARE" => Some(PlSql::Block),
+        "WITH" => matches!(words.next()?.as_str(), "FUNCTION" | "PROCEDURE").then_some(PlSql::Block),
+        "CREATE" => {
+            let object = words
+                .find(|word| !matches!(word.as_str(), "OR" | "REPLACE" | "EDITIONABLE" | "NONEDITIONABLE"))?;
+            matches!(
+                object.as_str(),
+                "PROCEDURE" | "FUNCTION" | "PACKAGE" | "TRIGGER" | "TYPE"
+            )
+            .then_some(PlSql::Create)
+        }
+        _ => None,
+    }
+}
+
+/// A statement's end, before its `;`, and where its code starts, if it has any.
+type End = (usize, Option<usize>);
+
+/// Byte ranges of `:name` and the ends of statements, outside strings, comments and quoted names.
+fn scan(kind: DriverKind, sql: &str) -> (Vec<Range<usize>>, Vec<End>) {
+    use DriverKind::{ClickHouse, DuckDb, MySql, Oracle, Postgres, SqlServer, Sqlite};
     let postgres_like = matches!(kind, Postgres | DuckDb);
     let mut found = Vec::new();
     let mut ends = Vec::new();
+    let mut code = None;
+    let mut block = None;
     let mut pos = 0;
     while let Some(c) = sql[pos..].chars().next() {
         let rest = &sql[pos..];
         let before = sql[..pos].chars().next_back().unwrap_or(' ');
+        let skipped = match c {
+            // MySQL reads `5--1` as a subtraction.
+            '-' if rest.starts_with("--")
+                && (kind != MySql || !rest[2..].starts_with(|c: char| c > ' ' && !c.is_control())) =>
+            {
+                line(rest)
+            }
+            '#' if kind == MySql => line(rest),
+            '#' if kind == ClickHouse && rest[1..].starts_with([' ', '!']) => line(rest),
+            '/' if rest.starts_with("/*") => comment(rest, !matches!(kind, MySql | Sqlite | Oracle)),
+            c if c.is_whitespace() => c.len_utf8(),
+            _ => 0,
+        };
+        if skipped > 0 {
+            pos += skipped;
+            continue;
+        }
+        if c == ';' && block.is_none() || kind == Oracle && alone_on_line(sql, pos) {
+            ends.push((pos, code.take()));
+            block = None;
+            pos += 1;
+            continue;
+        }
+        if code.is_none() {
+            code = Some(pos);
+            block = if kind == Oracle { pl_sql(rest) } else { None };
+        }
         let len = match c {
+            '\'' if kind == Oracle && delimited_prefix(&sql[..pos]) => delimited(rest),
             '\'' => quoted(
                 rest,
                 '\'',
@@ -105,19 +200,11 @@ fn scan(kind: DriverKind, sql: &str) -> (Vec<Range<usize>>, Vec<usize>) {
             '`' if matches!(kind, MySql | Sqlite | ClickHouse) => quoted(rest, '`', kind == ClickHouse),
             '[' if kind == SqlServer => quoted(rest, ']', false),
             '[' if kind == Sqlite => rest.find(']').map_or(rest.len(), |end| end + 1),
-            // MySQL reads `5--1` as a subtraction.
-            '-' if rest.starts_with("--")
-                && (kind != MySql || !rest[2..].starts_with(|c: char| c > ' ' && !c.is_control())) =>
-            {
-                line(rest)
-            }
-            '#' if kind == MySql => line(rest),
-            '#' if kind == ClickHouse && rest[1..].starts_with([' ', '!']) => line(rest),
-            '/' if rest.starts_with("/*") => comment(rest, !matches!(kind, MySql | Sqlite)),
             '$' if (postgres_like || kind == ClickHouse) && !is_word_char(before) => dollar_quoted(rest),
             // Glued to an operand it is a cast (`x::int`), a slice (`a[1:n]`),
             // a struct key (`{'k':v}`) or a label.
-            ':' if rest[1..].starts_with(is_word_start)
+            ':' if block != Some(PlSql::Create)
+                && rest[1..].starts_with(is_word_start)
                 && !is_word_char(before)
                 && !matches!(before, ':' | '\'' | '"' | '`' | ')' | ']' | '}') =>
             {
@@ -125,15 +212,43 @@ fn scan(kind: DriverKind, sql: &str) -> (Vec<Range<usize>>, Vec<usize>) {
                 found.push(pos..pos + len);
                 len
             }
-            ';' => {
-                ends.push(pos);
-                1
-            }
             _ => c.len_utf8(),
         };
         pos += len;
     }
+    ends.push((sql.len(), code));
     (found, ends)
+}
+
+/// Is this the `/` that ends a statement in Oracle's own tools?
+fn alone_on_line(sql: &str, pos: usize) -> bool {
+    let blank = |text: &str| text.chars().all(char::is_whitespace);
+    sql[pos..].starts_with('/')
+        && blank(sql[..pos].rsplit('\n').next().unwrap_or_default())
+        && blank(sql[pos + 1..].split('\n').next().unwrap_or_default())
+}
+
+/// Is the quote after `before` an Oracle `q'[...]'` or `nq'[...]'` string?
+fn delimited_prefix(before: &str) -> bool {
+    let Some(before) = before.strip_suffix(['q', 'Q']) else {
+        return false;
+    };
+    !before
+        .strip_suffix(['n', 'N'])
+        .unwrap_or(before)
+        .ends_with(is_word_char)
+}
+
+/// Length of `'[...]'`, where the character after the quote sets the end.
+fn delimited(rest: &str) -> usize {
+    let Some(open) = rest[1..].chars().next() else {
+        return rest.len();
+    };
+    let close = crate::sql::closing(open);
+    let body = 1 + open.len_utf8();
+    rest[body..]
+        .find(&format!("{close}'"))
+        .map_or(rest.len(), |at| body + at + close.len_utf8() + 1)
 }
 
 fn word(text: &str) -> usize {
@@ -203,7 +318,7 @@ mod tests {
     use super::*;
     use DriverKind::*;
 
-    const ALL: [DriverKind; 5] = [Sqlite, DuckDb, Postgres, MySql, SqlServer];
+    const ALL: [DriverKind; 6] = [Sqlite, DuckDb, Postgres, MySql, SqlServer, Oracle];
 
     fn text(name: &str, value: &str) -> BTreeMap<String, Param> {
         BTreeMap::from([(name.into(), Param::Text(value.into()))])
@@ -236,6 +351,11 @@ mod tests {
             (MySql, r#"SELECT 'it\'s :a', "\":a", `:a` # :a"#),
             (Sqlite, "SELECT [ :a ], ` :a `"),
             (SqlServer, "SELECT [ ]] :a ], geography::Point(1, 2, 4326)"),
+            (Oracle, "SELECT q'[it's :a]', nQ'!' :a !', Q'(' :a )' FROM dual"),
+            (
+                Oracle,
+                "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON x FOR EACH ROW BEGIN :new.a := :old.a; END;",
+            ),
         ] {
             assert!(names(kind, sql).is_empty(), "{sql}");
         }
@@ -248,6 +368,9 @@ mod tests {
             (MySql, "/* /* */ SELECT :a"),
             (Sqlite, "/* /* */ SELECT :a"),
             (SqlServer, r"SELECT '\', :a"),
+            (Oracle, "SELECT eq'[', :a FROM dual -- '"),
+            (Oracle, "/* /* */ SELECT :a FROM dual"),
+            (Oracle, "BEGIN x := :a; END;"),
         ] {
             assert_eq!(names(kind, sql), ["a"], "{sql}");
         }
@@ -257,11 +380,44 @@ mod tests {
     fn unfinished_sql_never_panics() {
         for kind in ALL {
             for sql in [
-                ":", "'", "\"é", "[", "`", "/*", "/", "--", "$", "$é", "$a$", "E'\\", ":é", "'\\",
+                ":", "'", "\"é", "[", "`", "/*", "/", "--", "$", "$é", "$a$", "E'\\", ":é", "'\\", "q'",
+                "q'é", "q'[", "WITH", "CREATE",
             ] {
                 let _ = names(kind, sql);
             }
         }
+    }
+
+    #[test]
+    fn oracle_scripts_follow_its_own_tools() {
+        let script = "-- first\nSELECT 'a;' FROM dual;\n\
+                      BEGIN\n  x;\n  y := 1 / 2;\nEND;\n/\n\
+                      create or replace editionable package body p as z; end;\n / \n\
+                      /* /* only a comment */;\n\
+                      CREATE TABLE t (a INT);\n/\nSELECT q'[;'\n]' FROM t";
+        let found: Vec<_> = statements(Oracle, script)
+            .into_iter()
+            .map(|range| &script[range])
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "SELECT 'a;' FROM dual",
+                "BEGIN\n  x;\n  y := 1 / 2;\nEND;",
+                "create or replace editionable package body p as z; end;",
+                "CREATE TABLE t (a INT)",
+                "SELECT q'[;'\n]' FROM t",
+            ]
+        );
+        let at = |needle: &str| {
+            let offset = script.find(needle).expect("needle");
+            statement_at(Some(Oracle), script, offset).map(|range| &script[range])
+        };
+        assert_eq!(at("first"), Some(found[0]));
+        assert_eq!(at("y := 1"), Some(found[1]));
+        assert_eq!(at("only a"), Some(found[2]));
+        assert_eq!(at("SELECT q"), Some(found[4]));
+        assert_eq!(statement_at(Some(Oracle), " -- nothing\n;", 3), None);
     }
 
     #[test]
@@ -270,6 +426,7 @@ mod tests {
         let bound = |kind| bind(kind, "SELECT :a, ':a'", &text("a", hostile)).unwrap();
         assert_eq!(bound(Sqlite), r"SELECT  '\''; DROP TABLE t; -- :b' , ':a'");
         assert_eq!(bound(DuckDb), bound(Sqlite));
+        assert_eq!(bound(Oracle), bound(Sqlite));
         assert_eq!(bound(SqlServer), r"SELECT  N'\''; DROP TABLE t; -- :b' , ':a'");
         assert_eq!(bound(Postgres), r"SELECT  E'\\''; DROP TABLE t; -- :b' , ':a'");
         assert_eq!(

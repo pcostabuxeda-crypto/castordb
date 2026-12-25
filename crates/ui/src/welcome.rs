@@ -79,6 +79,13 @@ pub fn view(busy: bool, session_enabled: Option<bool>) -> Element<'static, Messa
             (!busy).then_some(Message::NewClickHouse)
         ),
         shortcut(
+            Icon::Database,
+            ui::PURPLE,
+            "Connect to Oracle",
+            "Oracle Database 12.2 or later",
+            (!busy).then_some(Message::NewOracle)
+        ),
+        shortcut(
             Icon::Edit,
             ui::ORANGE,
             "Open SQL file",

@@ -20,6 +20,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   table previews are read-only there and a failed import into an existing table can
   leave rows behind; the import wizard says so.
 - The core API adds `DriverKind::ClickHouse`, `ClickHouseConfig` and `ClickHouseDriver`.
+- Connect to Oracle Database by service name, with TLS or an SSH tunnel and without
+  installing Oracle's client. Browse, filter, edit and export tables, run SQL and PL/SQL
+  scripts, cancel queries, see plans, structure and diagrams, compare schemas and import
+  CSV files. A script is one transaction, and a line with only `/` ends a PL/SQL block.
+- The core API adds `DriverKind::Oracle`, `OracleConfig`, `OracleDriver` and
+  `params::statement_at`.
+- Passwords without quotes after `IDENTIFIED BY` are left out of the query history.
 - Light theme. Choose **Dark**, **Light** or **System** on the home page or in the
   command palette. The change applies at once, and charts and diagrams are exported
   with the colors on screen. CastorDB still starts dark until you choose another.

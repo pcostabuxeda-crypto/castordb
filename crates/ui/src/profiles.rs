@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use castordb_core::{
-    ClickHouseConfig, ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SshAuth,
-    SshConfig, SslMode,
+    ClickHouseConfig, ConnectionConfig, DriverKind, MySqlConfig, OracleConfig, PostgresConfig,
+    SqlServerConfig, SshAuth, SshConfig, SslMode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -98,6 +98,17 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh: Option<SshTunnel>,
     },
+    /// `database` is the service name.
+    Oracle {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        #[serde(default, with = "SslModeDef")]
+        ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ssh: Option<SshTunnel>,
+    },
 }
 
 /// An SSH tunnel to reach a server. Its password or key passphrase lives in
@@ -152,6 +163,7 @@ impl Profile {
             Target::Mysql { .. } => DriverKind::MySql,
             Target::Sqlserver { .. } => DriverKind::SqlServer,
             Target::Clickhouse { .. } => DriverKind::ClickHouse,
+            Target::Oracle { .. } => DriverKind::Oracle,
         }
     }
 
@@ -193,6 +205,14 @@ impl Profile {
                 user,
                 ssh,
                 ..
+            }
+            | Target::Oracle {
+                host,
+                port,
+                database,
+                user,
+                ssh,
+                ..
             } => match ssh {
                 Some(ssh) => format!("{user}@{host}:{port}/{database} via {}", ssh.host),
                 None => format!("{user}@{host}:{port}/{database}"),
@@ -206,7 +226,8 @@ impl Profile {
             Target::Postgres { ssh, .. }
             | Target::Mysql { ssh, .. }
             | Target::Sqlserver { ssh, .. }
-            | Target::Clickhouse { ssh, .. } => ssh.as_ref(),
+            | Target::Clickhouse { ssh, .. }
+            | Target::Oracle { ssh, .. } => ssh.as_ref(),
             Target::Sqlite { .. } | Target::DuckDb { .. } => None,
         }
     }
@@ -273,6 +294,22 @@ impl Profile {
                 ssl_mode,
                 ..
             } => ConnectionConfig::ClickHouse(ClickHouseConfig {
+                host: host.clone(),
+                port: *port,
+                database: database.clone(),
+                user: user.clone(),
+                password,
+                ssl_mode: *ssl_mode,
+                ssh,
+            }),
+            Target::Oracle {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+                ..
+            } => ConnectionConfig::Oracle(OracleConfig {
                 host: host.clone(),
                 port: *port,
                 database: database.clone(),
@@ -496,6 +533,20 @@ mod tests {
                 },
                 save_password: false,
             },
+            Profile {
+                id: "c6".into(),
+                safety: Default::default(),
+                name: "Billing".into(),
+                target: Target::Oracle {
+                    host: "ora.example.com".into(),
+                    port: 1521,
+                    database: "ORCLPDB1".into(),
+                    user: "billing".into(),
+                    ssl_mode: SslMode::Prefer,
+                    ssh: None,
+                },
+                save_password: false,
+            },
         ]
     }
 
@@ -532,6 +583,11 @@ mod tests {
         assert!(matches!(
             samples()[4].to_config(None, None),
             ConnectionConfig::ClickHouse(_)
+        ));
+        assert!(text.contains("kind = \"oracle\""), "{text}");
+        assert!(matches!(
+            samples()[5].to_config(None, None),
+            ConnectionConfig::Oracle(_)
         ));
         assert!(text.contains("ssl_mode = \"require\""), "{text}");
         assert!(text.contains("key_path = "), "{text}");

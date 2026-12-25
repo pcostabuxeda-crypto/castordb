@@ -188,6 +188,29 @@ jobs:
       - *server-cache
       - run: cargo test -p castordb-core --test clickhouse --locked -- --include-ignored
 
+  oracle:
+    name: Oracle
+    runs-on: ubuntu-latest
+    services:
+      oracle:
+        image: container-registry.oracle.com/database/free:latest-lite
+        env:
+          ORACLE_PWD: castordb
+        ports:
+          - 1521:1521
+        options: >-
+          --health-cmd "echo 'SELECT 1 FROM dual;' | sqlplus -s -L system/castordb@localhost/FREEPDB1"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 60
+    env:
+      CASTORDB_ORACLE_URL: oracle://system:castordb@127.0.0.1:1521/FREEPDB1
+    steps:
+      - *checkout
+      - uses: dtolnay/rust-toolchain@stable
+      - *server-cache
+      - run: cargo test -p castordb-core --test oracle --locked
+
   msrv:
     name: MSRV (Rust 1.94)
     runs-on: ubuntu-latest

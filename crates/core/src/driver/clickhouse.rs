@@ -949,7 +949,7 @@ fn escape(bytes: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-fn tls_connector() -> Result<TlsConnector, DbError> {
+pub(super) fn tls_connector() -> Result<TlsConnector, DbError> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()

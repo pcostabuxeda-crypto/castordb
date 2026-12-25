@@ -45,7 +45,10 @@ impl EditPlan {
         }
         let target = match (kind, &table.schema) {
             (DriverKind::Sqlite, None) => format!("main.{}", table.sql_name()),
-            (DriverKind::DuckDb | DriverKind::Postgres | DriverKind::SqlServer, Some(_))
+            (
+                DriverKind::DuckDb | DriverKind::Postgres | DriverKind::SqlServer | DriverKind::Oracle,
+                Some(_),
+            )
             | (DriverKind::MySql, _) => table.sql_name_for(kind),
             (DriverKind::ClickHouse, _) => return Err(DbError::Edit(NO_CLICKHOUSE_EDITS)),
             _ => return Err(DbError::Edit("Invalid table schema.")),
@@ -58,6 +61,10 @@ impl EditPlan {
             let statement = match change {
                 Change::Insert(fields) if fields.is_empty() && kind == DriverKind::MySql => {
                     format!("INSERT INTO {target} () VALUES ()")
+                }
+                Change::Insert(fields) if fields.is_empty() && kind == DriverKind::Oracle => {
+                    let name = kind.quote(&columns[0].name);
+                    format!("INSERT INTO {target} ({name}) VALUES (DEFAULT)")
                 }
                 Change::Insert(fields) if fields.is_empty() => format!("INSERT INTO {target} DEFAULT VALUES"),
                 Change::Insert(fields) => {
@@ -161,6 +168,9 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
         {
             continue;
         }
+        if kind == DriverKind::Oracle && !oracle_comparable(&column.data_type) {
+            continue;
+        }
         if value.is_null() {
             if column.primary_key {
                 return Err(DbError::Edit("Rows with NULL primary keys are read-only."));
@@ -180,7 +190,7 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
             (DriverKind::Postgres, Value::Text(_)) => format!(r#"{name}::text COLLATE "C" = {old}"#),
             (DriverKind::Postgres, _) => format!("{name} = {old}"),
             // The literal converts to the column's type, so dates and decimals compare as values.
-            (DriverKind::DuckDb | DriverKind::SqlServer | DriverKind::ClickHouse, _) => {
+            (DriverKind::DuckDb | DriverKind::SqlServer | DriverKind::ClickHouse | DriverKind::Oracle, _) => {
                 format!("{name} = {old}")
             }
         });
@@ -188,13 +198,50 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
     Ok(clauses.join("\n  AND "))
 }
 
+/// Oracle has no equality for large objects, documents and vectors, and reads
+/// text for a local time zone column without the zone that CastorDB shows.
+fn oracle_comparable(data_type: &str) -> bool {
+    let name = data_type.to_ascii_uppercase();
+    !["CLOB", "NCLOB", "BLOB", "BFILE", "LONG", "LONG RAW", "JSON"].contains(&name.as_str())
+        && !name.ends_with("LOCAL TIME ZONE")
+        && !name.ends_with("XMLTYPE")
+        && !name.starts_with("VECTOR")
+        // Object types, always written with their owner.
+        && !name.starts_with('"')
+}
+
+/// An Oracle literal holds 4,000 bytes: longer text is joined from pieces.
+fn oracle_text(text: &str) -> Result<String, &'static str> {
+    // A character takes up to four bytes.
+    const PIECE: usize = 1000;
+    if text.len() <= 4 * PIECE {
+        return literal(DriverKind::Oracle, text);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let pieces = chars
+        .chunks(PIECE)
+        .map(|piece| {
+            let piece: String = piece.iter().collect();
+            Ok(format!("TO_CLOB({})", literal(DriverKind::Oracle, &piece)?))
+        })
+        .collect::<Result<Vec<_>, &str>>()?;
+    Ok(pieces.join(" || "))
+}
+
 pub(crate) fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
     Ok(match value {
         Value::Null => "NULL".into(),
+        Value::Text(s) if kind == DriverKind::Oracle => {
+            oracle_text(s).map_err(|_| DbError::Edit("Cell values cannot contain NUL."))?
+        }
         Value::Text(s) => literal(kind, s).map_err(|_| DbError::Edit("Cell values cannot contain NUL."))?,
-        Value::Bool(v) if kind == DriverKind::SqlServer => u8::from(*v).to_string(),
+        Value::Bool(v) if matches!(kind, DriverKind::SqlServer | DriverKind::Oracle) => {
+            u8::from(*v).to_string()
+        }
         Value::Bool(v) => v.to_string(),
         Value::Int(v) => v.to_string(),
+        // `d` keeps the exact double, and exponents that NUMBER cannot hold.
+        Value::Float(v) if v.is_finite() && kind == DriverKind::Oracle => format!("{v:?}d"),
         Value::Float(v) if v.is_finite() => format!("{v:?}"),
         Value::Float(_) => return Err(DbError::Edit("Non-finite numbers are unsupported.")),
         Value::Bytes(_) => {
@@ -206,6 +253,7 @@ pub(crate) fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError>
                 DriverKind::Postgres => format!("decode('{digits}', 'hex')"),
                 DriverKind::SqlServer => format!("0x{digits}"),
                 DriverKind::ClickHouse => format!("unhex('{digits}')"),
+                DriverKind::Oracle => format!("HEXTORAW('{digits}')"),
             }
         }
     })

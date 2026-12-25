@@ -25,7 +25,8 @@ use castordb_core::export::Output;
 use castordb_core::sample::SAMPLE_FILE_NAME;
 use castordb_core::schema::{Reference, Schema};
 use castordb_core::{
-    ClickHouseConfig, ColumnMeta, InsertInto, MySqlConfig, PostgresConfig, SqlServerConfig, TableRef,
+    ClickHouseConfig, ColumnMeta, InsertInto, MySqlConfig, OracleConfig, PostgresConfig, SqlServerConfig,
+    TableRef,
 };
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
@@ -78,6 +79,7 @@ pub enum Message {
     NewMySql,
     NewSqlServer,
     NewClickHouse,
+    NewOracle,
     Home,
     ToggleSidebar,
     SetSession(bool),
@@ -263,7 +265,8 @@ enum Keys {
 
 /// A database given on the command line: `castordb file.db` or
 /// `castordb postgres://user@host/db`, `castordb mysql://user@host/db`,
-/// `castordb sqlserver://user@host/db` or `castordb clickhouse://user@host/db`.
+/// `castordb sqlserver://user@host/db`, `castordb clickhouse://user@host/db` or
+/// `castordb oracle://user@host/service`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Startup {
     Local(PathBuf),
@@ -271,6 +274,7 @@ pub enum Startup {
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
     ClickHouse(ClickHouseConfig),
+    Oracle(OracleConfig),
 }
 
 impl Startup {
@@ -291,6 +295,10 @@ impl Startup {
         } else if text.starts_with("clickhouse://") || text.starts_with("ch://") {
             ClickHouseConfig::from_url(&text)
                 .map(Self::ClickHouse)
+                .map_err(|error| error.to_string())
+        } else if text.starts_with("oracle://") || text.starts_with("oracledb://") {
+            OracleConfig::from_url(&text)
+                .map(Self::Oracle)
                 .map_err(|error| error.to_string())
         } else {
             Ok(Self::Local(PathBuf::from(argument)))
@@ -514,6 +522,7 @@ impl App {
                     | Message::NewMySql
                     | Message::NewSqlServer
                     | Message::NewClickHouse
+                    | Message::NewOracle
                     | Message::OpenSample
                     | Message::FileDropped(_)
                     | Message::FilePicked(_)
@@ -747,6 +756,10 @@ impl App {
                         self.form = ConnectionForm::from_clickhouse(config);
                         self.connect()
                     }
+                    Some(Startup::Oracle(config)) => {
+                        self.form = ConnectionForm::from_oracle(config);
+                        self.connect()
+                    }
                     None => Task::none(),
                 }
             }
@@ -865,13 +878,18 @@ impl App {
                 self.filter = filter;
                 Task::none()
             }
-            Message::NewPostgres | Message::NewMySql | Message::NewSqlServer | Message::NewClickHouse => {
+            Message::NewPostgres
+            | Message::NewMySql
+            | Message::NewSqlServer
+            | Message::NewClickHouse
+            | Message::NewOracle => {
                 self.sidebar_open = true;
                 self.form_open = true;
                 self.form = match message {
                     Message::NewMySql => ConnectionForm::from_mysql(MySqlConfig::default()),
                     Message::NewSqlServer => ConnectionForm::from_sql_server(SqlServerConfig::default()),
                     Message::NewClickHouse => ConnectionForm::from_clickhouse(ClickHouseConfig::default()),
+                    Message::NewOracle => ConnectionForm::from_oracle(OracleConfig::default()),
                     _ => ConnectionForm::from_postgres(PostgresConfig::default()),
                 };
                 self.pending_delete = None;
@@ -1372,12 +1390,13 @@ impl App {
                 })
             }
             ImportEffect::LoadColumns(table) => {
+                let driver = self.connection.driver();
                 let known = self.tables.iter().find_map(|node| match &node.columns {
                     ColumnsState::Loaded(columns) if node.info.table == table => Some(columns),
                     _ => None,
                 });
                 match (known, &mut self.import) {
-                    (Some(columns), Some(wizard)) => wizard.columns_loaded(&table, Ok(columns)),
+                    (Some(columns), Some(wizard)) => wizard.columns_loaded(driver, &table, Ok(columns)),
                     _ => {
                         self.send(Request::LoadColumns(table));
                     }
@@ -1633,7 +1652,7 @@ impl App {
             }
             Event::Columns { table, columns } => {
                 if let Some(wizard) = &mut self.import {
-                    wizard.columns_loaded(&table, Ok(&columns));
+                    wizard.columns_loaded(self.connection.driver(), &table, Ok(&columns));
                 }
                 let task = if self.pending_edit.is_some()
                     && self.pending_edit == self.tab().query
@@ -1651,7 +1670,7 @@ impl App {
             }
             Event::ColumnsFailed { table, error } => {
                 if let Some(wizard) = &mut self.import {
-                    wizard.columns_loaded(&table, Err(&error));
+                    wizard.columns_loaded(self.connection.driver(), &table, Err(&error));
                 }
                 if self.pending_edit.is_some() && self.tab().preview_of.as_ref() == Some(&table) {
                     self.pending_edit = None;
@@ -2521,6 +2540,7 @@ impl App {
             return Task::none();
         }
         let Some(sql) = editor::sql_to_run(
+            self.connection.driver(),
             &tab.editor.text(),
             tab.editor.selection(),
             editor::cursor_offset(&tab.editor),
@@ -2547,7 +2567,13 @@ impl App {
         let tab = self.tab();
         let text = tab.editor.text();
         let cursor = editor::cursor_offset(&tab.editor);
-        let Some(sql) = editor::sql_to_run(&text, tab.editor.selection(), cursor, scope) else {
+        let Some(sql) = editor::sql_to_run(
+            self.connection.driver(),
+            &text,
+            tab.editor.selection(),
+            cursor,
+            scope,
+        ) else {
             self.notice = Some(String::from("Nothing to run"));
             return Task::none();
         };
@@ -4312,6 +4338,10 @@ mod startup_tests {
             };
             assert_eq!((config.port, config.database.as_str()), (port, "logs"));
         }
+        let Ok(Startup::Oracle(config)) = Startup::parse(OsStr::new("oracle://hr@db.local/ORCLPDB1")) else {
+            panic!("expected an Oracle target");
+        };
+        assert_eq!((config.port, config.database.as_str()), (1521, "ORCLPDB1"));
     }
 
     #[test]
@@ -4340,6 +4370,17 @@ mod startup_tests {
             panic!("expected a ClickHouse config");
         };
         assert_eq!((config.port, config.database.as_str()), (8123, "logs"));
+        let mut form = ConnectionForm::from_mysql(MySqlConfig::default());
+        form.update(FormMessage::Kind(DriverKind::Oracle));
+        assert_eq!((form.port.as_str(), form.user.as_str()), ("1521", "system"));
+        assert!(form.to_config(None, None).is_err(), "Oracle needs a service name");
+        form.update(FormMessage::PastedUrl(
+            "oracle://app:secret@db.local/ORCLPDB1".into(),
+        ));
+        let Ok(ConnectionConfig::Oracle(config)) = form.to_config(None, None) else {
+            panic!("expected an Oracle config");
+        };
+        assert_eq!((config.port, config.database.as_str()), (1521, "ORCLPDB1"));
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub enum DriverKind {
     MySql,
     SqlServer,
     ClickHouse,
+    Oracle,
 }
 
 impl fmt::Display for DriverKind {
@@ -26,6 +27,7 @@ impl fmt::Display for DriverKind {
             Self::MySql => "MySQL",
             Self::SqlServer => "SQL Server",
             Self::ClickHouse => "ClickHouse",
+            Self::Oracle => "Oracle",
         })
     }
 }
@@ -46,6 +48,7 @@ pub enum ConnectionConfig {
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
     ClickHouse(ClickHouseConfig),
+    Oracle(OracleConfig),
 }
 
 impl ConnectionConfig {
@@ -57,6 +60,7 @@ impl ConnectionConfig {
             Self::MySql(_) => DriverKind::MySql,
             Self::SqlServer(_) => DriverKind::SqlServer,
             Self::ClickHouse(_) => DriverKind::ClickHouse,
+            Self::Oracle(_) => DriverKind::Oracle,
         }
     }
 
@@ -67,6 +71,7 @@ impl ConnectionConfig {
             Self::MySql(c) => (&c.ssh, &c.host, c.port),
             Self::SqlServer(c) => (&c.ssh, &c.host, c.port),
             Self::ClickHouse(c) => (&c.ssh, &c.host, c.port),
+            Self::Oracle(c) => (&c.ssh, &c.host, c.port),
             Self::Sqlite { .. } | Self::DuckDb { .. } => return None,
         };
         ssh.as_ref().map(|ssh| (ssh, host.as_str(), port))
@@ -80,6 +85,7 @@ impl ConnectionConfig {
             Self::MySql(c) => (&mut c.host, &mut c.port, &mut c.ssh),
             Self::SqlServer(c) => (&mut c.host, &mut c.port, &mut c.ssh),
             Self::ClickHouse(c) => (&mut c.host, &mut c.port, &mut c.ssh),
+            Self::Oracle(c) => (&mut c.host, &mut c.port, &mut c.ssh),
             Self::Sqlite { .. } | Self::DuckDb { .. } => return config,
         };
         *h = host.to_owned();
@@ -96,6 +102,7 @@ impl ConnectionConfig {
             Self::MySql(c) => c.label(),
             Self::SqlServer(c) => c.label(),
             Self::ClickHouse(c) => c.label(),
+            Self::Oracle(c) => c.label(),
         }
     }
 }
@@ -498,6 +505,77 @@ impl ClickHouseConfig {
 
     pub fn label(&self) -> String {
         format!("{}@{}:{}/{}", self.user, self.host, self.port, self.database)
+    }
+}
+
+/// An Oracle server and one of its services (`database`), such as `FREEPDB1`.
+/// TLS has its own port; `prefer` tries it and falls back to a plain connection.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OracleConfig {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: Option<String>,
+    pub ssl_mode: SslMode,
+    pub ssh: Option<SshConfig>,
+}
+
+impl Default for OracleConfig {
+    fn default() -> Self {
+        Self {
+            host: "localhost".into(),
+            port: Self::DEFAULT_PORT,
+            database: String::new(),
+            user: "system".into(),
+            password: None,
+            ssl_mode: SslMode::Prefer,
+            ssh: None,
+        }
+    }
+}
+
+impl OracleConfig {
+    pub const DEFAULT_PORT: u16 = 1521;
+
+    pub fn from_url(input: &str) -> Result<Self, DbError> {
+        let defaults = MySqlConfig {
+            port: Self::DEFAULT_PORT,
+            user: "system".into(),
+            ..MySqlConfig::default()
+        };
+        let MySqlConfig {
+            host,
+            port,
+            database,
+            user,
+            password,
+            ssl_mode,
+            ..
+        } = server_url(input, ["oracle", "oracledb"], "Oracle", defaults)?;
+        Ok(Self {
+            host,
+            port,
+            database,
+            user,
+            password,
+            ssl_mode,
+            ssh: None,
+        })
+    }
+
+    pub fn label(&self) -> String {
+        format!("{}@{}:{}/{}", self.user, self.host, self.port, self.database)
+    }
+}
+
+impl fmt::Debug for OracleConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OracleConfig")
+            .field("target", &self.label())
+            .field("ssl_mode", &self.ssl_mode)
+            .field("ssh", &self.ssh)
+            .finish_non_exhaustive()
     }
 }
 
