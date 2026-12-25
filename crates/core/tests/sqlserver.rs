@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use castordb_core::{
     connect, ConnectionConfig, DatabaseDriver, DbError, DriverKind, Page, QueryOptions, SqlServerConfig,
-    TableKind, TableRef, Value,
+    SslMode, TableKind, TableRef, Value,
 };
 
 const ROWS: i64 = 1234;
@@ -258,6 +258,7 @@ async fn browse_uses_typed_predicates_and_literal_search() {
             column: 0,
             descending: true,
         }),
+        ..Browse::default()
     };
     let sql = |v: &Browse| v.sql(&people(), DriverKind::SqlServer, &page[0].columns).unwrap();
     let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
@@ -292,6 +293,14 @@ async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbEr
     let pages = run_all(&driver, "SELECT COUNT(*) FROM people", 10).await?;
     assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
     Ok(())
+}
+
+#[tokio::test]
+async fn foreign_keys_lead_to_their_rows() -> Result<(), DbError> {
+    let Some(url) = mssql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_references").await;
+    run_all(&driver, "CREATE SCHEMA geo", 10).await?;
+    common::exercise_references(driver.as_ref(), Some("dbo".into()), Some("geo".into())).await
 }
 
 #[tokio::test]
@@ -365,6 +374,16 @@ async fn cancel_stops_the_query_on_the_server() {
 
 /// CSV import inserts every row in one transaction: a new table gets the
 /// detected types, and a row the server rejects rolls back every row.
+/// The container signs its own certificate, so nobody can vouch for it.
+#[tokio::test]
+async fn verify_full_refuses_a_self_signed_certificate() {
+    let url = require_mssql!();
+    let mut config = config(&url, "master");
+    config.ssl_mode = SslMode::VerifyFull;
+    let error = connect(&ConnectionConfig::SqlServer(config)).await.err();
+    assert!(matches!(error, Some(DbError::Certificate(_))), "{error:?}");
+}
+
 #[tokio::test]
 async fn csv_import_inserts_rows_and_rolls_back_on_error() {
     use castordb_core::import::{self, ImportColumn, ImportPlan};
@@ -497,4 +516,105 @@ fn into_scores_plan(csv: &std::path::Path) -> castordb_core::import::ImportPlan 
 async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
     let driver = fixture(&require_mssql!(), "castor_export").await;
     common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, N'Café ☕ 東京' AS name, CAST(2.5 AS FLOAT) AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, N'second', -1.25, NULL, '@sum' ORDER BY id").await;
+}
+
+#[tokio::test]
+async fn query_parameters_keep_their_values() {
+    let driver = fixture(&require_mssql!(), "castor_params").await;
+    common::parameters_keep_values(driver.as_ref()).await;
+}
+
+#[tokio::test]
+async fn structure_can_be_run_again() -> Result<(), DbError> {
+    let Some(url) = mssql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_structure").await;
+    let structure = common::exercise_structure(
+        driver.as_ref(),
+        Some("dbo".into()),
+        "seq BIGINT IDENTITY(5, 2), body NVARCHAR(MAX), title NVARCHAR(40), at DATETIME2(3) DEFAULT GETDATE(), \
+         total AS (price * 2) PERSISTED, raw VARBINARY(16) NOT NULL,",
+        Some((
+            "CREATE TRIGGER st_log ON {s} AFTER INSERT, UPDATE AS SET NOCOUNT ON; SELECT 1",
+            "AFTER INSERT, UPDATE",
+        )),
+    )
+    .await?;
+    assert!(structure.rebuilt);
+    for part in [
+        "[seq] bigint IDENTITY(5, 2) NOT NULL",
+        "[body] nvarchar(max) NULL",
+        "[title] nvarchar(40) NULL",
+        "[at] datetime2(3) CONSTRAINT",
+        "PERSISTED",
+        "[raw] varbinary(16) NOT NULL",
+        "UNIQUE NONCLUSTERED INDEX [st_name]",
+    ] {
+        assert!(structure.sql.contains(part), "{part}\n{}", structure.sql);
+    }
+    run_all(
+        &driver,
+        "CREATE INDEX st_more ON [st Shops] (area DESC) INCLUDE (name) WHERE area > 1",
+        10,
+    )
+    .await?;
+    let table = TableRef {
+        schema: Some("dbo".into()),
+        name: "st Shops".into(),
+    };
+    let structure = driver.structure(&table).await?;
+    let index = structure.indexes.iter().find(|index| index.name == "st_more");
+    assert_eq!(
+        index.map(|index| index.detail.as_str()),
+        Some("NONCLUSTERED (area DESC) INCLUDE (name) WHERE ([area]>(1))")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn insert_export_rebuilds_the_table() {
+    let driver = fixture(&require_mssql!(), "castor_insert").await;
+    let columns = "(id INT IDENTITY PRIMARY KEY, [na]]me] NVARCHAR(MAX), score FLOAT, price DECIMAL(20,4), cash MONEY, \
+                   raw VARBINARY(9), day DATE, at DATETIME2, old DATETIME, zone DATETIMEOFFSET, flag BIT, \
+                   who UNIQUEIDENTIFIER, doc XML, never DATE, blank VARBINARY(9), nothing XML)";
+    common::inserts_rebuild_a_table(
+        driver.as_ref(),
+        &format!(
+            "CREATE TABLE dbo.source {columns}; CREATE TABLE dbo.copy {columns};
+             INSERT INTO dbo.source VALUES
+               (N'O''Neil \\' + NCHAR(10) + N'☕ \\' + NCHAR(13) + NCHAR(10) + N'end\\', 0.1, 12345.6789, 1.5, 0x00FF,
+                '2026-01-02', '2026-01-02 03:04:05.6789012', '2026-01-02T03:04:05.997', '2026-01-02 03:04:05 +02:00', 1,
+                '00000000-0000-0000-0000-000000000001', '<a b=\"1\">x</a>', NULL, NULL, NULL),
+               (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+               (N'', 1e300, -1, -2, 0x, '0001-01-01', '0001-01-01', '1753-01-01', '0001-01-01', 0, NULL, '', NULL, NULL, NULL);
+             DELETE FROM dbo.source WHERE id = 1; SET IDENTITY_INSERT dbo.source ON;
+             INSERT INTO dbo.source (id, [na]]me]) VALUES (900, N'after a gap \\' + NCHAR(10) + N'x');
+             SET IDENTITY_INSERT dbo.source OFF;"
+        ),
+        TableRef { schema: Some("dbo".into()), name: "copy".into() },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_running_query_is_listed_and_stopped() {
+    let driver = fixture(&require_mssql!(), "castor_activity").await;
+    common::a_running_query_is_listed_and_stopped(
+        driver.as_ref(),
+        "WAITFOR DELAY '00:00:30' /* castor_slow */",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn rows_match_another_engine() {
+    let config = SqlServerConfig::from_url(&require_mssql!()).expect("url");
+    let types = [
+        "BIT",
+        "DECIMAL(9, 2)",
+        "DATETIME2",
+        "DATE",
+        "UNIQUEIDENTIFIER",
+        "FLOAT",
+    ];
+    common::rows_match_another_engine(ConnectionConfig::SqlServer(config), Some("dbo"), types, "").await;
 }

@@ -1,11 +1,23 @@
 //! Use one drawing for Iced and PNG so exports have the same labels and scope.
 use super::{Chart, Kind};
-use iced::Point;
+use crate::design::{tone, Tone, BASE, LINE, MUTED, RAISED, SOFT, TEXT};
+use iced::{color, Point};
 use std::fmt::Write as _;
 
-const COLORS: [&str; 12] = [
-    "#5de0bf", "#87bbff", "#ffb378", "#ff8995", "#bb9eff", "#efda7a", "#61c2d8", "#f59eda", "#afe48f",
-    "#90a0fd", "#e19f77", "#c3d1e4",
+/// The light colours keep neighbours apart for colour-blind readers.
+pub(super) const COLORS: [Tone; 12] = [
+    tone(color!(0x5de0bf), color!(0x0b9478)),
+    tone(color!(0x87bbff), color!(0x2a6fd6)),
+    tone(color!(0xffb378), color!(0xe0730a)),
+    tone(color!(0xff8995), color!(0xc92a56)),
+    tone(color!(0xbb9eff), color!(0x1191b8)),
+    tone(color!(0xefda7a), color!(0x5c9a22)),
+    tone(color!(0x61c2d8), color!(0xc2499a)),
+    tone(color!(0xf59eda), color!(0xa88500)),
+    tone(color!(0xafe48f), color!(0x7d4fd6)),
+    tone(color!(0x90a0fd), color!(0xb5623a)),
+    tone(color!(0xe19f77), color!(0x0092a8)),
+    tone(color!(0xc3d1e4), color!(0x4a5fd0)),
 ];
 
 pub(super) fn short(value: &str, n: usize) -> String {
@@ -124,7 +136,7 @@ impl Scale {
 }
 
 impl Chart {
-    fn color(&self, i: usize) -> &'static str {
+    fn color(&self, i: usize) -> Tone {
         COLORS[(self.color + i) % COLORS.len()]
     }
 
@@ -135,10 +147,10 @@ impl Chart {
         let x = label(&self.fields[self.x].1, max_chars);
         let mut art = format!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">
-<rect width="100%" height="100%" fill="#13161d"/>
-<g font-family="Segoe UI, Arial, DejaVu Sans, Liberation Sans, sans-serif" font-size="12" fill="#aebdd1">
+<rect width="100%" height="100%" fill="{BASE}"/>
+<g font-family="Segoe UI, Arial, DejaVu Sans, Liberation Sans, sans-serif" font-size="12" fill="{SOFT}">
 <rect x="24" y="24" width="11" height="11" rx="3" fill="{color}"/>
-<text x="46" y="36" font-weight="bold" font-size="18" fill="#e9edf5">{y} by {x}</text>
+<text x="46" y="36" font-weight="bold" font-size="18" fill="{TEXT}">{y} by {x}</text>
 <text x="24" y="59">{}</text>"##,
             self.note
         );
@@ -154,8 +166,8 @@ impl Chart {
             let ty = if at.y < 145.0 { at.y + 12.0 } else { at.y - 73.0 };
             let _ = write!(
                 art,
-                r##"<g transform="translate({tx} {ty})"><rect width="224" height="59" rx="7" stroke="#64758e" fill="#222834"/>
-<text x="13" y="21">{}</text><text x="13" y="44" font-size="15" font-weight="bold" fill="#ffffff">{}</text></g>"##,
+                r##"<g transform="translate({tx} {ty})"><rect width="224" height="59" rx="7" stroke="{MUTED}" fill="{RAISED}"/>
+<text x="13" y="21">{}</text><text x="13" y="44" font-size="15" font-weight="bold" fill="{TEXT}">{}</text></g>"##,
                 label(&d.label, 21),
                 format_number(d.y)
             );
@@ -189,7 +201,7 @@ impl Chart {
             let y = bottom - f * height;
             let _ = write!(
                 art,
-                r##"<path d="M{left} {y}h{width}" stroke="#303744"/><text x="77" y="{}" text-anchor="end">{}</text>"##,
+                r##"<path d="M{left} {y}h{width}" stroke="{LINE}"/><text x="77" y="{}" text-anchor="end">{}</text>"##,
                 y + 4.0,
                 ys.tick(i as f64 / ticks as f64)
             );
@@ -197,7 +209,7 @@ impl Chart {
         let baseline = if bars { y_pos(0.0) } else { bottom };
         let _ = write!(
             art,
-            r##"<path d="M{left} {baseline}h{width}" stroke="#637189"/>"##
+            r##"<path d="M{left} {baseline}h{width}" stroke="{MUTED}"/>"##
         );
         if scatter {
             let n = (width / 95.0).floor().clamp(1.0, 8.0) as usize;
@@ -250,7 +262,7 @@ impl Chart {
                 if step > 75.0 {
                     let _ = write!(
                         art,
-                        r##"<text x="{x}" y="{}" text-anchor="middle" fill="#e9edf5" font-weight="bold">{}</text>"##,
+                        r##"<text x="{x}" y="{}" text-anchor="middle" fill="{TEXT}" font-weight="bold">{}</text>"##,
                         if d.y < 0.0 { y + 15.0 } else { y - 9.0 },
                         format_number(d.y)
                     );
@@ -294,7 +306,7 @@ impl Chart {
                 let large = u8::from(end - start > std::f32::consts::PI);
                 let _ = write!(
                     art,
-                    r##"<path d="M{} {}L{} {}A{r} {r} 0 {large} 1 {} {}Z" fill="{color}" stroke="#13161d" stroke-width="2"/>"##,
+                    r##"<path d="M{} {}L{} {}A{r} {r} 0 {large} 1 {} {}Z" fill="{color}" stroke="{BASE}" stroke-width="2"/>"##,
                     c.x, c.y, a.x, a.y, b.x, b.y
                 );
             }
@@ -303,7 +315,7 @@ impl Chart {
             let n = ((w - x - 105.0) / 8.0).clamp(3.0, 32.0) as usize;
             let _ = write!(
                 art,
-                r##"<rect x="{x}" y="{}" width="10" height="10" rx="2" fill="{color}"/><text x="{}" y="{}" fill="#e9edf5">{}</text><text x="{}" y="{}" text-anchor="end">{:.1}%</text>"##,
+                r##"<rect x="{x}" y="{}" width="10" height="10" rx="2" fill="{color}"/><text x="{}" y="{}" fill="{TEXT}">{}</text><text x="{}" y="{}" text-anchor="end">{:.1}%</text>"##,
                 y - 5.0,
                 x + 20.0,
                 y + 4.0,

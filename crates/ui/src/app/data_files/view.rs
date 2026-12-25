@@ -1,10 +1,11 @@
+use super::combine::SAMPLED_FILES;
 use super::{message, Action, Browser, Field, Message, Scan, SAMPLE, VISIBLE_COLUMNS};
 use crate::design::{self as ui, Icon};
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::{button, checkbox, column, container, row, scrollable, space, text, Column, Row};
 use iced::{Center, Element, Fill, Font};
 
-fn short(value: &str, limit: usize) -> String {
+pub(super) fn short(value: &str, limit: usize) -> String {
     match value.char_indices().nth(limit) {
         Some((end, _)) => format!("{}…", &value[..end]),
         None => value.to_owned(),
@@ -26,7 +27,7 @@ fn table<'a>(rows: Column<'a, Message>) -> Element<'a, Message> {
     .into()
 }
 
-fn label(value: impl Into<String>, width: u32, color: iced::Color) -> Element<'static, Message> {
+fn label(value: impl Into<String>, width: u32, color: ui::Tone) -> Element<'static, Message> {
     let value = value.into();
     let limit = (width as usize).saturating_sub(20) / 8;
     let display = short(&value, limit);
@@ -64,6 +65,7 @@ fn tab(name: &'static str, selected: bool, columns: bool) -> Element<'static, Me
 
 impl Browser {
     fn file_list(&self) -> Element<'_, Message> {
+        let several = self.paths.len() > 1;
         let mut files = Column::new().spacing(5);
         for (i, path) in self.paths.iter().enumerate() {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -77,12 +79,20 @@ impl Browser {
                 "CSV" => ui::BLUE,
                 _ => ui::ORANGE,
             };
-            let active = i == self.active;
+            let active = match &self.combined {
+                Some(combined) => combined.paths.contains(path),
+                None => i == self.active,
+            };
             files = files.push(
                 row![
+                    several.then(|| {
+                        checkbox(self.marked.contains(path))
+                            .size(15)
+                            .on_toggle(move |v| message(Action::Mark(i, v)))
+                    }),
                     button(
                         column![
-                            text(short(&name, 25)).size(13).wrapping(text::Wrapping::None),
+                            text(short(&name, 20)).size(13).wrapping(text::Wrapping::None),
                             text(ext).size(10).font(ui::BOLD).color(color),
                         ]
                         .spacing(4)
@@ -97,6 +107,31 @@ impl Browser {
                 .spacing(4),
             );
         }
+        let marked = self.marked.len();
+        let combine = several.then(|| {
+            column![
+                button(
+                    text(if marked > 1 {
+                        format!("Combine {marked} files")
+                    } else {
+                        "Combine files".into()
+                    })
+                    .size(13)
+                    .center()
+                    .width(Fill)
+                )
+                .style(ui::secondary)
+                .padding(9)
+                .width(Fill)
+                .on_press_maybe((marked > 1).then_some(message(Action::Combine))),
+                checkbox(marked == self.paths.len())
+                    .label("Select all")
+                    .size(15)
+                    .text_size(13)
+                    .on_toggle(|v| message(Action::MarkAll(v))),
+            ]
+            .spacing(14)
+        });
         let title = row![
             ui::heading("LOCAL FILES").width(Fill),
             text(self.paths.len()).size(12).color(ui::MUTED)
@@ -109,17 +144,22 @@ impl Browser {
                     .style(ui::secondary)
                     .padding(9)
                     .width(Fill),
+                combine,
                 scrollable(files).height(Fill),
                 ui::divider(),
-                text("Drop Parquet, CSV or JSON files here to preview them without importing.")
-                    .size(12)
-                    .color(ui::MUTED)
+                text(if several {
+                    "Tick files of the same format to combine them by column name."
+                } else {
+                    "Drop Parquet, CSV or JSON files here to preview them without importing."
+                })
+                .size(12)
+                .color(ui::MUTED)
             ]
             .spacing(14),
         )
         .style(ui::surface(ui::PANEL))
         .height(Fill)
-        .width(248)
+        .width(268)
         .padding(16)
         .into()
     }
@@ -228,14 +268,22 @@ impl Browser {
             .center(Fill)
             .into();
         };
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        let (name, location) = match &self.combined {
+            Some(combined) => {
+                let files: Vec<_> = (0..combined.paths.len()).collect();
+                (format!("{} files combined", files.len()), combined.files(&files))
+            }
+            None => (
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                path.display().to_string(),
+            ),
+        };
         let title = column![
             text(name).size(22).font(ui::BOLD).wrapping(text::Wrapping::None),
-            text(path.display().to_string())
+            text(location)
                 .size(12)
                 .color(ui::MUTED)
                 .wrapping(text::Wrapping::None),
@@ -252,7 +300,12 @@ impl Browser {
                 button(
                     row![
                         Icon::Chart.draw(15.0, ui::ACCENT),
-                        text("Analyze full file").size(13)
+                        text(if self.combined.is_some() {
+                            "Analyze all files"
+                        } else {
+                            "Analyze full file"
+                        })
+                        .size(13)
                     ]
                     .spacing(8)
                     .align_y(Center)
@@ -266,7 +319,40 @@ impl Browser {
             .into()
         };
         let mut body = column![row![title, activity].spacing(12).align_y(Center)].spacing(15);
+        if let Some(combined) = &self.combined {
+            body = body.push(
+                checkbox(combined.origin)
+                    .label("Add a column with the source file name")
+                    .size(15)
+                    .text_size(13)
+                    .on_toggle_maybe(
+                        (self.pending.is_none() && !combined.schemas.is_empty())
+                            .then_some(|v| message(Action::Origin(v))),
+                    ),
+            );
+        }
+        if !self.differences.is_empty() {
+            let lines = self
+                .differences
+                .iter()
+                .fold(Column::new().spacing(4), |lines, line| {
+                    lines.push(text(line).size(12).color(ui::SOFT))
+                });
+            body = body.push(
+                container(
+                    column![
+                        ui::heading("DIFFERENCES BETWEEN FILES"),
+                        container(scrollable(lines).width(Fill)).max_height(70)
+                    ]
+                    .spacing(7),
+                )
+                .width(Fill)
+                .padding(12)
+                .style(ui::frame(ui::PANEL, ui::ORANGE)),
+            );
+        }
         let status = match self.pending {
+            Some((_, Scan::Schemas)) => "Comparing columns…".to_owned(),
             Some((_, Scan::Statistics)) => "Analyzing all rows…".to_owned(),
             Some((_, Scan::Preview)) => "Reading preview…".to_owned(),
             None if self.total.is_some() => format!(
@@ -329,7 +415,18 @@ impl Browser {
         }
         body = body.push(content);
         if !self.columns_view {
-            let note = if self.fields.len() > VISIBLE_COLUMNS {
+            let note = if let Some(combined) = &self.combined {
+                let files = combined.paths.len().min(SAMPLED_FILES);
+                let columns = if self.fields.len() > VISIBLE_COLUMNS {
+                    format!(" and {VISIBLE_COLUMNS} columns")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "Showing up to {} rows{columns} from each of the first {files} files. Choose Analyze all files for statistics across all rows.",
+                    SAMPLE.div_ceil(files)
+                )
+            } else if self.fields.len() > VISIBLE_COLUMNS {
                 format!("Preview limited to {SAMPLE} rows and {VISIBLE_COLUMNS} columns. Open Columns & statistics for all columns.")
             } else {
                 format!(

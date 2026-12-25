@@ -6,14 +6,14 @@ use std::collections::HashMap;
 use castordb_core::{ColumnMeta, Value};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, space, text, Column};
-use iced::{Center, Color, Element, Fill, FillPortion, Font};
+use iced::{Center, Element, Fill, FillPortion, Font};
 
 use crate::app::Message;
 use crate::design::{self as ui, Icon};
 
 /// How many of the most frequent values the panel lists.
 const TOP_VALUES: usize = 8;
-const NULL_COLOR: Color = iced::color!(0xc9aedc);
+const NULL_COLOR: ui::Tone = ui::PURPLE;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
@@ -406,7 +406,7 @@ fn preview(value: &str) -> String {
     }
 }
 
-fn tile(label: &'static str, value: String, color: Color) -> Element<'static, Message> {
+fn tile(label: &'static str, value: String, color: ui::Tone) -> Element<'static, Message> {
     container(
         column![
             text(label).size(11).font(ui::BOLD).color(ui::MUTED),
@@ -467,7 +467,7 @@ fn portion(n: usize, total: usize) -> u16 {
         .clamp(1.0, 1000.0) as u16
 }
 
-fn fill(color: Color, portion: u16) -> Element<'static, Message> {
+fn fill(color: ui::Tone, portion: u16) -> Element<'static, Message> {
     container(space())
         .width(FillPortion(portion))
         .height(Fill)

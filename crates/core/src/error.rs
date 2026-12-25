@@ -13,6 +13,18 @@ pub enum DbError {
     #[error("{0}")]
     SqlServer(String),
 
+    /// A ClickHouse error, with the server's own message when it sent one.
+    #[error("{0}")]
+    ClickHouse(String),
+
+    /// An Oracle error, with the server's own message when it sent one.
+    #[error("{0}")]
+    Oracle(String),
+
+    /// A libSQL error, with the server's own message when it sent one.
+    #[error("{0}")]
+    LibSql(String),
+
     #[error("database file not found: {}", .0.display())]
     FileNotFound(PathBuf),
 
@@ -36,8 +48,16 @@ pub enum DbError {
     #[error("SSH tunnel: {host} has an unknown host key {fingerprint}")]
     UnknownHostKey { host: String, fingerprint: String },
 
+    /// `verify-full` did not accept the server's certificate.
+    #[error("{0}")]
+    Certificate(String),
+
     #[error("could not reach the server within {0} seconds")]
     ConnectTimeout(u64),
+
+    /// The query to stop has already ended, or its id belongs to another one.
+    #[error("That query has already finished.")]
+    Finished,
 
     #[error("query cancelled")]
     Cancelled,

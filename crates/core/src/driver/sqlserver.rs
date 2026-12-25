@@ -21,12 +21,14 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use tokio_util::sync::CancellationToken;
 
-use super::DatabaseDriver;
+use super::{tls, DatabaseDriver};
+use crate::activity::{Running, MAX_SQL};
 use crate::config::{DriverKind, SqlServerConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::plan::ShowplanRow;
 use crate::query::{self, PageSender, QueryCursor, QueryOptions};
+use crate::structure::{self, Item, Structure};
 use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
@@ -49,12 +51,13 @@ pub struct SqlServerDriver {
 
 impl SqlServerDriver {
     pub async fn connect(config: &SqlServerConfig) -> Result<Self, DbError> {
-        Self::connect_with_access(config, false).await
+        Self::connect_with_access(config, false, None).await
     }
 
     pub(super) async fn connect_with_access(
         config: &SqlServerConfig,
         read_only: bool,
+        tunnel: Option<u16>,
     ) -> Result<Self, DbError> {
         let mut options = Config::new();
         options.host(&config.host);
@@ -65,7 +68,7 @@ impl SqlServerDriver {
             &config.user,
             config.password.as_deref().unwrap_or_default(),
         ));
-        // Like libpq's prefer and require: encrypt, but do not verify the
+        // Like libpq, prefer and require encrypt, but do not verify the
         // certificate, which is self-signed on most installations.
         match config.ssl_mode {
             SslMode::Disable => options.encryption(EncryptionLevel::NotSupported),
@@ -77,8 +80,18 @@ impl SqlServerDriver {
                 options.encryption(EncryptionLevel::Required);
                 options.trust_cert();
             }
+            SslMode::VerifyFull => {
+                options.encryption(EncryptionLevel::Required);
+                if let Some(pem) = tls::ca_bundle(config.ssl_mode, config.ca_file.as_deref()).await? {
+                    options.trust_cert_ca_bundle(pem);
+                }
+            }
         }
         let pool = Pool {
+            address: match tunnel {
+                Some(port) => format!("127.0.0.1:{port}"),
+                None => options.get_addr(),
+            },
             config: options,
             idle: Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
@@ -98,6 +111,8 @@ impl SqlServerDriver {
 /// clean finish; on any error or cancellation it is dropped, closing the socket.
 struct Pool {
     config: Config,
+    /// Not the host of `config` when an SSH tunnel leads to it.
+    address: String,
     idle: Mutex<Vec<(Connection, Instant)>>,
     permits: Arc<Semaphore>,
 }
@@ -122,7 +137,7 @@ impl Pool {
         };
         let client = match reusable {
             Some(client) => client,
-            None => tokio::time::timeout(CONNECT_TIMEOUT, open(&self.config))
+            None => tokio::time::timeout(CONNECT_TIMEOUT, open(&self.config, &self.address))
                 .await
                 .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??,
         };
@@ -139,8 +154,8 @@ impl Pool {
     }
 }
 
-async fn open(config: &Config) -> Result<Connection, DbError> {
-    let tcp = TcpStream::connect(config.get_addr()).await?;
+async fn open(config: &Config, address: &str) -> Result<Connection, DbError> {
+    let tcp = TcpStream::connect(address).await?;
     tcp.set_nodelay(true)?;
     Ok(Client::connect(config.clone(), tcp.compat_write()).await?)
 }
@@ -157,6 +172,42 @@ impl DatabaseDriver for SqlServerDriver {
 
     fn label(&self) -> &str {
         &self.label
+    }
+
+    async fn running_queries(&self) -> Result<Vec<Running>, DbError> {
+        let sql = format!(
+            "SELECT CAST(r.session_id AS nvarchar(20)), s.login_name, COALESCE(DB_NAME(r.database_id), N''), \
+               CONCAT(s.program_name, N' · ' + s.host_name), \
+               CAST(r.total_elapsed_time / 1000.0 AS nvarchar(40)), \
+               CASE WHEN r.blocking_session_id <> 0 \
+                 THEN CONCAT(N'Blocked by ', r.blocking_session_id) ELSE COALESCE(r.wait_type, N'') END, \
+               COALESCE(LEFT(t.text, {MAX_SQL}), N'') \
+             FROM sys.dm_exec_requests r \
+             JOIN sys.dm_exec_sessions s ON s.session_id = r.session_id \
+             OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t \
+             WHERE s.is_user_process = 1 AND r.session_id <> @@SPID \
+             ORDER BY r.total_elapsed_time DESC"
+        );
+        let rows = self.rows(&sql, &[]).await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Running {
+                    id: text(row, 0)?,
+                    user: text(row, 1)?,
+                    database: text(row, 2)?,
+                    client: text(row, 3)?,
+                    seconds: text(row, 4)?.parse().unwrap_or_default(),
+                    state: text(row, 5)?,
+                    sql: text(row, 6)?,
+                })
+            })
+            .collect()
+    }
+
+    /// T-SQL can only end a whole session, which rolls its transaction back.
+    async fn stop_query(&self, id: &str) -> Result<(), DbError> {
+        let id: u16 = id.parse().map_err(|_| DbError::Finished)?;
+        self.rows(&format!("KILL {id}"), &[]).await.map(drop)
     }
 
     async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {
@@ -229,7 +280,8 @@ impl DatabaseDriver for SqlServerDriver {
                 "SELECT OBJECT_SCHEMA_NAME(k.parent_object_id), OBJECT_NAME(k.parent_object_id), \
                         COL_NAME(k.parent_object_id, k.parent_column_id), \
                         OBJECT_SCHEMA_NAME(k.referenced_object_id), OBJECT_NAME(k.referenced_object_id), \
-                        COL_NAME(k.referenced_object_id, k.referenced_column_id) \
+                        COL_NAME(k.referenced_object_id, k.referenced_column_id), \
+                        CONVERT(NVARCHAR(20), k.constraint_object_id) \
                  FROM sys.foreign_key_columns k \
                  ORDER BY k.constraint_object_id, k.constraint_column_id",
                 &[],
@@ -237,6 +289,7 @@ impl DatabaseDriver for SqlServerDriver {
             .await?;
         for row in &links {
             builder.link(
+                text(row, 6)?,
                 table(text(row, 0)?, text(row, 1)?),
                 text(row, 2)?,
                 table(text(row, 3)?, text(row, 4)?),
@@ -244,6 +297,168 @@ impl DatabaseDriver for SqlServerDriver {
             );
         }
         Ok(builder.finish())
+    }
+
+    async fn structure(&self, table: &TableRef) -> Result<Structure, DbError> {
+        let kind = self.kind();
+        let quoted = |columns: &[String]| columns.iter().map(|c| kind.quote(c)).collect::<Vec<_>>();
+        let target = TableRef {
+            schema: Some(table.schema.clone().unwrap_or_else(|| "dbo".into())),
+            name: table.name.clone(),
+        }
+        .sql_name_for(kind);
+        let id: &[&dyn ToSql] = &[&target.as_str()];
+        let mut out = Structure::default();
+        let object = self
+            .rows(
+                "SELECT RTRIM(type), OBJECT_DEFINITION(object_id) FROM sys.objects \
+                 WHERE object_id = OBJECT_ID(@P1)",
+                id,
+            )
+            .await?;
+        let object = object.first().ok_or_else(|| structure::missing(table))?;
+        let view = text(object, 0)? == "V";
+
+        let mut parts = Vec::new();
+        if !view {
+            // The type needs its length, precision or scale, as in CREATE TABLE.
+            let columns = self
+                .rows(
+                    "SELECT QUOTENAME(c.name) + ' ' + CASE WHEN cc.definition IS NOT NULL \
+                       THEN 'AS ' + cc.definition + CASE cc.is_persisted WHEN 1 THEN ' PERSISTED' ELSE '' END \
+                       ELSE CASE WHEN t.is_user_defined = 1 \
+                              THEN QUOTENAME(SCHEMA_NAME(t.schema_id)) + '.' + QUOTENAME(t.name) \
+                              ELSE t.name + CASE \
+                                WHEN t.name IN ('varchar', 'char', 'varbinary', 'binary', 'nvarchar', 'nchar') \
+                                  THEN '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CONVERT(varchar(10), \
+                                    c.max_length / CASE WHEN t.name LIKE 'n%' THEN 2 ELSE 1 END) END + ')' \
+                                WHEN t.name IN ('decimal', 'numeric') THEN '(' + CONVERT(varchar(10), c.precision) \
+                                  + ', ' + CONVERT(varchar(10), c.scale) + ')' \
+                                WHEN t.name IN ('datetime2', 'time', 'datetimeoffset') \
+                                  THEN '(' + CONVERT(varchar(10), c.scale) + ')' ELSE '' END END \
+                         + COALESCE(' IDENTITY(' + CONVERT(varchar(40), ic.seed_value) + ', ' \
+                             + CONVERT(varchar(40), ic.increment_value) + ')', '') \
+                         + COALESCE(' CONSTRAINT ' + QUOTENAME(d.name) + ' DEFAULT ' + d.definition, '') \
+                         + CASE c.is_nullable WHEN 1 THEN ' NULL' ELSE ' NOT NULL' END END \
+                     FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
+                     LEFT JOIN sys.computed_columns cc \
+                       ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
+                     LEFT JOIN sys.identity_columns ic \
+                       ON ic.object_id = c.object_id AND ic.column_id = c.column_id \
+                     LEFT JOIN sys.default_constraints d ON d.object_id = c.default_object_id \
+                     WHERE c.object_id = OBJECT_ID(@P1) ORDER BY c.column_id",
+                    id,
+                )
+                .await?;
+            for row in &columns {
+                parts.push(text(row, 0)?);
+            }
+        }
+        let keys = self
+            .rows(
+                "SELECT k.name, CASE k.type WHEN 'PK' THEN 'PRIMARY KEY' ELSE 'UNIQUE' END, \
+                        COL_NAME(ic.object_id, ic.column_id), i.type_desc COLLATE DATABASE_DEFAULT \
+                 FROM sys.key_constraints k \
+                 JOIN sys.indexes i ON i.object_id = k.parent_object_id AND i.index_id = k.unique_index_id \
+                 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+                 WHERE k.parent_object_id = OBJECT_ID(@P1) AND ic.key_ordinal > 0 \
+                 ORDER BY k.type, k.name, ic.key_ordinal",
+                id,
+            )
+            .await?;
+        for (name, rows) in by_name(&keys)? {
+            let (key, columns) = (text(rows[0], 1)?, texts(&rows, 2)?);
+            parts.push(format!(
+                "CONSTRAINT {} {key} {} {}",
+                kind.quote(&name),
+                text(rows[0], 3)?,
+                structure::list(&quoted(&columns))
+            ));
+            out.keys.push(Item {
+                name,
+                detail: format!("{key} {}", structure::list(&columns)),
+            });
+        }
+        let links = self
+            .rows(
+                "SELECT f.name, COL_NAME(k.parent_object_id, k.parent_column_id), \
+                        OBJECT_SCHEMA_NAME(f.referenced_object_id), OBJECT_NAME(f.referenced_object_id), \
+                        COL_NAME(k.referenced_object_id, k.referenced_column_id), \
+                        REPLACE(f.update_referential_action_desc, '_', ' '), \
+                        REPLACE(f.delete_referential_action_desc, '_', ' ') \
+                 FROM sys.foreign_keys f \
+                 JOIN sys.foreign_key_columns k ON k.constraint_object_id = f.object_id \
+                 WHERE f.parent_object_id = OBJECT_ID(@P1) ORDER BY f.name, k.constraint_column_id",
+                id,
+            )
+            .await?;
+        for (name, rows) in by_name(&links)? {
+            let (columns, references) = (texts(&rows, 1)?, texts(&rows, 4)?);
+            let target = TableRef {
+                schema: Some(text(rows[0], 2)?),
+                name: text(rows[0], 3)?,
+            };
+            let (update, delete) = (text(rows[0], 5)?, text(rows[0], 6)?);
+            parts.push(format!(
+                "CONSTRAINT {} {}",
+                kind.quote(&name),
+                structure::foreign_key(
+                    &quoted(&columns),
+                    &target.sql_name_for(kind),
+                    &quoted(&references),
+                    &update,
+                    &delete
+                )
+            ));
+            let target = target.display_name();
+            out.keys.push(Item {
+                name,
+                detail: structure::foreign_key(&columns, &target, &references, &update, &delete),
+            });
+        }
+        let checks = self
+            .rows(
+                "SELECT name, definition FROM sys.check_constraints \
+                 WHERE parent_object_id = OBJECT_ID(@P1) ORDER BY name",
+                id,
+            )
+            .await?;
+        for row in &checks {
+            parts.push(format!(
+                "CONSTRAINT {} CHECK {}",
+                kind.quote(&text(row, 0)?),
+                text(row, 1)?
+            ));
+        }
+        if view {
+            out.push_sql(&source(object, 1)?);
+        } else {
+            out.push_sql(&structure::create_table(
+                &format!("CREATE TABLE {target}"),
+                &parts,
+            ));
+            out.rebuilt = true;
+        }
+        self.structure_indexes(&target, &mut out).await?;
+        let triggers = self
+            .rows(
+                "SELECT t.name, OBJECT_DEFINITION(t.object_id), \
+                        CASE t.is_instead_of_trigger WHEN 1 THEN 'INSTEAD OF ' ELSE 'AFTER ' END, e.type_desc \
+                 FROM sys.triggers t JOIN sys.trigger_events e ON e.object_id = t.object_id \
+                 WHERE t.parent_id = OBJECT_ID(@P1) ORDER BY t.name, e.type",
+                id,
+            )
+            .await?;
+        for (name, rows) in by_name(&triggers)? {
+            // SQL Server only accepts CREATE TRIGGER as the first statement of a batch.
+            out.sql.push_str("\nGO");
+            out.push_sql(&source(rows[0], 1)?);
+            out.triggers.push(Item {
+                name,
+                detail: format!("{}{}", text(rows[0], 2)?, texts(&rows, 3)?.join(", ")),
+            });
+        }
+        Ok(out)
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
@@ -316,6 +531,64 @@ impl DatabaseDriver for SqlServerDriver {
 }
 
 impl SqlServerDriver {
+    async fn structure_indexes(&self, target: &str, out: &mut Structure) -> Result<(), DbError> {
+        let kind = self.kind();
+        let rows = self
+            .rows(
+                "SELECT i.name, COL_NAME(ic.object_id, ic.column_id), \
+                        CASE ic.is_descending_key WHEN 1 THEN ' DESC' ELSE '' END, \
+                        CONVERT(int, ic.is_included_column), \
+                        CASE i.is_unique WHEN 1 THEN 'UNIQUE ' ELSE '' END, i.type_desc, \
+                        COALESCE(' WHERE ' + i.filter_definition, ''), CONVERT(int, i.type) \
+                 FROM sys.indexes i \
+                 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+                 WHERE i.object_id = OBJECT_ID(@P1) AND i.type > 0 AND i.is_primary_key = 0 \
+                   AND i.is_unique_constraint = 0 AND i.is_hypothetical = 0 \
+                 ORDER BY i.name, ic.is_included_column, ic.key_ordinal, ic.index_column_id",
+                &[&target],
+            )
+            .await?;
+        for (name, rows) in by_name(&rows)? {
+            let columns = |included: i32, quote: bool| -> Result<Vec<String>, DbError> {
+                let mut columns = Vec::new();
+                for row in &rows {
+                    if row.try_get::<i32, _>(3)? == Some(included) {
+                        let name = text(row, 1)?;
+                        let name = if quote { kind.quote(&name) } else { name };
+                        columns.push(format!("{name}{}", text(row, 2)?));
+                    }
+                }
+                Ok(columns)
+            };
+            let body = |quote| -> Result<String, DbError> {
+                let mut body = structure::list(&columns(0, quote)?);
+                let included = columns(1, quote)?;
+                if !included.is_empty() {
+                    body = format!("{body} INCLUDE {}", structure::list(&included));
+                }
+                Ok(format!("{body}{}", text(rows[0], 6)?))
+            };
+            let (unique, method) = (text(rows[0], 4)?, text(rows[0], 5)?);
+            // Clustered and nonclustered B-trees. The rest have a syntax of their own.
+            let detail = if matches!(rows[0].try_get::<i32, _>(7)?, Some(1 | 2)) {
+                out.push_sql(&format!(
+                    "CREATE {unique}{method} INDEX {} ON {target} {}",
+                    kind.quote(&name),
+                    body(true)?
+                ));
+                format!("{unique}{method} {}", body(false)?)
+            } else {
+                out.sql.push_str(&format!(
+                    "\n\n-- {method} index {} is not included.",
+                    kind.quote(&name)
+                ));
+                method
+            };
+            out.indexes.push(Item { name, detail });
+        }
+        Ok(())
+    }
+
     /// Runs one parameterized introspection query and returns its first result set.
     async fn rows(&self, sql: &str, params: &[&dyn ToSql]) -> Result<Vec<tiberius::Row>, DbError> {
         let mut conn = self.pool.get().await?;
@@ -357,6 +630,24 @@ fn text(row: &tiberius::Row, index: usize) -> Result<String, DbError> {
     row.try_get::<&str, _>(index)?
         .map(str::to_owned)
         .ok_or_else(|| DbError::Internal("unexpected NULL in SQL Server catalog".into()))
+}
+
+fn texts(rows: &[&tiberius::Row], index: usize) -> Result<Vec<String>, DbError> {
+    rows.iter().map(|row| text(row, index)).collect()
+}
+
+/// Groups catalog rows that start with the name of their key, index or trigger.
+fn by_name(rows: &[tiberius::Row]) -> Result<Vec<(String, Vec<&tiberius::Row>)>, DbError> {
+    let named = rows.iter().map(|row| Ok((text(row, 0)?, row)));
+    Ok(structure::group(named.collect::<Result<_, DbError>>()?))
+}
+
+/// The stored SQL of a view or trigger, NULL when the server hides it.
+fn source(row: &tiberius::Row, index: usize) -> Result<String, DbError> {
+    Ok(row
+        .try_get::<&str, _>(index)?
+        .unwrap_or("-- The definition is encrypted, or your login lacks VIEW DEFINITION.\n")
+        .to_owned())
 }
 
 /// Compiles `sql` without running it and returns the estimated plan rows.

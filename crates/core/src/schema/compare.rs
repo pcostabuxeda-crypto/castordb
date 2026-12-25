@@ -30,6 +30,47 @@ impl Difference {
     }
 }
 
+/// How many tables or columns were added, removed or changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub added: usize,
+    pub removed: usize,
+    pub changed: usize,
+}
+
+impl Counts {
+    fn count(&mut self, kind: Kind) {
+        match kind {
+            Kind::Added => self.added += 1,
+            Kind::Removed => self.removed += 1,
+            Kind::Changed => self.changed += 1,
+        }
+    }
+}
+
+/// A changed table exists on both sides and has at least one column difference.
+/// Columns inside added or removed tables are not counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub tables: Counts,
+    pub columns: Counts,
+}
+
+pub fn summarize<'a>(differences: impl IntoIterator<Item = &'a Difference>) -> Summary {
+    let mut summary = Summary::default();
+    let mut changed = BTreeSet::new();
+    for d in differences {
+        if d.column.is_none() {
+            summary.tables.count(d.kind());
+        } else {
+            summary.columns.count(d.kind());
+            changed.insert(&d.table);
+        }
+    }
+    summary.tables.changed = changed.len();
+    summary
+}
+
 struct Field<'a> {
     info: &'a ColumnInfo,
     references: BTreeSet<String>,
@@ -107,7 +148,9 @@ fn index(schema: &Schema, kind: DriverKind, sqlite: bool, mixed: bool) -> BTreeM
         let name = qualified(table);
         let dbo = kind == DriverKind::SqlServer && table.schema.as_deref() == Some("dbo");
         let duck_main = kind == DriverKind::DuckDb && table.schema.as_deref() == Some("main");
-        if kind == DriverKind::MySql || (mixed && (kind == DriverKind::Sqlite || duck_main || dbo)) {
+        if matches!(kind, DriverKind::MySql | DriverKind::ClickHouse)
+            || (mixed && (kind.is_sqlite() || duck_main || dbo))
+        {
             format!("public.{}", identifier(&table.name))
         } else {
             normalize(&name)
@@ -170,8 +213,8 @@ fn pairs<'a, T>(
 /// public. Preserve
 /// PostgreSQL identifier case and compare the engines' actual type names.
 pub fn compare(before: (&Schema, DriverKind), after: (&Schema, DriverKind)) -> Vec<Difference> {
-    let mixed = before.1 != after.1;
-    let sqlite = !mixed && before.1 == DriverKind::Sqlite;
+    let sqlite = before.1.is_sqlite() && after.1.is_sqlite();
+    let mixed = !sqlite && before.1 != after.1;
     let left = index(before.0, before.1, sqlite, mixed);
     let right = index(after.0, after.1, sqlite, mixed);
     let mut changes = Vec::new();

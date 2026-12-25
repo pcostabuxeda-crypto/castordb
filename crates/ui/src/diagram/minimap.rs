@@ -1,8 +1,9 @@
 //! Overview of the whole diagram in the canvas's bottom-right corner: one
 //! block per table and the visible area, which can be clicked or dragged.
+use super::palette;
 use super::{height, ui, Scene, WIDTH};
 use iced::widget::canvas::{Frame, Path, Stroke};
-use iced::{color, Point, Rectangle, Size, Vector};
+use iced::{Point, Rectangle, Size, Vector};
 
 const MAX: Size = Size::new(220.0, 150.0);
 const MARGIN: f32 = 12.0;
@@ -110,17 +111,17 @@ impl Scene {
         let origin = map.panel.position() - Point::ORIGIN;
         frame.fill(
             &Path::rounded_rectangle(Point::ORIGIN, map.panel.size(), 6.0.into()),
-            color!(0x0b0f16, 0.92),
+            palette::MAP.scale_alpha(0.92),
         );
         for i in 0..self.positions.len() {
             let size = Size::new(WIDTH, height(self.schema.tables[i].columns.len()));
             let block = map.rect(Rectangle::new(position(i), size));
             let color = if self.selected == Some(i) {
-                ui::ACCENT
+                ui::ACCENT.get()
             } else if self.linked[i] {
-                color!(0x498f90)
+                palette::LINKED.get()
             } else {
-                color!(0x5b6b84)
+                palette::BLOCK.get()
             };
             // At least a pixel each, so a huge schema still shows every table.
             frame.fill_rectangle(
@@ -135,7 +136,7 @@ impl Scene {
 /// The panel frame, the visible area and the fold handle, in canvas coordinates.
 pub(super) fn draw_chrome(frame: &mut Frame, map: Map, visible: Rectangle, bounds: Rectangle) {
     let panel = map.panel;
-    let border = Stroke::default().with_width(1.0).with_color(color!(0x354254));
+    let border = Stroke::default().with_width(1.0).with_color(palette::RULE.get());
     let view = map.rect(visible);
     // Keep the visible area inside the panel even when it reaches past the tables.
     let left = view.x.max(panel.x + 1.0);
@@ -145,7 +146,10 @@ pub(super) fn draw_chrome(frame: &mut Frame, map: Map, visible: Rectangle, bound
     if right > left && bottom > top {
         let area = Path::rectangle(Point::new(left, top), Size::new(right - left, bottom - top));
         frame.fill(&area, ui::ACCENT.scale_alpha(0.14));
-        frame.stroke(&area, Stroke::default().with_width(1.5).with_color(ui::ACCENT));
+        frame.stroke(
+            &area,
+            Stroke::default().with_width(1.5).with_color(ui::ACCENT.get()),
+        );
     }
     frame.stroke(
         &Path::rounded_rectangle(panel.position(), panel.size(), 6.0.into()),
@@ -155,7 +159,7 @@ pub(super) fn draw_chrome(frame: &mut Frame, map: Map, visible: Rectangle, bound
     let mid = handle.center();
     frame.stroke(
         &Path::line(mid - Vector::new(5.0, 0.0), mid + Vector::new(5.0, 0.0)),
-        Stroke::default().with_width(1.6).with_color(color!(0x9baec8)),
+        Stroke::default().with_width(1.6).with_color(palette::KIND.get()),
     );
 }
 
@@ -163,17 +167,17 @@ pub(super) fn draw_chrome(frame: &mut Frame, map: Map, visible: Rectangle, bound
 pub(super) fn draw_button(frame: &mut Frame, bounds: Rectangle) {
     let button = toggle(bounds, false);
     let shape = Path::rounded_rectangle(button.position(), button.size(), 6.0.into());
-    frame.fill(&shape, color!(0x0b0f16, 0.92));
+    frame.fill(&shape, palette::MAP.scale_alpha(0.92));
     frame.stroke(
         &shape,
-        Stroke::default().with_width(1.0).with_color(color!(0x354254)),
+        Stroke::default().with_width(1.0).with_color(palette::RULE.get()),
     );
     let at = button.position() + Vector::new(8.0, 9.0);
-    let glyph = Stroke::default().with_width(1.4).with_color(color!(0x9baec8));
+    let glyph = Stroke::default().with_width(1.4).with_color(palette::KIND.get());
     frame.stroke(&Path::rectangle(at, Size::new(14.0, 12.0)), glyph);
     frame.stroke(
         &Path::rectangle(at + Vector::new(6.0, 4.0), Size::new(6.0, 5.0)),
-        glyph.with_color(ui::ACCENT),
+        glyph.with_color(ui::ACCENT.get()),
     );
 }
 
@@ -212,6 +216,7 @@ mod tests {
                     },
                 })
                 .collect(),
+            keys: vec![],
         })
     }
 
@@ -263,6 +268,12 @@ mod tests {
             before,
             "the export ignores the minimap and the view"
         );
+    }
+
+    #[test]
+    fn a_small_schema_starts_with_the_minimap_folded() {
+        assert!(!Scene::new(schema(9)).minimap);
+        assert!(Scene::new(schema(10)).minimap);
     }
 
     #[test]

@@ -118,8 +118,29 @@ impl Filters {
                     .padding([6, 12])
                     .on_press(Message::Filter(Action::Apply)),
             );
-        container(column![top, fields].spacing(7))
+        let mut layout = column![top].spacing(7);
+        if !self.draft.key.is_empty() {
+            let key: Vec<_> = self
+                .draft
+                .key
+                .iter()
+                .map(|(column, value)| format!("{column} = {}", value.preview(40)))
+                .collect();
+            layout = layout.push(
+                row![
+                    Icon::Key.draw(15.0, ui::SOFT),
+                    text("Referenced row").size(12).color(ui::SOFT),
+                    text(key.join(" AND "))
+                        .size(13)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                ]
+                .spacing(9)
+                .align_y(Center),
+            );
+        }
+        container(layout.push(fields))
             .padding([9, 14])
+            .clip(true)
             .style(ui::surface(ui::PANEL))
             .into()
     }

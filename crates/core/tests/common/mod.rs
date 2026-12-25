@@ -3,10 +3,10 @@ use castordb_core::{DatabaseDriver, DriverKind, QueryOptions, Row, TableRef, Val
 
 /// The first two rows of `from` by id, in the driver's dialect.
 fn first_two(kind: DriverKind, from: &str) -> String {
-    if kind == DriverKind::SqlServer {
-        format!("SELECT TOP 2 * FROM {from} ORDER BY id")
-    } else {
-        format!("SELECT * FROM {from} ORDER BY id LIMIT 2")
+    match kind {
+        DriverKind::SqlServer => format!("SELECT TOP 2 * FROM {from} ORDER BY id"),
+        DriverKind::Oracle => format!("SELECT * FROM {from} ORDER BY id FETCH FIRST 2 ROWS ONLY"),
+        _ => format!("SELECT * FROM {from} ORDER BY id LIMIT 2"),
     }
 }
 
@@ -89,7 +89,12 @@ pub async fn exercise_edits(driver: &dyn DatabaseDriver, schema: Option<String>)
     let saved = read(driver, &table).await;
     assert_eq!(saved[0][1], tricky);
     assert_eq!(saved[0][2], Value::Null);
-    assert_eq!(saved[1][1], Value::Text(String::new()));
+    let empty = match driver.kind() {
+        // To Oracle an empty string is NULL.
+        DriverKind::Oracle => Value::Null,
+        _ => Value::Text(String::new()),
+    };
+    assert_eq!(saved[1][1], empty);
 
     // The second statement has a stale snapshot. Neither delete may persist.
     let stale = build(vec![Change::Delete(&saved[1]), Change::Delete(&rows[0])]);
@@ -248,4 +253,464 @@ fn check_parquet(path: &std::path::Path) {
         .expect("formula")
         .as_string::<i32>();
     assert_eq!(formula.value(1), "@sum");
+}
+
+/// Follows composite, self-referencing, repeated and NULL foreign keys from
+/// `fk_shops` in `child` to `fk_areas` in `parent`. Both schemas must exist.
+pub async fn exercise_references(
+    driver: &dyn DatabaseDriver,
+    child: Option<String>,
+    parent: Option<String>,
+) -> Result<(), castordb_core::DbError> {
+    use castordb_core::browse::Browse;
+    async fn run(driver: &dyn DatabaseDriver, sql: String) -> Result<Vec<Row>, castordb_core::DbError> {
+        let mut cursor = driver.execute(sql, QueryOptions::new(100));
+        let mut rows = Vec::new();
+        while let Some(page) = cursor.next_page().await? {
+            rows.extend(page.rows);
+        }
+        Ok(rows)
+    }
+    let table = |schema: &Option<String>, name: &str| TableRef {
+        schema: schema.clone(),
+        name: name.into(),
+    };
+    let (shops, areas) = (table(&child, "fk_shops"), table(&parent, "fk_areas"));
+    let kind = driver.kind();
+    let (s, a) = (shops.sql_name_for(kind), areas.sql_name_for(kind));
+    for sql in [
+        format!(
+            "CREATE TABLE {a} (country VARCHAR(10) NOT NULL, code INT NOT NULL, PRIMARY KEY (country, code))"
+        ),
+        // Each key lists its columns in another order than the table does.
+        format!(
+            "CREATE TABLE {s} (id INT NOT NULL PRIMARY KEY, area INT, land VARCHAR(10), old_area INT,
+             old_land VARCHAR(10), boss INT,
+             FOREIGN KEY (land, area) REFERENCES {a} (country, code),
+             FOREIGN KEY (old_land, old_area) REFERENCES {a} (country, code),
+             FOREIGN KEY (boss) REFERENCES {s} (id))"
+        ),
+        format!("INSERT INTO {a} VALUES ('it''s', 1), ('it''s', 2), ('b', 1)"),
+        format!("INSERT INTO {s} VALUES (1, 2, 'it''s', 1, 'b', NULL)"),
+        format!("INSERT INTO {s} VALUES (2, NULL, 'it''s', NULL, NULL, 1)"),
+    ] {
+        run(driver, sql).await?;
+    }
+    let schema = driver.schema().await?;
+    let known = driver.list_tables().await?;
+    let rows = run(driver, format!("SELECT * FROM {s} ORDER BY id")).await?;
+    let columns = ["id", "area", "land", "old_area", "old_land", "boss"];
+    let follow = |row: usize, column: &str| {
+        // Oracle turns names without quotes into uppercase.
+        let column = match kind {
+            DriverKind::Oracle => column.to_uppercase(),
+            _ => column.to_owned(),
+        };
+        let found = schema.references(&shops, &column, |name| {
+            let index = columns.iter().position(|c| c.eq_ignore_ascii_case(name))?;
+            rows[row].get(index).cloned()
+        });
+        assert!(found.iter().all(|r| known.iter().any(|t| t.table == r.table)));
+        assert!(found.len() < 2, "{found:?}");
+        found.into_iter().next()
+    };
+    assert!(follow(0, "id").is_none());
+    for column in ["area", "land"] {
+        assert!(follow(1, column).is_some_and(|r| r.is_null()));
+    }
+    assert!(follow(0, "boss").is_some_and(|r| r.is_null()));
+    let text = |s: &str| Value::Text(s.into());
+    for (row, column, target, expected) in [
+        (0, "area", &areas, vec![text("it's"), Value::Int(2)]),
+        (0, "land", &areas, vec![text("it's"), Value::Int(2)]),
+        (0, "old_area", &areas, vec![text("b"), Value::Int(1)]),
+        (1, "boss", &shops, rows[0].clone()),
+    ] {
+        let reference = follow(row, column).expect("a foreign key");
+        assert_eq!(&reference.table, target);
+        let view = Browse {
+            key: reference.key,
+            ..Browse::default()
+        };
+        let sql = view.sql(target, kind, &[]).expect("a key filter");
+        assert_eq!(run(driver, sql).await?, [expected]);
+    }
+    Ok(())
+}
+
+/// Runs a query with parameters of each type and checks that the values come
+/// back intact, whatever they contain.
+pub async fn parameters_keep_values(driver: &dyn DatabaseDriver) {
+    use castordb_core::params::{bind, Param};
+    let hostile = r#"O'Neil\'; DROP TABLE t; -- "☕" :id"#;
+    let params = [
+        ("text", Param::Text(hostile.into())),
+        ("id", Param::Number("-7".into())),
+        ("digits", Param::Text("42".into())),
+        ("none", Param::Null),
+    ]
+    .map(|(name, value)| (name.to_owned(), value))
+    .into();
+    // Text converts to the type it is compared with, as in the grid's filters.
+    let sql = "SELECT CASE WHEN x.id = :digits THEN 1 ELSE 0 END AS same, 1-:id AS n, :text AS body, \
+               ':text' AS kept, CASE WHEN :none IS NULL THEN 1 ELSE 0 END AS missing -- :other\n\
+               FROM (SELECT CAST(42 AS DECIMAL(9, 0)) AS id) x";
+    let sql = bind(driver.kind(), sql, &params).unwrap();
+    let mut cursor = driver.execute(sql.clone(), QueryOptions::new(10));
+    let page = cursor
+        .next_page()
+        .await
+        .unwrap_or_else(|error| panic!("{error}\n{sql}"))
+        .unwrap();
+    let row: Vec<_> = page.rows[0].iter().map(|value| value.to_text()).collect();
+    assert_eq!(row, ["1", "8", hostile, ":text", "1"], "{sql}");
+}
+
+/// Reads the structure of a table with every kind of key, an index and
+/// `trigger`, then runs its SQL on an empty place and expects the same again.
+/// `{s}` in the arguments stands for the table's name.
+pub async fn exercise_structure(
+    driver: &dyn DatabaseDriver,
+    schema: Option<String>,
+    columns: &str,
+    trigger: Option<(&str, &str)>,
+) -> Result<castordb_core::structure::Structure, castordb_core::DbError> {
+    let kind = driver.kind();
+    let table = |name: &str| TableRef {
+        schema: schema.clone(),
+        name: name.into(),
+    };
+    let shops = table("st Shops");
+    let (s, a, v) = (
+        shops.sql_name_for(kind),
+        table("st_areas").sql_name_for(kind),
+        table("st_view").sql_name_for(kind),
+    );
+    let run = |sql: String| async move {
+        let mut cursor = driver.execute(sql.clone(), QueryOptions::new(10));
+        while cursor
+            .next_page()
+            .await
+            .inspect_err(|_| eprintln!("{sql}"))?
+            .is_some()
+        {}
+        Ok::<_, castordb_core::DbError>(())
+    };
+    // DuckDB has no cascading keys.
+    let cascade = if kind == DriverKind::DuckDb {
+        ""
+    } else {
+        "ON DELETE CASCADE"
+    };
+    run(format!(
+        "CREATE TABLE {a} (country VARCHAR(10) NOT NULL, code INT NOT NULL, PRIMARY KEY (country, code))"
+    ))
+    .await?;
+    run(format!(
+        "CREATE TABLE {s} (id INT NOT NULL, name VARCHAR(20) DEFAULT 'it''s' NOT NULL, email VARCHAR(50), \
+         area INT, land VARCHAR(10), price DECIMAL(9, 2), {columns} \
+         CONSTRAINT st_pk PRIMARY KEY (id), CONSTRAINT st_email UNIQUE (email), \
+         CONSTRAINT st_area FOREIGN KEY (land, area) REFERENCES {a} (country, code) {cascade}, \
+         CONSTRAINT st_price CHECK (price > 0))"
+    ))
+    .await?;
+    run(format!("CREATE UNIQUE INDEX st_name ON {s} (name, price)")).await?;
+    if let Some((sql, _)) = trigger {
+        run(sql.replace("{s}", &s)).await?;
+    }
+    run(format!("CREATE VIEW {v} AS SELECT id, name FROM {s}")).await?;
+
+    let before = driver.structure(&shops).await?;
+    let sql = &before.sql;
+    let details: Vec<_> = before
+        .keys
+        .iter()
+        .map(|key| {
+            // Oracle turns names without quotes into uppercase.
+            let mut detail = key.detail.replace('"', "");
+            for name in ["email", "land", "area", "st_areas"] {
+                detail = detail.replace(&name.to_uppercase(), name);
+            }
+            detail
+        })
+        .collect();
+    assert_eq!(
+        details.iter().filter(|d| d.starts_with("PRIMARY KEY")).count(),
+        1,
+        "{details:?}"
+    );
+    assert!(
+        details
+            .iter()
+            .any(|d| d.contains("UNIQUE") && d.contains("(email)")),
+        "{details:?}"
+    );
+    let link = details
+        .iter()
+        .find(|d| d.starts_with("FOREIGN KEY"))
+        .expect("a foreign key");
+    assert!(
+        link.contains("(land, area)") && link.contains("st_areas"),
+        "{link}"
+    );
+    assert_eq!(link.contains("ON DELETE CASCADE"), !cascade.is_empty(), "{link}");
+    let unique = |item: &castordb_core::structure::Item| {
+        item.name.eq_ignore_ascii_case("st_name")
+            && item.detail.contains("UNIQUE")
+            && item.detail.to_lowercase().contains("(name, price)")
+    };
+    // MySQL makes no difference between a unique key and a unique index.
+    assert!(
+        before.indexes.iter().chain(&before.keys).any(unique),
+        "{before:?}"
+    );
+    // DuckDB does not keep the name of a check.
+    assert!(sql.contains("CHECK"), "{sql}");
+    match trigger {
+        Some((_, event)) => {
+            assert_eq!(before.triggers.len(), 1);
+            assert_eq!(before.triggers[0].detail, event);
+        }
+        None => assert!(before.triggers.is_empty()),
+    }
+
+    let view = driver.structure(&table("st_view")).await?;
+    assert!(
+        !view.rebuilt && view.sql.to_uppercase().contains("VIEW"),
+        "{view:?}"
+    );
+    assert!(view.keys.is_empty() && view.indexes.is_empty(), "{view:?}");
+
+    run(format!("DROP VIEW {v}")).await?;
+    run(format!("DROP TABLE {s}")).await?;
+    let gone = driver.structure(&shops).await;
+    assert!(gone.is_err(), "{gone:?}");
+    let statements: Vec<String> = match kind {
+        DriverKind::SqlServer => sql.split("\nGO\n").map(str::to_owned).collect(),
+        DriverKind::Sqlite | DriverKind::LibSql | DriverKind::DuckDb | DriverKind::Oracle => {
+            vec![sql.clone()]
+        }
+        DriverKind::MySql | DriverKind::Postgres | DriverKind::ClickHouse => {
+            castordb_core::sql::split_statements(sql)
+                .into_iter()
+                .map(|range| sql[range].to_owned())
+                .collect()
+        }
+    };
+    for statement in statements {
+        run(statement).await?;
+    }
+    assert_eq!(driver.structure(&shops).await?, before);
+    Ok(before)
+}
+
+/// Runs `setup`, which creates `source` with rows and an empty `copy` with the
+/// same columns, exports `source` as `INSERT` statements for `copy` with its
+/// first row "loaded", runs them and expects both tables to be equal.
+pub async fn inserts_rebuild_a_table(driver: &dyn DatabaseDriver, setup: &str, copy: TableRef) {
+    use std::sync::Arc;
+
+    use castordb_core::{export::export, export::Output, InsertInto};
+
+    async fn run(driver: &dyn DatabaseDriver, sql: String) -> Vec<Row> {
+        let mut cursor = driver.execute(sql.clone(), QueryOptions::new(100));
+        let mut rows = Vec::new();
+        while let Some(page) = cursor
+            .next_page()
+            .await
+            .unwrap_or_else(|error| panic!("{error}\n{sql}"))
+        {
+            rows.extend(page.rows);
+        }
+        rows
+    }
+    let kind = driver.kind();
+    run(driver, setup.to_owned()).await;
+    let source = TableRef {
+        name: "source".into(),
+        ..copy.clone()
+    };
+    let select = |table: &TableRef| format!("SELECT * FROM {} ORDER BY id", table.sql_name_for(kind));
+
+    let mut cursor = driver.execute(select(&source), QueryOptions::new(1));
+    let first = cursor.next_page().await.expect("first page").expect("page");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("copy.sql");
+    export(
+        path.clone(),
+        Output::Insert(InsertInto {
+            kind,
+            table: copy.clone(),
+        }),
+        first.columns,
+        Arc::new(first.rows),
+        Some(Arc::new(tokio::sync::Mutex::new(cursor))),
+        Default::default(),
+        |_| {},
+    )
+    .await
+    .expect("export");
+    let script = std::fs::read_to_string(path).expect("read export");
+    run(driver, script.clone()).await;
+    let expected = run(driver, select(&source)).await;
+    assert!(expected.len() > 1);
+    assert_eq!(run(driver, select(&copy)).await, expected, "\n{script}");
+}
+
+/// Starts `slow`, which must run for long and contain `castor_slow`, finds it
+/// in the list of active queries and stops it.
+#[allow(dead_code)] // SQLite and DuckDB have no server to ask.
+pub async fn a_running_query_is_listed_and_stopped(driver: &dyn DatabaseDriver, slow: &str) {
+    use castordb_core::{activity, activity::Running, DbError};
+    use std::time::{Duration, Instant};
+
+    async fn find(driver: &dyn DatabaseDriver) -> Option<Running> {
+        let running = driver.running_queries().await.expect("list");
+        running
+            .into_iter()
+            .find(|query| query.sql.contains("castor_slow"))
+    }
+    let mut cursor = driver.execute(slow.into(), QueryOptions::new(10));
+    let started = Instant::now();
+    let query = loop {
+        if let Some(query) = find(driver).await {
+            break query;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "never listed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(!query.id.is_empty() && !query.user.is_empty(), "{query:?}");
+    assert!((0.0..10.0).contains(&query.seconds), "{query:?}");
+
+    // The same id, but the query seen before had been running for longer.
+    let older = Running {
+        seconds: query.seconds + 60.0,
+        ..query.clone()
+    };
+    assert!(matches!(
+        activity::stop(driver, &older).await,
+        Err(DbError::Finished)
+    ));
+    assert!(find(driver).await.is_some());
+
+    activity::stop(driver, &query).await.expect("stop");
+    let result = tokio::time::timeout(Duration::from_secs(5), cursor.next_page()).await;
+    assert!(result.expect("stopped in time").is_err());
+    assert!(matches!(
+        activity::stop(driver, &query).await,
+        Err(DbError::Finished)
+    ));
+}
+
+/// Compares the rows of `castor_diff`, which `setup` creates on the server,
+/// with a DuckDB table that holds the same values except for four rows.
+/// `types` are the server's types for a boolean, a decimal, a timestamp, a
+/// date, a UUID and a double.
+#[allow(dead_code)] // SQLite and DuckDB compare their own files.
+pub async fn rows_match_another_engine(
+    config: castordb_core::ConnectionConfig,
+    schema: Option<&str>,
+    types: [&str; 6],
+    suffix: &str,
+) {
+    use castordb_core::engine::{self, EngineHandle, Event, Request};
+    use castordb_core::{diff, ConnectionConfig};
+    use std::sync::atomic::AtomicU64;
+
+    async fn side(config: ConnectionConfig, table: TableRef, setup: String) -> diff::Side {
+        let kind = config.kind();
+        let (engine, mut events) = engine::spawn(100);
+        engine.send(Request::Connect(config)).expect("engine");
+        loop {
+            match events.recv().await.expect("event") {
+                Event::Connected { .. } => break,
+                Event::ConnectFailed(error) => panic!("{error}"),
+                _ => {}
+            }
+        }
+        async fn run(engine: &EngineHandle, sql: String) {
+            let (pages, mut rows) = tokio::sync::mpsc::channel(1);
+            let request = Request::Stream {
+                sql: sql.clone(),
+                pages,
+            };
+            engine.send(request).expect("engine");
+            while let Some(page) = rows.recv().await {
+                page.unwrap_or_else(|error| panic!("{error}\n{sql}"));
+            }
+        }
+        for statement in setup.split(";;") {
+            run(&engine, statement.into()).await;
+        }
+        engine.send(Request::LoadColumns(table.clone())).expect("engine");
+        let columns = loop {
+            if let Event::Columns { columns, .. } = events.recv().await.expect("event") {
+                break columns;
+            }
+        };
+        diff::Side {
+            engine,
+            kind,
+            table,
+            columns,
+        }
+    }
+    let setup = |name: &str, types: [&str; 6], suffix: &str, rows: &str| {
+        let [flag, price, at, day, who, score] = types;
+        format!(
+            "DROP TABLE IF EXISTS {name};;
+             CREATE TABLE {name} (id INT NOT NULL PRIMARY KEY, name VARCHAR(40) NULL, flag {flag}, price {price}, \
+               happened {at}, day {day}, who {who}, score {score}) {suffix};;
+             INSERT INTO {name} VALUES {rows}"
+        )
+    };
+    let row = |id: u32, name: &str, price: &str| {
+        format!(
+            "({id}, '{name}', '{}', {price}, '2026-01-02 03:04:05.250', '2026-01-02', \
+             '0a000000-0000-0000-0000-00000000000b', 0.1)",
+            id % 2
+        )
+    };
+    let nulls = "(6, NULL, NULL, NULL, NULL, NULL, NULL, NULL)".to_owned();
+    // Not empty text, which Oracle turns into NULL.
+    let common = [row(1, "O''Neil", "1.50"), row(2, " ", "-7"), nulls];
+    let rows = |extra: [String; 3]| [common.as_slice(), &extra].concat().join(", ");
+
+    let table = TableRef {
+        schema: schema.map(Into::into),
+        name: "castor_diff".into(),
+    };
+    let name = table.sql_name_for(config.kind());
+    let theirs = [row(3, "old", "2"), row(4, "same", "3"), row(5, "gone", "1")];
+    let ours = [row(3, "new", "2"), row(4, "same", "3.01"), row(7, "added", "1")];
+    let sides = [
+        side(config, table, setup(&name, types, suffix, &rows(theirs))).await,
+        side(
+            ConnectionConfig::DuckDb {
+                path: ":memory:".into(),
+            },
+            TableRef {
+                schema: None,
+                name: "castor_diff".into(),
+            },
+            setup(
+                "castor_diff",
+                ["BOOLEAN", "DECIMAL(18, 6)", "TIMESTAMP", "DATE", "UUID", "DOUBLE"],
+                "",
+                &rows(ours),
+            ),
+        )
+        .await,
+    ];
+    let report = diff::compare(&sides, &[0], &AtomicU64::new(0))
+        .await
+        .expect("compare");
+    assert_eq!(
+        (report.equal, report.changed, report.only),
+        (3, 2, [1, 1]),
+        "{report:#?}"
+    );
+    let mut changed: Vec<_> = report.differences.iter().map(|d| d.changed.clone()).collect();
+    changed.sort();
+    assert_eq!(changed, [vec![], vec![], vec![1], vec![3]], "{report:#?}");
 }

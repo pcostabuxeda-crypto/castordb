@@ -215,6 +215,7 @@ async fn browse_uses_typed_predicates_and_literal_search() {
             column: 0,
             descending: true,
         }),
+        ..Browse::default()
     };
     let sql = |v: &Browse| v.sql(&people(), DriverKind::MySql, &page[0].columns).unwrap();
     let pages = run_all(&driver, &sql(&view), 500).await.unwrap();
@@ -249,6 +250,13 @@ async fn explain_reports_estimates_without_executing_writes() -> Result<(), DbEr
     let pages = run_all(&driver, "SELECT COUNT(*) FROM people", 10).await?;
     assert_eq!(pages[0].rows[0][0], Value::Int(ROWS));
     Ok(())
+}
+
+#[tokio::test]
+async fn foreign_keys_lead_to_their_rows() -> Result<(), DbError> {
+    let Some(url) = mysql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_references").await;
+    common::exercise_references(driver.as_ref(), None, None).await
 }
 
 #[tokio::test]
@@ -415,4 +423,78 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
 async fn excel_and_parquet_export_keep_types_unicode_and_nulls() {
     let driver = fixture(&require_mysql!(), "castor_export").await;
     common::export_keeps_types(driver.as_ref(), "SELECT 1 AS id, 'Café ☕ 東京' AS name, 2.5e0 AS score, NULL AS missing, '=1+1' AS formula UNION ALL SELECT 2, 'second', -1.25e0, NULL, '@sum' ORDER BY id").await;
+}
+
+#[tokio::test]
+async fn query_parameters_keep_their_values() {
+    let driver = fixture(&require_mysql!(), "castor_params").await;
+    common::parameters_keep_values(driver.as_ref()).await;
+}
+
+#[tokio::test]
+async fn structure_can_be_run_again() -> Result<(), DbError> {
+    let Some(url) = mysql_url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_structure").await;
+    let structure = common::exercise_structure(
+        driver.as_ref(),
+        None,
+        "body TEXT, KEY st_prefix (body(10)), FULLTEXT KEY st_words (body),",
+        Some((
+            "CREATE TRIGGER st_log BEFORE INSERT ON {s} FOR EACH ROW SET NEW.name = TRIM(NEW.name)",
+            "BEFORE INSERT",
+        )),
+    )
+    .await?;
+    assert!(!structure.rebuilt);
+    let detail = |name: &str| {
+        let found = structure.indexes.iter().find(|index| index.name == name);
+        found.map(|index| index.detail.as_str())
+    };
+    assert_eq!(detail("st_prefix"), Some("(body(10))"));
+    assert_eq!(detail("st_words"), Some("FULLTEXT (body)"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn insert_export_rebuilds_the_table() {
+    let driver = fixture(&require_mysql!(), "castor_insert").await;
+    let columns = "(id BIGINT UNSIGNED PRIMARY KEY, `na``me` TEXT, score DOUBLE, price DECIMAL(20,4), raw VARBINARY(9), \
+                   day DATE, at DATETIME(6), hour TIME, flag BOOL, bits BIT(9), doc JSON, kind ENUM('a','b'), place POINT)";
+    common::inserts_rebuild_a_table(
+        driver.as_ref(),
+        &format!(
+            "CREATE TABLE source {columns}; CREATE TABLE copy {columns};
+             INSERT INTO source VALUES
+               (1, 'O''Neil \\\\ ☕\n', 0.1, 12345.6789, X'00FF', '2026-01-02', '2026-01-02 03:04:05.678901', '-01:02:03',
+                true, b'101', '{{\"a\": \"x\\\\\\\\y\"}}', 'b', ST_GeomFromText('POINT(1 2)')),
+               (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+               (18446744073709551615, '', 1e300, -1, X'', '1000-01-01', '1000-01-01', '00:00:00', false, b'0', '[]', 'a', NULL);"
+        ),
+        castordb_core::TableRef { schema: None, name: "copy".into() },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_running_query_is_listed_and_stopped() {
+    let driver = fixture(&require_mysql!(), "castor_activity").await;
+    common::a_running_query_is_listed_and_stopped(
+        driver.as_ref(),
+        "SELECT /* castor_slow */ COUNT(*) FROM information_schema.COLUMNS a, information_schema.COLUMNS b, information_schema.COLUMNS c",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn rows_match_another_engine() {
+    let config = MySqlConfig::from_url(&require_mysql!()).expect("url");
+    let types = [
+        "BOOLEAN",
+        "DECIMAL(9, 2)",
+        "DATETIME(6)",
+        "DATE",
+        "CHAR(36)",
+        "DOUBLE",
+    ];
+    common::rows_match_another_engine(ConnectionConfig::MySql(config), None, types, "").await;
 }

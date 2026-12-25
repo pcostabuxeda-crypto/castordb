@@ -1,6 +1,7 @@
 //! SQL completions use the explorer's column cache. No editor SQL is executed.
 
 mod context;
+mod cte;
 mod popup;
 #[cfg(test)]
 mod tests;
@@ -60,6 +61,35 @@ const POSTGRES: &[&str] = &[
     "TO_CHAR",
 ];
 
+// Unlike in the other engines, most function names are case-sensitive.
+const CLICKHOUSE: &[&str] = &[
+    "arrayJoin",
+    "countIf",
+    "formatReadableSize",
+    "groupArray",
+    "numbers",
+    "quantile",
+    "toDate",
+    "toDateTime",
+    "toStartOfHour",
+    "toStartOfInterval",
+    "toString",
+    "uniq",
+];
+const ORACLE: &[&str] = &[
+    "ADD_MONTHS",
+    "DECODE",
+    "LISTAGG",
+    "MONTHS_BETWEEN",
+    "NVL",
+    "REGEXP_LIKE",
+    "ROWNUM",
+    "SYSDATE",
+    "TO_CHAR",
+    "TO_DATE",
+    "TO_NUMBER",
+    "TRUNC",
+];
 const SQL_SERVER: &[&str] = &[
     "CHARINDEX",
     "CONVERT",
@@ -136,10 +166,13 @@ fn matches_name(name: &str, reference: &str) -> bool {
 }
 
 fn identifier(name: &str, driver: Option<DriverKind>) -> String {
-    if name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    // Oracle folds bare names to uppercase, the others to lowercase or not at all.
+    let folded = |c: char| match driver {
+        Some(DriverKind::Oracle) => c.is_ascii_uppercase(),
+        _ => c.is_ascii_lowercase() || c == '_',
+    };
+    if name.starts_with(folded)
+        && name.chars().all(|c| folded(c) || c.is_ascii_digit() || c == '_')
         && !KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(name))
     {
         name.to_owned()
@@ -161,7 +194,7 @@ impl Menu {
         }
         let sql = editor.text();
         let offset = editor::cursor_offset(editor);
-        let ctx = context::context(&sql, offset)?;
+        let ctx = context::context(&sql, offset, driver)?;
         if !explicit && ctx.prefix.is_empty() && ctx.qualifier.is_none() && !ctx.relation {
             return None;
         }
@@ -170,6 +203,30 @@ impl Menu {
         let mut pending = Vec::new();
         let matches = |s: &str| s.to_lowercase().starts_with(&prefix);
         let schema_context = ctx.relation && ctx.qualifier.is_some();
+        if ctx.relation && !schema_context {
+            for cte in &ctx.ctes {
+                let label = cte::label(cte.name);
+                if matches(&label) {
+                    items.push(Item {
+                        label,
+                        detail: "CTE".into(),
+                        insert: cte.name.into(),
+                        kind: Kind::Table,
+                    });
+                }
+            }
+        }
+        let mut local = Vec::new();
+        if !ctx.relation {
+            for source in &ctx.sources {
+                let alias = source.alias.unwrap_or(source.table);
+                if let Some(i) = source.cte {
+                    if ctx.qualifier.is_none_or(|q| q.eq_ignore_ascii_case(alias)) {
+                        local.push((&ctx.ctes[i], alias));
+                    }
+                }
+            }
+        }
         let mut targets = Vec::new();
         for node in tables {
             let table = &node.info.table;
@@ -181,6 +238,9 @@ impl Menu {
                         .zip(ctx.qualifier)
                         .is_some_and(|(schema, q)| matches_name(schema, q)))
                 && matches(&table.name)
+                && (schema_context
+                    || table.schema.is_some()
+                    || !ctx.ctes.iter().any(|cte| matches_name(&table.name, cte.name)))
             {
                 let mut insert = identifier(&table.name, driver);
                 if let Some(schema) = table.schema.as_deref().filter(|_| !schema_context) {
@@ -197,7 +257,8 @@ impl Menu {
                 continue;
             }
             for source in &ctx.sources {
-                if !matches_name(&table.name, source.table)
+                if source.cte.is_some()
+                    || !matches_name(&table.name, source.table)
                     || source
                         .schema
                         .is_some_and(|s| !table.schema.as_deref().is_some_and(|n| matches_name(n, s)))
@@ -210,7 +271,7 @@ impl Menu {
                 }
             }
         }
-        if targets.is_empty() && !ctx.relation {
+        if targets.is_empty() && local.is_empty() && !ctx.relation {
             if let Some(q) = ctx.qualifier {
                 targets.extend(
                     tables
@@ -220,16 +281,30 @@ impl Menu {
                 );
             }
         }
+        let qualify = ctx.qualifier.is_none() && targets.len() + local.len() > 1;
+        for (cte, alias) in local {
+            for &column in &cte.columns {
+                let label = cte::label(column);
+                if matches(&label) {
+                    items.push(Item {
+                        label,
+                        detail: format!("{alias} · CTE"),
+                        insert: if qualify {
+                            format!("{alias}.{column}")
+                        } else {
+                            column.into()
+                        },
+                        kind: Kind::Column,
+                    });
+                }
+            }
+        }
         for (node, alias) in &targets {
             match &node.columns {
                 ColumnsState::Loaded(columns) => {
                     for column in columns.iter().filter(|col| matches(&col.name)) {
                         let name = identifier(&column.name, driver);
-                        let insert = if ctx.qualifier.is_none() && targets.len() > 1 {
-                            format!("{alias}.{name}")
-                        } else {
-                            name
-                        };
+                        let insert = if qualify { format!("{alias}.{name}") } else { name };
                         items.push(Item {
                             label: column.name.clone(),
                             detail: format!("{alias} · {}", column.data_type.to_lowercase()),
@@ -271,7 +346,9 @@ impl Menu {
                 Some(DriverKind::Postgres) => POSTGRES,
                 Some(DriverKind::MySql) => MYSQL,
                 Some(DriverKind::SqlServer) => SQL_SERVER,
-                Some(DriverKind::Sqlite) => SQLITE,
+                Some(DriverKind::ClickHouse) => CLICKHOUSE,
+                Some(DriverKind::Oracle) => ORACLE,
+                Some(DriverKind::Sqlite | DriverKind::LibSql) => SQLITE,
                 Some(DriverKind::DuckDb) => DUCKDB,
                 None => &[],
             };

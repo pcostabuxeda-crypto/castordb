@@ -6,6 +6,7 @@
 //! (`DECLARE ... CURSOR` + `FETCH n`) so that the server, not the TCP buffer,
 //! holds back the rows of huge results.
 
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,11 +17,13 @@ use sqlx::{AssertSqlSafe, Connection as _, Postgres, Row as _, TypeInfo, ValueRe
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::DatabaseDriver;
+use super::{tls, DatabaseDriver};
+use crate::activity::{Running, MAX_SQL};
 use crate::config::{DriverKind, PostgresConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
+use crate::structure::{self, Item, Structure};
 use crate::types::{quote_identifier, ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
@@ -43,12 +46,13 @@ pub struct PostgresDriver {
 
 impl PostgresDriver {
     pub async fn connect(config: &PostgresConfig) -> Result<Self, DbError> {
-        Self::connect_with_access(config, false).await
+        Self::connect_with_access(config, false, None).await
     }
 
     pub(super) async fn connect_with_access(
         config: &PostgresConfig,
         read_only: bool,
+        tunnel: Option<u16>,
     ) -> Result<Self, DbError> {
         // `new()` also honours PGPASSWORD / .pgpass when no password is given.
         let mut options = PgConnectOptions::new()
@@ -60,8 +64,15 @@ impl PostgresDriver {
                 SslMode::Disable => PgSslMode::Disable,
                 SslMode::Prefer => PgSslMode::Prefer,
                 SslMode::Require => PgSslMode::Require,
+                SslMode::VerifyFull => PgSslMode::VerifyFull,
             })
             .application_name(APPLICATION_NAME);
+        if let Some(port) = tunnel {
+            options = options.hostaddr(Ipv4Addr::LOCALHOST).port(port);
+        }
+        if let Some(pem) = tls::ca_bundle(config.ssl_mode, config.ca_file.as_deref()).await? {
+            options = options.ssl_root_cert_from_pem(pem);
+        }
         if read_only {
             options = options.options([("default_transaction_read_only", "on")]);
         }
@@ -120,6 +131,48 @@ impl DatabaseDriver for PostgresDriver {
 
     fn label(&self) -> &str {
         &self.label
+    }
+
+    async fn running_queries(&self) -> Result<Vec<Running>, DbError> {
+        let rows = sqlx::query(AssertSqlSafe(format!(
+            "SELECT pid::text, coalesce(usename::text, ''), coalesce(datname::text, ''), \
+               concat_ws(' · ', nullif(application_name, ''), host(client_addr)), \
+               extract(epoch FROM clock_timestamp() - query_start)::float8, \
+               CASE WHEN wait_event_type = 'Lock' \
+                 THEN 'Blocked by ' || array_to_string(pg_blocking_pids(pid), ', ') \
+                 ELSE coalesce(wait_event_type || ' ' || wait_event, '') END, \
+               left(query, {MAX_SQL}) \
+             FROM pg_stat_activity \
+             WHERE state = 'active' AND backend_type = 'client backend' AND pid <> pg_backend_pid() \
+             ORDER BY query_start"
+        )))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Running {
+                    id: row.try_get(0)?,
+                    user: row.try_get(1)?,
+                    database: row.try_get(2)?,
+                    client: row.try_get(3)?,
+                    seconds: row.try_get(4)?,
+                    state: row.try_get(5)?,
+                    sql: row.try_get(6)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn stop_query(&self, id: &str) -> Result<(), DbError> {
+        let found: bool = sqlx::query_scalar("SELECT pg_cancel_backend($1::int)")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+        if found {
+            Ok(())
+        } else {
+            Err(DbError::Finished)
+        }
     }
 
     async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {
@@ -230,7 +283,7 @@ impl DatabaseDriver for PostgresDriver {
         let links = sqlx::query(
             "
             SELECT sn.nspname::text, s.relname::text, a.attname::text,
-                   dn.nspname::text, d.relname::text, b.attname::text
+                   dn.nspname::text, d.relname::text, b.attname::text, fk.oid::text
             FROM pg_catalog.pg_constraint fk
             JOIN pg_catalog.pg_class s ON s.oid = fk.conrelid
             JOIN pg_catalog.pg_namespace sn ON sn.oid = s.relnamespace
@@ -239,13 +292,18 @@ impl DatabaseDriver for PostgresDriver {
             CROSS JOIN LATERAL unnest(fk.conkey, fk.confkey) AS pair(src, dst)
             JOIN pg_catalog.pg_attribute a ON a.attrelid = s.oid AND a.attnum = pair.src
             JOIN pg_catalog.pg_attribute b ON b.attrelid = d.oid AND b.attnum = pair.dst
-            WHERE fk.contype = 'f' ORDER BY fk.oid",
+            WHERE fk.contype = 'f'
+              -- PostgreSQL repeats a key for each partition of the referenced table.
+              AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint parent
+                              WHERE parent.oid = fk.conparentid AND parent.conrelid = fk.conrelid)
+            ORDER BY fk.oid",
         )
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
         for row in links {
             builder.link(
+                row.try_get(6)?,
                 table(row.try_get(0)?, row.try_get(1)?),
                 row.try_get(2)?,
                 table(row.try_get(3)?, row.try_get(4)?),
@@ -253,6 +311,138 @@ impl DatabaseDriver for PostgresDriver {
             );
         }
         Ok(builder.finish())
+    }
+
+    async fn structure(&self, table: &TableRef) -> Result<Structure, DbError> {
+        let mut out = Structure::default();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        // Views keep their SQL. For tables this returns the text around the columns.
+        let row = sqlx::query(
+            "
+            SELECT c.oid, c.relkind IN ('v','m'),
+                   CASE c.relkind WHEN 'v' THEN 'CREATE VIEW ' WHEN 'm' THEN 'CREATE MATERIALIZED VIEW '
+                                  WHEN 'f' THEN 'CREATE FOREIGN TABLE '
+                                  ELSE CASE c.relpersistence WHEN 'u' THEN 'CREATE UNLOGGED TABLE '
+                                       ELSE 'CREATE TABLE ' END END
+                   || quote_ident(n.nspname) || '.' || quote_ident(c.relname),
+                   CASE WHEN c.relkind IN ('v','m') THEN pg_catalog.pg_get_viewdef(c.oid, true)
+                        WHEN c.relkind = 'p' THEN ' PARTITION BY ' || pg_catalog.pg_get_partkeydef(c.oid)
+                        WHEN c.relkind = 'f' THEN (
+                            SELECT ' SERVER ' || quote_ident(s.srvname) FROM pg_catalog.pg_foreign_table f
+                            JOIN pg_catalog.pg_foreign_server s ON s.oid = f.ftserver
+                            WHERE f.ftrelid = c.oid)
+                        ELSE '' END
+            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r','p','v','m','f')",
+        )
+        .bind(table.schema.as_deref().unwrap_or("public"))
+        .bind(&table.name)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| structure::missing(table))?;
+        let oid: sqlx::postgres::types::Oid = row.try_get(0)?;
+        let (view, head, tail): (bool, String, Option<String>) =
+            (row.try_get(1)?, row.try_get(2)?, row.try_get(3)?);
+        let tail = tail.unwrap_or_default();
+
+        let keys = sqlx::query(
+            "
+            SELECT conname::text, pg_catalog.pg_get_constraintdef(oid, true), contype IN ('p','u','f')
+            FROM pg_catalog.pg_constraint WHERE conrelid = $1 AND contype IN ('p','u','f','c','x')
+            ORDER BY array_position(ARRAY['p','u','f','c','x'], contype::text), conname",
+        )
+        .bind(oid)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut constraints = Vec::new();
+        for row in keys {
+            let (name, detail): (String, String) = (row.try_get(0)?, row.try_get(1)?);
+            constraints.push(format!("CONSTRAINT {} {detail}", quote_identifier(&name)));
+            if row.try_get(2)? {
+                out.keys.push(Item { name, detail });
+            }
+        }
+        if view {
+            out.push_sql(&format!("{head} AS\n{tail}"));
+        } else {
+            // A serial column owns its sequence, so write the shorthand that creates both.
+            let mut parts: Vec<String> = sqlx::query_scalar(
+                "
+                SELECT quote_ident(a.attname) || ' ' ||
+                       CASE WHEN x.serial THEN CASE a.atttypid::regtype::text WHEN 'smallint' THEN 'smallserial'
+                                               WHEN 'integer' THEN 'serial' ELSE 'bigserial' END
+                            ELSE pg_catalog.format_type(a.atttypid, a.atttypmod) END
+                       || COALESCE((SELECT ' COLLATE ' || quote_ident(cn.nspname) || '.' || quote_ident(co.collname)
+                                    FROM pg_catalog.pg_collation co
+                                    JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace
+                                    WHERE co.oid = a.attcollation AND a.attcollation <> t.typcollation), '')
+                       || CASE a.attidentity WHEN 'a' THEN ' GENERATED ALWAYS AS IDENTITY'
+                                             WHEN 'd' THEN ' GENERATED BY DEFAULT AS IDENTITY' ELSE '' END
+                       || CASE WHEN x.serial OR x.value IS NULL THEN ''
+                               WHEN a.attgenerated = 's' THEN ' GENERATED ALWAYS AS (' || x.value || ') STORED'
+                               WHEN a.attgenerated <> '' THEN ' GENERATED ALWAYS AS (' || x.value || ')'
+                               ELSE ' DEFAULT ' || x.value END
+                       || CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END
+                FROM pg_catalog.pg_attribute a
+                JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+                JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                CROSS JOIN LATERAL (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid)) AS v(value)
+                CROSS JOIN LATERAL (SELECT v.value, COALESCE(v.value LIKE 'nextval(%'
+                    AND a.atttypid IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)
+                    AND pg_catalog.pg_get_serial_sequence(
+                        quote_ident(n.nspname) || '.' || quote_ident(c.relname), a.attname) IS NOT NULL,
+                    false)) AS x(value, serial)
+                WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
+            )
+            .bind(oid)
+            .fetch_all(&mut *tx)
+            .await?;
+            parts.append(&mut constraints);
+            out.push_sql(&format!("{}{tail}", structure::create_table(&head, &parts)));
+            out.rebuilt = true;
+        }
+        for (sql, triggers) in [
+            (
+                "
+                SELECT c.relname::text, CASE WHEN i.indisunique THEN 'UNIQUE ' ELSE '' END
+                       || substring(pg_catalog.pg_get_indexdef(c.oid) FROM ' USING (.*)$'),
+                       pg_catalog.pg_get_indexdef(c.oid)
+                FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+                WHERE i.indrelid = $1 AND NOT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_constraint k
+                    WHERE k.conindid = c.oid AND k.contype IN ('p','u','x'))
+                ORDER BY c.relname",
+                false,
+            ),
+            (
+                "
+                SELECT tgname::text, COALESCE(substring(pg_catalog.pg_get_triggerdef(oid)
+                       FROM '((?:BEFORE|AFTER|INSTEAD OF) .*?) ON '), ''),
+                       pg_catalog.pg_get_triggerdef(oid, true)
+                FROM pg_catalog.pg_trigger WHERE tgrelid = $1 AND NOT tgisinternal ORDER BY tgname",
+                true,
+            ),
+        ] {
+            for row in sqlx::query(sql).bind(oid).fetch_all(&mut *tx).await? {
+                let item = Item {
+                    name: row.try_get(0)?,
+                    detail: row.try_get(1)?,
+                };
+                out.push_sql(row.try_get(2)?);
+                if triggers {
+                    out.triggers.push(item);
+                } else {
+                    out.indexes.push(item);
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(out)
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {

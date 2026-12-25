@@ -14,6 +14,17 @@ pub enum DriverKind {
     Postgres,
     MySql,
     SqlServer,
+    ClickHouse,
+    Oracle,
+    /// A server with SQLite's SQL, such as a Turso database.
+    LibSql,
+}
+
+impl DriverKind {
+    /// Do its SQL and its catalog follow SQLite's rules?
+    pub fn is_sqlite(self) -> bool {
+        matches!(self, Self::Sqlite | Self::LibSql)
+    }
 }
 
 impl fmt::Display for DriverKind {
@@ -24,6 +35,9 @@ impl fmt::Display for DriverKind {
             Self::Postgres => "PostgreSQL",
             Self::MySql => "MySQL",
             Self::SqlServer => "SQL Server",
+            Self::ClickHouse => "ClickHouse",
+            Self::Oracle => "Oracle",
+            Self::LibSql => "libSQL",
         })
     }
 }
@@ -43,6 +57,9 @@ pub enum ConnectionConfig {
     Postgres(PostgresConfig),
     MySql(MySqlConfig),
     SqlServer(SqlServerConfig),
+    ClickHouse(ClickHouseConfig),
+    Oracle(OracleConfig),
+    LibSql(LibSqlConfig),
 }
 
 impl ConnectionConfig {
@@ -53,6 +70,9 @@ impl ConnectionConfig {
             Self::Postgres(_) => DriverKind::Postgres,
             Self::MySql(_) => DriverKind::MySql,
             Self::SqlServer(_) => DriverKind::SqlServer,
+            Self::ClickHouse(_) => DriverKind::ClickHouse,
+            Self::Oracle(_) => DriverKind::Oracle,
+            Self::LibSql(_) => DriverKind::LibSql,
         }
     }
 
@@ -62,24 +82,12 @@ impl ConnectionConfig {
             Self::Postgres(c) => (&c.ssh, &c.host, c.port),
             Self::MySql(c) => (&c.ssh, &c.host, c.port),
             Self::SqlServer(c) => (&c.ssh, &c.host, c.port),
+            Self::ClickHouse(c) => (&c.ssh, &c.host, c.port),
+            Self::Oracle(c) => (&c.ssh, &c.host, c.port),
+            Self::LibSql(c) => (&c.ssh, &c.host, c.port),
             Self::Sqlite { .. } | Self::DuckDb { .. } => return None,
         };
         ssh.as_ref().map(|ssh| (ssh, host.as_str(), port))
-    }
-
-    /// A copy that connects straight to `host:port`, without SSH.
-    pub(crate) fn direct_to(&self, host: &str, port: u16) -> Self {
-        let mut config = self.clone();
-        let (h, p, ssh) = match &mut config {
-            Self::Postgres(c) => (&mut c.host, &mut c.port, &mut c.ssh),
-            Self::MySql(c) => (&mut c.host, &mut c.port, &mut c.ssh),
-            Self::SqlServer(c) => (&mut c.host, &mut c.port, &mut c.ssh),
-            Self::Sqlite { .. } | Self::DuckDb { .. } => return config,
-        };
-        *h = host.to_owned();
-        *p = port;
-        *ssh = None;
-        config
     }
 
     /// `user@host:port/database` (or the file), safe to display.
@@ -89,6 +97,9 @@ impl ConnectionConfig {
             Self::Postgres(c) => c.label(),
             Self::MySql(c) => c.label(),
             Self::SqlServer(c) => c.label(),
+            Self::ClickHouse(c) => c.label(),
+            Self::Oracle(c) => c.label(),
+            Self::LibSql(c) => c.label(),
         }
     }
 }
@@ -100,17 +111,21 @@ pub enum SslMode {
     /// Use TLS when the server offers it (libpq's default).
     #[default]
     Prefer,
+    /// Always use TLS, but accept any certificate.
     Require,
+    /// Also check that a trusted authority issued the certificate for this host.
+    VerifyFull,
 }
 
 impl SslMode {
-    pub const ALL: [SslMode; 3] = [Self::Disable, Self::Prefer, Self::Require];
+    pub const ALL: [SslMode; 4] = [Self::Disable, Self::Prefer, Self::Require, Self::VerifyFull];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Disable => "disable",
             Self::Prefer => "prefer",
             Self::Require => "require",
+            Self::VerifyFull => "verify-full",
         }
     }
 }
@@ -182,6 +197,8 @@ pub struct PostgresConfig {
     /// `None` lets libpq-style sources (`PGPASSWORD`, `.pgpass`) provide it.
     pub password: Option<String>,
     pub ssl_mode: SslMode,
+    /// PEM file with the CA to trust besides the system's, for [`SslMode::VerifyFull`].
+    pub ca_file: Option<PathBuf>,
     pub ssh: Option<SshConfig>,
 }
 
@@ -203,16 +220,22 @@ impl PostgresConfig {
         let decode = |text: &str| percent_decode_str(text).decode_utf8_lossy().into_owned();
 
         let mut ssl_mode = SslMode::default();
+        let mut ca_file = None;
         for (key, value) in url.query_pairs() {
             if key == "sslmode" {
                 ssl_mode = match value.as_ref() {
                     "disable" => SslMode::Disable,
                     "allow" | "prefer" => SslMode::Prefer,
-                    "require" | "verify-ca" | "verify-full" => SslMode::Require,
+                    "require" => SslMode::Require,
+                    // `verify-ca` skips the host name: be strict instead of adding a weaker mode.
+                    "verify-ca" | "verify-full" => SslMode::VerifyFull,
                     other => return Err(invalid(&format!("unknown sslmode `{other}`"))),
                 };
+            } else if key == "sslrootcert" {
+                ca_file = root_cert(&value);
             }
         }
+        let ssl_mode = with_root_cert(ssl_mode, &ca_file);
 
         let database = decode(url.path().trim_start_matches('/'));
         let user = decode(url.username());
@@ -231,6 +254,7 @@ impl PostgresConfig {
             },
             password: url.password().map(decode),
             ssl_mode,
+            ca_file,
             ssh: None,
         })
     }
@@ -250,6 +274,7 @@ impl Default for PostgresConfig {
             user: "postgres".to_owned(),
             password: None,
             ssl_mode: SslMode::default(),
+            ca_file: None,
             ssh: None,
         }
     }
@@ -265,6 +290,7 @@ impl fmt::Debug for PostgresConfig {
             .field("user", &self.user)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .field("ssl_mode", &self.ssl_mode)
+            .field("ca_file", &self.ca_file)
             .field("ssh", &self.ssh)
             .finish()
     }
@@ -279,6 +305,8 @@ pub struct MySqlConfig {
     pub user: String,
     pub password: Option<String>,
     pub ssl_mode: SslMode,
+    /// PEM file with the CA to trust besides the system's, for [`SslMode::VerifyFull`].
+    pub ca_file: Option<PathBuf>,
     pub ssh: Option<SshConfig>,
 }
 
@@ -291,6 +319,7 @@ impl Default for MySqlConfig {
             user: "root".into(),
             password: None,
             ssl_mode: SslMode::Prefer,
+            ca_file: None,
             ssh: None,
         }
     }
@@ -349,21 +378,37 @@ fn server_url(
                     "disable" | "disabled" => SslMode::Disable,
                     "prefer" | "preferred" => SslMode::Prefer,
                     "require" | "required" => SslMode::Require,
+                    "verify-ca" | "verify_ca" | "verify-full" | "verify_identity" => SslMode::VerifyFull,
                     _ => {
                         return Err(DbError::InvalidConfig(format!(
-                            "Unsupported {engine} SSL mode. Choose disable, prefer or require."
+                            "Unsupported {engine} SSL mode. Choose disable, prefer, require or verify-full."
                         )))
                     }
                 }
             }
+            "sslrootcert" | "ssl-ca" | "ssl_ca" => config.ca_file = root_cert(&value),
             _ => {
                 return Err(DbError::InvalidConfig(format!(
-                    "Unsupported {engine} URL option. Only sslmode is supported."
+                    "Unsupported {engine} URL option. Only sslmode and sslrootcert are supported."
                 )))
             }
         }
     }
+    config.ssl_mode = with_root_cert(config.ssl_mode, &config.ca_file);
     Ok(config)
+}
+
+/// The `sslrootcert` of a URL. `system` names the certificates that are always trusted.
+fn root_cert(value: &str) -> Option<PathBuf> {
+    (!matches!(value, "" | "system")).then(|| value.into())
+}
+
+/// Like libpq, `require` checks the certificate when the URL names a CA for it.
+fn with_root_cert(mode: SslMode, ca_file: &Option<PathBuf>) -> SslMode {
+    match mode {
+        SslMode::Require if ca_file.is_some() => SslMode::VerifyFull,
+        mode => mode,
+    }
 }
 
 /// SQL Server login with a SQL Server account (not Windows authentication).
@@ -377,6 +422,8 @@ pub struct SqlServerConfig {
     pub user: String,
     pub password: Option<String>,
     pub ssl_mode: SslMode,
+    /// PEM file with the CA to trust besides the system's, for [`SslMode::VerifyFull`].
+    pub ca_file: Option<PathBuf>,
     pub ssh: Option<SshConfig>,
 }
 
@@ -389,6 +436,7 @@ impl Default for SqlServerConfig {
             user: "sa".into(),
             password: None,
             ssl_mode: SslMode::Prefer,
+            ca_file: None,
             ssh: None,
         }
     }
@@ -410,6 +458,7 @@ impl SqlServerConfig {
             user,
             password,
             ssl_mode,
+            ca_file,
             ..
         } = server_url(input, ["sqlserver", "mssql"], "SQL Server", defaults)?;
         Ok(Self {
@@ -419,6 +468,7 @@ impl SqlServerConfig {
             user,
             password,
             ssl_mode,
+            ca_file,
             ssh: None,
         })
     }
@@ -428,11 +478,267 @@ impl SqlServerConfig {
     }
 }
 
+/// The HTTP interface of a ClickHouse server, one database per session. TLS
+/// has its own port; `prefer` tries it and falls back to plain HTTP.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClickHouseConfig {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: Option<String>,
+    pub ssl_mode: SslMode,
+    /// PEM file with the CA to trust besides the system's, for [`SslMode::VerifyFull`].
+    pub ca_file: Option<PathBuf>,
+    pub ssh: Option<SshConfig>,
+}
+
+impl Default for ClickHouseConfig {
+    fn default() -> Self {
+        Self {
+            host: "localhost".into(),
+            port: Self::DEFAULT_PORT,
+            database: "default".into(),
+            user: "default".into(),
+            password: None,
+            ssl_mode: SslMode::Prefer,
+            ca_file: None,
+            ssh: None,
+        }
+    }
+}
+
+impl ClickHouseConfig {
+    pub const DEFAULT_PORT: u16 = 8123;
+    pub const DEFAULT_TLS_PORT: u16 = 8443;
+
+    pub fn from_url(input: &str) -> Result<Self, DbError> {
+        let defaults = MySqlConfig {
+            port: 0,
+            user: "default".into(),
+            ..MySqlConfig::default()
+        };
+        let MySqlConfig {
+            host,
+            port,
+            database,
+            user,
+            password,
+            ssl_mode,
+            ca_file,
+            ..
+        } = server_url(input, ["clickhouse", "ch"], "ClickHouse", defaults)?;
+        Ok(Self {
+            host,
+            port: match (port, ssl_mode) {
+                (0, SslMode::Require | SslMode::VerifyFull) => Self::DEFAULT_TLS_PORT,
+                (0, _) => Self::DEFAULT_PORT,
+                _ => port,
+            },
+            database,
+            user,
+            password,
+            ssl_mode,
+            ca_file,
+            ssh: None,
+        })
+    }
+
+    pub fn label(&self) -> String {
+        format!("{}@{}:{}/{}", self.user, self.host, self.port, self.database)
+    }
+}
+
+/// An Oracle server and one of its services (`database`), such as `FREEPDB1`.
+/// TLS has its own port; `prefer` tries it and falls back to a plain connection.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OracleConfig {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: Option<String>,
+    pub ssl_mode: SslMode,
+    /// PEM file with the CA to trust besides the system's, for [`SslMode::VerifyFull`].
+    pub ca_file: Option<PathBuf>,
+    pub ssh: Option<SshConfig>,
+}
+
+impl Default for OracleConfig {
+    fn default() -> Self {
+        Self {
+            host: "localhost".into(),
+            port: Self::DEFAULT_PORT,
+            database: String::new(),
+            user: "system".into(),
+            password: None,
+            ssl_mode: SslMode::Prefer,
+            ca_file: None,
+            ssh: None,
+        }
+    }
+}
+
+impl OracleConfig {
+    pub const DEFAULT_PORT: u16 = 1521;
+
+    pub fn from_url(input: &str) -> Result<Self, DbError> {
+        let defaults = MySqlConfig {
+            port: Self::DEFAULT_PORT,
+            user: "system".into(),
+            ..MySqlConfig::default()
+        };
+        let MySqlConfig {
+            host,
+            port,
+            database,
+            user,
+            password,
+            ssl_mode,
+            ca_file,
+            ..
+        } = server_url(input, ["oracle", "oracledb"], "Oracle", defaults)?;
+        Ok(Self {
+            host,
+            port,
+            database,
+            user,
+            password,
+            ssl_mode,
+            ca_file,
+            ssh: None,
+        })
+    }
+
+    pub fn label(&self) -> String {
+        format!("{}@{}:{}/{}", self.user, self.host, self.port, self.database)
+    }
+}
+
+/// A libSQL server: a Turso database or `sqld`. The address is the whole target,
+/// and a token takes the place of the user and password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LibSqlConfig {
+    pub host: String,
+    pub port: u16,
+    pub token: Option<String>,
+    /// Checks the certificate unless told otherwise, like Turso's own clients.
+    pub ssl_mode: SslMode,
+    /// PEM file with the CA to trust besides the system's, for [`SslMode::VerifyFull`].
+    pub ca_file: Option<PathBuf>,
+    pub ssh: Option<SshConfig>,
+}
+
+impl Default for LibSqlConfig {
+    fn default() -> Self {
+        Self {
+            host: "localhost".into(),
+            port: Self::DEFAULT_PORT,
+            token: None,
+            ssl_mode: SslMode::VerifyFull,
+            ca_file: None,
+            ssh: None,
+        }
+    }
+}
+
+impl LibSqlConfig {
+    pub const DEFAULT_PORT: u16 = 443;
+
+    /// Parses `libsql://host?authToken=...`, or the `https://` and `http://`
+    /// addresses of the same server.
+    pub fn from_url(input: &str) -> Result<Self, DbError> {
+        let error = |text: &str| Err(DbError::InvalidConfig(text.into()));
+        let invalid = "Enter a libSQL URL such as libsql://database-org.turso.io?authToken=TOKEN";
+        let Ok(url) = Url::parse(input.trim()) else {
+            return error(invalid);
+        };
+        let (default_port, ssl_mode) = match url.scheme() {
+            "libsql" | "https" => (Self::DEFAULT_PORT, SslMode::VerifyFull),
+            "http" => (80, SslMode::Disable),
+            _ => return error(invalid),
+        };
+        let host = url.host_str().unwrap_or_default();
+        if host.is_empty() || !matches!(url.path(), "" | "/") || url.port() == Some(0) {
+            return error(invalid);
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return error("libSQL uses a token instead of a user and password. Add it as ?authToken=TOKEN");
+        }
+        let mut config = Self {
+            host: host.trim_start_matches('[').trim_end_matches(']').into(),
+            port: url.port().unwrap_or(default_port),
+            ssl_mode,
+            ..Self::default()
+        };
+        for (key, value) in url.query_pairs() {
+            match (key.to_ascii_lowercase().as_str(), &*value) {
+                ("authtoken", _) => config.token = Some(value.into_owned()),
+                ("tls", "0") => config.ssl_mode = SslMode::Disable,
+                ("tls", "1") => {}
+                ("sslmode", "disable") => config.ssl_mode = SslMode::Disable,
+                ("sslmode", "prefer") => config.ssl_mode = SslMode::Prefer,
+                ("sslmode", "require") => config.ssl_mode = SslMode::Require,
+                ("sslmode", "verify-ca" | "verify-full") => config.ssl_mode = SslMode::VerifyFull,
+                ("sslrootcert", _) => config.ca_file = root_cert(&value),
+                _ => {
+                    return error(
+                        "Unsupported libSQL URL option. Only authToken, tls, sslmode and sslrootcert are supported.",
+                    )
+                }
+            }
+        }
+        config.ssl_mode = with_root_cert(config.ssl_mode, &config.ca_file);
+        Ok(config)
+    }
+
+    pub fn label(&self) -> String {
+        match self.port {
+            Self::DEFAULT_PORT => self.host.clone(),
+            port => format!("{}:{port}", self.host),
+        }
+    }
+}
+
+impl fmt::Debug for LibSqlConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LibSqlConfig")
+            .field("target", &self.label())
+            .field("ssl_mode", &self.ssl_mode)
+            .field("ca_file", &self.ca_file)
+            .field("ssh", &self.ssh)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for OracleConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OracleConfig")
+            .field("target", &self.label())
+            .field("ssl_mode", &self.ssl_mode)
+            .field("ca_file", &self.ca_file)
+            .field("ssh", &self.ssh)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for ClickHouseConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClickHouseConfig")
+            .field("target", &self.label())
+            .field("ssl_mode", &self.ssl_mode)
+            .field("ca_file", &self.ca_file)
+            .field("ssh", &self.ssh)
+            .finish_non_exhaustive()
+    }
+}
+
 impl fmt::Debug for SqlServerConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SqlServerConfig")
             .field("target", &self.label())
             .field("ssl_mode", &self.ssl_mode)
+            .field("ca_file", &self.ca_file)
             .field("ssh", &self.ssh)
             .finish_non_exhaustive()
     }
@@ -443,6 +749,7 @@ impl fmt::Debug for MySqlConfig {
         f.debug_struct("MySqlConfig")
             .field("target", &self.label())
             .field("ssl_mode", &self.ssl_mode)
+            .field("ca_file", &self.ca_file)
             .field("ssh", &self.ssh)
             .finish_non_exhaustive()
     }
@@ -507,6 +814,79 @@ mod tests {
             "mysql://h/db?foo=1",
         ] {
             assert!(MySqlConfig::from_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parses_libsql_urls() {
+        let parse = |url: &str| LibSqlConfig::from_url(url).map(|c| (c.host, c.port, c.token, c.ssl_mode));
+        let token = Some("s3cret".to_owned());
+        for (url, expected) in [
+            (
+                "libsql://shop-acme.turso.io?authToken=s3cret",
+                ("shop-acme.turso.io", 443, token.clone(), SslMode::VerifyFull),
+            ),
+            ("https://db.local/", ("db.local", 443, None, SslMode::VerifyFull)),
+            (
+                "http://127.0.0.1:8080",
+                ("127.0.0.1", 8080, None, SslMode::Disable),
+            ),
+            (
+                "libsql://localhost:8080?tls=0&authToken=s3cret",
+                ("localhost", 8080, token, SslMode::Disable),
+            ),
+        ] {
+            let (host, port, token, mode) = expected;
+            assert_eq!(parse(url).unwrap(), (host.into(), port, token, mode), "{url}");
+        }
+        let config = LibSqlConfig::from_url("libsql://h?authToken=s3cret").unwrap();
+        assert!(!format!("{config:?} {}", config.label()).contains("s3cret"));
+        for url in [
+            "libsql://",
+            "libsql://h/db",
+            "wss://h",
+            "libsql://u:s3cret@h",
+            "libsql://h?s3cret=1",
+        ] {
+            let error = parse(url).unwrap_err().to_string();
+            assert!(!error.contains("s3cret"), "{error}");
+        }
+    }
+
+    #[test]
+    fn urls_ask_for_certificate_checks() {
+        for (query, mode, file) in [
+            ("sslmode=verify-full", SslMode::VerifyFull, None),
+            ("sslmode=verify-ca&sslrootcert=system", SslMode::VerifyFull, None),
+            (
+                "sslmode=verify-full&sslrootcert=/ca.pem",
+                SslMode::VerifyFull,
+                Some("/ca.pem"),
+            ),
+            (
+                "sslrootcert=/ca.pem&sslmode=require",
+                SslMode::VerifyFull,
+                Some("/ca.pem"),
+            ),
+            ("sslmode=require", SslMode::Require, None),
+        ] {
+            let file = file.map(PathBuf::from);
+            let pg = PostgresConfig::from_url(&format!("postgres://h/db?{query}")).unwrap();
+            assert_eq!((pg.ssl_mode, &pg.ca_file), (mode, &file), "{query}");
+            let my = MySqlConfig::from_url(&format!("mysql://h/db?{query}")).unwrap();
+            assert_eq!((my.ssl_mode, &my.ca_file), (mode, &file), "{query}");
+            let ms = SqlServerConfig::from_url(&format!("mssql://h/db?{query}")).unwrap();
+            assert_eq!((ms.ssl_mode, &ms.ca_file), (mode, &file), "{query}");
+            let ch = ClickHouseConfig::from_url(&format!("ch://h/db?{query}")).unwrap();
+            assert_eq!(
+                (ch.ssl_mode, &ch.ca_file, ch.port),
+                (mode, &file, 8443),
+                "{query}"
+            );
+            let ora = OracleConfig::from_url(&format!("oracle://h/db?{query}")).unwrap();
+            assert_eq!((ora.ssl_mode, &ora.ca_file), (mode, &file), "{query}");
+            let lib = LibSqlConfig::from_url(&format!("libsql://h?{query}")).unwrap();
+            assert_eq!((lib.ssl_mode, &lib.ca_file), (mode, &file), "{query}");
         }
     }
 

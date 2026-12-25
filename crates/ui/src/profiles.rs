@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use castordb_core::{
-    ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SshAuth, SshConfig, SslMode,
+    ClickHouseConfig, ConnectionConfig, DriverKind, LibSqlConfig, MySqlConfig, OracleConfig, PostgresConfig,
+    SqlServerConfig, SshAuth, SshConfig, SslMode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +65,8 @@ pub enum Target {
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh: Option<SshTunnel>,
     },
     /// MySQL or MariaDB.
@@ -75,6 +78,8 @@ pub enum Target {
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh: Option<SshTunnel>,
     },
     Sqlserver {
@@ -84,6 +89,44 @@ pub enum Target {
         user: String,
         #[serde(default, with = "SslModeDef")]
         ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ssh: Option<SshTunnel>,
+    },
+    Clickhouse {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        #[serde(default, with = "SslModeDef")]
+        ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ssh: Option<SshTunnel>,
+    },
+    /// `database` is the service name.
+    Oracle {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        #[serde(default, with = "SslModeDef")]
+        ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ssh: Option<SshTunnel>,
+    },
+    /// Its password is the auth token.
+    Libsql {
+        host: String,
+        port: u16,
+        #[serde(default, with = "SslModeDef")]
+        ssl_mode: SslMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_file: Option<PathBuf>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ssh: Option<SshTunnel>,
     },
@@ -130,6 +173,8 @@ enum SslModeDef {
     Disable,
     Prefer,
     Require,
+    #[serde(rename = "verify-full")]
+    VerifyFull,
 }
 
 impl Profile {
@@ -140,6 +185,9 @@ impl Profile {
             Target::Postgres { .. } => DriverKind::Postgres,
             Target::Mysql { .. } => DriverKind::MySql,
             Target::Sqlserver { .. } => DriverKind::SqlServer,
+            Target::Clickhouse { .. } => DriverKind::ClickHouse,
+            Target::Oracle { .. } => DriverKind::Oracle,
+            Target::Libsql { .. } => DriverKind::LibSql,
         }
     }
 
@@ -173,19 +221,48 @@ impl Profile {
                 user,
                 ssh,
                 ..
+            }
+            | Target::Clickhouse {
+                host,
+                port,
+                database,
+                user,
+                ssh,
+                ..
+            }
+            | Target::Oracle {
+                host,
+                port,
+                database,
+                user,
+                ssh,
+                ..
             } => match ssh {
                 Some(ssh) => format!("{user}@{host}:{port}/{database} via {}", ssh.host),
                 None => format!("{user}@{host}:{port}/{database}"),
             },
+            Target::Libsql { host, port, ssh, .. } => {
+                let port = match *port {
+                    LibSqlConfig::DEFAULT_PORT => String::new(),
+                    port => format!(":{port}"),
+                };
+                match ssh {
+                    Some(ssh) => format!("{host}{port} via {}", ssh.host),
+                    None => format!("{host}{port}"),
+                }
+            }
         }
     }
 
     /// The SSH tunnel, for server targets that use one.
     pub fn ssh(&self) -> Option<&SshTunnel> {
         match &self.target {
-            Target::Postgres { ssh, .. } | Target::Mysql { ssh, .. } | Target::Sqlserver { ssh, .. } => {
-                ssh.as_ref()
-            }
+            Target::Postgres { ssh, .. }
+            | Target::Mysql { ssh, .. }
+            | Target::Sqlserver { ssh, .. }
+            | Target::Clickhouse { ssh, .. }
+            | Target::Oracle { ssh, .. }
+            | Target::Libsql { ssh, .. } => ssh.as_ref(),
             Target::Sqlite { .. } | Target::DuckDb { .. } => None,
         }
     }
@@ -202,6 +279,7 @@ impl Profile {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ..
             } => ConnectionConfig::Postgres(PostgresConfig {
                 host: host.clone(),
@@ -210,6 +288,7 @@ impl Profile {
                 user: user.clone(),
                 password,
                 ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
                 ssh,
             }),
             Target::Mysql {
@@ -218,6 +297,7 @@ impl Profile {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ..
             } => ConnectionConfig::MySql(MySqlConfig {
                 host: host.clone(),
@@ -226,6 +306,7 @@ impl Profile {
                 user: user.clone(),
                 password,
                 ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
                 ssh,
             }),
             Target::Sqlserver {
@@ -234,6 +315,7 @@ impl Profile {
                 database,
                 user,
                 ssl_mode,
+                ca_file,
                 ..
             } => ConnectionConfig::SqlServer(SqlServerConfig {
                 host: host.clone(),
@@ -242,6 +324,57 @@ impl Profile {
                 user: user.clone(),
                 password,
                 ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
+                ssh,
+            }),
+            Target::Clickhouse {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+                ca_file,
+                ..
+            } => ConnectionConfig::ClickHouse(ClickHouseConfig {
+                host: host.clone(),
+                port: *port,
+                database: database.clone(),
+                user: user.clone(),
+                password,
+                ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
+                ssh,
+            }),
+            Target::Oracle {
+                host,
+                port,
+                database,
+                user,
+                ssl_mode,
+                ca_file,
+                ..
+            } => ConnectionConfig::Oracle(OracleConfig {
+                host: host.clone(),
+                port: *port,
+                database: database.clone(),
+                user: user.clone(),
+                password,
+                ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
+                ssh,
+            }),
+            Target::Libsql {
+                host,
+                port,
+                ssl_mode,
+                ca_file,
+                ..
+            } => ConnectionConfig::LibSql(LibSqlConfig {
+                host: host.clone(),
+                port: *port,
+                token: password,
+                ssl_mode: *ssl_mode,
+                ca_file: ca_file.clone(),
                 ssh,
             }),
         }
@@ -401,6 +534,7 @@ mod tests {
                     database: "sales".into(),
                     user: "app".into(),
                     ssl_mode: SslMode::Require,
+                    ca_file: None,
                     ssh: Some(SshTunnel {
                         host: "bastion.example.com".into(),
                         port: 2222,
@@ -421,6 +555,7 @@ mod tests {
                     database: "shop".into(),
                     user: "root".into(),
                     ssl_mode: SslMode::Prefer,
+                    ca_file: None,
                     ssh: Some(SshTunnel {
                         host: "jump".into(),
                         port: 22,
@@ -441,9 +576,53 @@ mod tests {
                     database: "warehouse".into(),
                     user: "sa".into(),
                     ssl_mode: SslMode::Require,
+                    ca_file: None,
                     ssh: None,
                 },
                 save_password: false,
+            },
+            Profile {
+                id: "c5".into(),
+                safety: Default::default(),
+                name: "Logs".into(),
+                target: Target::Clickhouse {
+                    host: "logs.example.com".into(),
+                    port: 8443,
+                    database: "default".into(),
+                    user: "default".into(),
+                    ssl_mode: SslMode::VerifyFull,
+                    ca_file: Some("/certs/ca.pem".into()),
+                    ssh: None,
+                },
+                save_password: false,
+            },
+            Profile {
+                id: "c6".into(),
+                safety: Default::default(),
+                name: "Billing".into(),
+                target: Target::Oracle {
+                    host: "ora.example.com".into(),
+                    port: 1521,
+                    database: "ORCLPDB1".into(),
+                    user: "billing".into(),
+                    ssl_mode: SslMode::Prefer,
+                    ca_file: None,
+                    ssh: None,
+                },
+                save_password: false,
+            },
+            Profile {
+                id: "c7".into(),
+                safety: Default::default(),
+                name: "Edge".into(),
+                target: Target::Libsql {
+                    host: "shop-acme.turso.io".into(),
+                    port: 443,
+                    ssl_mode: SslMode::VerifyFull,
+                    ca_file: None,
+                    ssh: None,
+                },
+                save_password: true,
             },
         ]
     }
@@ -477,7 +656,24 @@ mod tests {
             samples()[3].to_config(None, None),
             ConnectionConfig::SqlServer(_)
         ));
+        assert!(text.contains("kind = \"clickhouse\""), "{text}");
+        assert!(matches!(
+            samples()[4].to_config(None, None),
+            ConnectionConfig::ClickHouse(_)
+        ));
+        assert!(text.contains("kind = \"oracle\""), "{text}");
+        assert!(matches!(
+            samples()[5].to_config(None, None),
+            ConnectionConfig::Oracle(_)
+        ));
+        assert!(text.contains("kind = \"libsql\""), "{text}");
+        assert!(matches!(
+            samples()[6].to_config(Some("token".into()), None),
+            ConnectionConfig::LibSql(config) if config.token.as_deref() == Some("token")
+        ));
         assert!(text.contains("ssl_mode = \"require\""), "{text}");
+        assert!(text.contains("ssl_mode = \"verify-full\""), "{text}");
+        assert!(text.contains("ca_file = \"/certs/ca.pem\""), "{text}");
         assert!(text.contains("key_path = "), "{text}");
         assert!(text.contains("host_key = \"SHA256:abc\""), "{text}");
         assert!(
@@ -502,6 +698,7 @@ mod tests {
             profiles[0].target,
             Target::Postgres {
                 ssl_mode: SslMode::Prefer,
+                ca_file: None,
                 ..
             }
         ));

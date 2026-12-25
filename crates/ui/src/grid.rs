@@ -10,18 +10,20 @@ mod grip;
 mod layout;
 mod menu;
 mod pointer;
+mod stats;
 
 use std::sync::Arc;
 
 use castordb_core::browse::{Browse, Sort};
-use castordb_core::{ColumnMeta, Page, Row as DataRow};
+use castordb_core::schema::{Reference, Schema};
+use castordb_core::{ColumnMeta, Page, Row as DataRow, TableRef};
 use iced::alignment::Vertical;
 use iced::font::{Style, Weight};
 use iced::widget::operation::scroll_to;
 use iced::widget::scrollable::{AbsoluteOffset, Direction, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, mouse_area, space, stack, text, Column, Id, Row, Scrollable};
-use iced::{keyboard, Border, Color, Element, Fill, Font, Point, Size, Task};
+use iced::{keyboard, Border, Element, Fill, Font, Point, Size, Task};
 
 use crate::app::Message;
 use crate::design as ui;
@@ -73,10 +75,12 @@ pub enum CopyFormat {
     Json,
     Csv,
     Markdown,
+    /// Written by the app, which knows the table and the engine.
+    Insert,
 }
 
 impl CopyFormat {
-    pub const ALL: [Self; 3] = [Self::Json, Self::Csv, Self::Markdown];
+    pub const ALL: [Self; 4] = [Self::Json, Self::Csv, Self::Markdown, Self::Insert];
 }
 
 impl std::fmt::Display for CopyFormat {
@@ -85,6 +89,7 @@ impl std::fmt::Display for CopyFormat {
             Self::Json => "JSON",
             Self::Csv => "CSV",
             Self::Markdown => "Markdown",
+            Self::Insert => "INSERT",
         })
     }
 }
@@ -148,6 +153,7 @@ fn format_rows(format: CopyFormat, columns: &[ColumnMeta], rows: &[DataRow]) -> 
             }));
             Some(lines.join("\n"))
         }
+        CopyFormat::Insert => None,
     }
 }
 
@@ -162,7 +168,7 @@ fn csv_text(value: &str) -> String {
 
 /// Escapes a table cell: pipes and Markdown markup get a backslash (so text
 /// can never look like the `*NULL*` marker) and line breaks become `<br>`.
-fn markdown_text(value: &str) -> String {
+pub(crate) fn markdown_text(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.replace("\r\n", "\n").chars() {
         match c {
@@ -200,6 +206,8 @@ pub enum MenuTarget {
 
 #[derive(Debug, Clone)]
 pub enum GridAction {
+    /// A background calculation published its result. Only a redraw is needed.
+    StatsReady,
     /// Keyboard modifiers held when a mouse button went down over the grid.
     Pressed(keyboard::Modifiers),
     /// A click on a cell, or on a row number when `column` is `None`.
@@ -227,6 +235,8 @@ pub enum GridAction {
         headers: bool,
     },
     Profile,
+    /// Opens the row a foreign key value points to.
+    Follow(Reference),
 }
 
 impl From<GridAction> for Message {
@@ -243,7 +253,7 @@ pub struct ResultGrid {
     inspector: Option<Inspector>,
     /// Shared so that a CSV export can read the loaded rows without copying.
     rows: Arc<Vec<DataRow>>,
-    local: Option<(Browse, Vec<usize>)>,
+    local: Option<(Browse, Arc<Vec<usize>>)>,
     has_more: bool,
     /// False until the grid itself receives the last page. An export can
     /// drain the cursor without loading the remaining rows into the grid.
@@ -259,6 +269,7 @@ pub struct ResultGrid {
     layout_columns: Arc<[ColumnMeta]>,
     /// Shift/Ctrl selections. Empty when only `selected` is selected.
     blocks: Vec<Block>,
+    stats: Option<stats::SelectionStats>,
     /// Display position and column of the last plain or Ctrl click.
     anchor: Option<(usize, usize)>,
     modifiers: keyboard::Modifiers,
@@ -266,6 +277,8 @@ pub struct ResultGrid {
     drag: Option<(usize, usize)>,
     target: Option<MenuTarget>,
     menu: Option<(MenuTarget, Point)>,
+    /// Where the foreign keys of the cell under the open menu lead.
+    references: Vec<Reference>,
 }
 
 /// What Ctrl/Cmd+C copies.
@@ -298,11 +311,13 @@ impl Default for ResultGrid {
             layout: ColumnLayout::new(0),
             layout_columns: Arc::from(Vec::new()),
             blocks: Vec::new(),
+            stats: None,
             anchor: None,
             modifiers: keyboard::Modifiers::default(),
             drag: None,
             target: None,
             menu: None,
+            references: Vec::new(),
         }
     }
 }
@@ -342,13 +357,14 @@ impl ResultGrid {
             self.columns = page.columns;
         }
         if !page.rows.is_empty() {
-            // Only clones if an export is still reading the previous rows.
+            // Only clones while a background reader still holds the previous rows.
             Arc::make_mut(&mut self.rows).extend(page.rows);
             if let Some((view, indices)) = &mut self.local {
-                *indices = filters::project(&self.rows, view);
+                *indices = Arc::new(filters::project(&self.rows, view));
                 // New rows can land between selected ones in a sorted view.
                 self.blocks.clear();
                 self.anchor = None;
+                self.refresh_single_stats();
             }
         }
         self.has_more = !page.done;
@@ -365,8 +381,9 @@ impl ResultGrid {
 
     pub fn apply_local(&mut self, view: &Browse) -> Task<Message> {
         self.local = (view.filtered() || view.sort.is_some())
-            .then(|| (view.clone(), filters::project(&self.rows, view)));
+            .then(|| (view.clone(), Arc::new(filters::project(&self.rows, view))));
         self.selected = None;
+        self.stats = None;
         self.blocks.clear();
         self.anchor = None;
         self.menu = None;
@@ -508,6 +525,7 @@ impl ResultGrid {
         self.blocks.clear();
         self.anchor = None;
         self.focus(selection);
+        self.refresh_single_stats();
     }
 
     /// Makes `selection` the active one, keeping other selected blocks.
@@ -605,11 +623,11 @@ impl ResultGrid {
     }
 
     /// Grid interactions that need nothing from the rest of the app. The app
-    /// handles `Choose`, `Copy`, `HeaderRelease` and `Profile` itself.
+    /// handles `Choose`, `Copy`, `HeaderRelease`, `Follow` and `Profile` itself.
     pub fn apply(&mut self, action: GridAction) -> Task<Message> {
         match action {
             GridAction::Pressed(modifiers) => self.modifiers = modifiers,
-            GridAction::Click { position, column } => self.click(position, column),
+            GridAction::Click { position, column } => return self.click(position, column),
             GridAction::Target(target) => self.target(target),
             GridAction::Menu(point) => self.menu = self.target.take().map(|target| (target, point)),
             GridAction::CloseMenu => self.menu = None,
@@ -642,9 +660,11 @@ impl ResultGrid {
                 self.layout_changed();
                 return self.auto_fit();
             }
-            GridAction::Choose(_)
+            GridAction::StatsReady
+            | GridAction::Choose(_)
             | GridAction::Copy { .. }
             | GridAction::HeaderRelease
+            | GridAction::Follow(_)
             | GridAction::Profile => {}
         }
         Task::none()
@@ -654,7 +674,29 @@ impl ResultGrid {
     fn layout_changed(&mut self) {
         self.blocks.clear();
         self.anchor = None;
+        self.refresh_single_stats();
         self.menu = None;
+    }
+
+    /// Looks up the foreign keys of the cell under the open menu. `source` is the
+    /// table whose rows the grid shows, or `None` for the result of a free query.
+    pub fn find_references(&mut self, source: Option<(&Schema, &TableRef)>) {
+        self.references = match (source, self.menu) {
+            (Some((schema, table)), Some((MenuTarget::Cell { position, column }, _)))
+                if position < self.visible_count() && column < self.columns.len() =>
+            {
+                let row = &self.rows[self.source_index(position)];
+                schema.references(table, &self.columns[column].name, |name| {
+                    let index = self.columns.iter().position(|meta| meta.name == name)?;
+                    row.get(index).cloned()
+                })
+            }
+            _ => Vec::new(),
+        };
+    }
+
+    pub fn references(&self) -> &[Reference] {
+        &self.references
     }
 
     pub fn menu_open(&self) -> bool {
@@ -689,16 +731,16 @@ impl ResultGrid {
 
     /// Plain click selects one cell or row, Ctrl/Cmd adds it to the
     /// selection and Shift extends the newest block from the anchor.
-    fn click(&mut self, position: usize, column: Option<usize>) {
+    fn click(&mut self, position: usize, column: Option<usize>) -> Task<Message> {
         if position >= self.visible_count() {
-            return;
+            return Task::none();
         }
         let row = self.source_index(position);
         let last = self.layout.display().len().saturating_sub(1);
         let (display, selection) = match column {
             Some(column) => match self.layout.display_index(column) {
                 Some(display) => (display, Selection::Cell { row, column }),
-                None => return,
+                None => return Task::none(),
             },
             None => (0, Selection::Row(row)),
         };
@@ -709,7 +751,7 @@ impl ResultGrid {
         if let Some(anchor) = self.anchor.filter(|_| self.modifiers.shift()) {
             self.blocks.pop();
             self.blocks.push(block(anchor));
-            return;
+            return self.refresh_range_stats();
         }
         if self.modifiers.command() && self.selected.is_some() {
             if self.blocks.is_empty() {
@@ -718,10 +760,11 @@ impl ResultGrid {
             self.blocks.push(block((position, display)));
             self.anchor = Some((position, display));
             self.focus(selection);
-            return;
+            return self.refresh_range_stats();
         }
         self.select(selection);
         self.anchor = Some((position, display));
+        Task::none()
     }
 
     /// Right-click: remembers the target and selects it unless it is already
@@ -731,9 +774,11 @@ impl ResultGrid {
         self.modifiers = keyboard::Modifiers::default();
         match target {
             MenuTarget::Cell { position, column } if !self.is_cell_selected(position, column) => {
-                self.click(position, Some(column));
+                let _ = self.click(position, Some(column));
             }
-            MenuTarget::Row(position) if !self.is_row_selected(position) => self.click(position, None),
+            MenuTarget::Row(position) if !self.is_row_selected(position) => {
+                let _ = self.click(position, None);
+            }
             _ => {}
         }
     }
@@ -845,30 +890,10 @@ impl ResultGrid {
 
     /// How many cells Ctrl/Cmd+C would copy.
     pub fn selected_cell_count(&self) -> usize {
-        match (self.blocks.is_empty(), self.selected) {
-            (_, None) => 0,
-            (true, Some(Selection::Cell { .. })) => 1,
-            _ => {
-                // Counted without building the text: the menu asks on every redraw.
-                let blocks = self.current_blocks();
-                let (Some(last_row), Some(last_column)) = (
-                    self.visible_count().checked_sub(1),
-                    self.layout.display().len().checked_sub(1),
-                ) else {
-                    return 0;
-                };
-                let columns = cells::span(blocks.iter().map(|b| (b.left, b.right.min(last_column))));
-                cells::span(blocks.iter().map(|b| (b.top, b.bottom.min(last_row))))
-                    .into_iter()
-                    .map(|row| {
-                        columns
-                            .iter()
-                            .filter(|&&column| blocks.iter().any(|b| b.contains(row, column)))
-                            .count()
-                    })
-                    .sum()
-            }
-        }
+        self.stats.as_ref().map_or_else(
+            || usize::from(self.selected_block().is_some()),
+            |stats| stats.cells,
+        )
     }
 
     /// Text for the clipboard, plus what was copied: a single cell's full
@@ -886,10 +911,16 @@ impl ResultGrid {
         }
     }
 
-    /// The selected block in display order, with its column names, in `format`.
+    /// The selected block in `format`; see [`Self::selection_rows`].
+    pub fn selection_as(&self, format: CopyFormat) -> Result<String, &'static str> {
+        let (columns, rows) = self.selection_rows()?;
+        format_rows(format, &columns, &rows).ok_or("The selection could not be copied")
+    }
+
+    /// The selected block in display order, with its columns.
     /// Only one rectangle can be copied this way, so no unselected cell ever
     /// fills a gap between separate ranges.
-    pub fn selection_as(&self, format: CopyFormat) -> Result<String, &'static str> {
+    pub fn selection_rows(&self) -> Result<(Vec<ColumnMeta>, Vec<DataRow>), &'static str> {
         const PICK: &str = "Click a cell or drag over cells, then copy the selection";
         if self.selected.is_none() {
             return Err(PICK);
@@ -914,11 +945,11 @@ impl ResultGrid {
         {
             return Err("Copy selection as needs one rectangular range. Select a single range, or use Copy for separate ranges");
         }
-        let names: Vec<ColumnMeta> = columns
+        let names = columns
             .iter()
             .map(|&at| self.columns[display[at]].clone())
             .collect();
-        let values: Vec<DataRow> = rows
+        let values = rows
             .iter()
             .map(|&position| {
                 let row = &self.rows[self.source_index(position)];
@@ -932,13 +963,18 @@ impl ResultGrid {
                     .collect()
             })
             .collect();
-        format_rows(format, &names, &values).ok_or("The selection could not be copied")
+        Ok((names, values))
     }
 
-    /// The row of the selected cell or row, with its column names, in `format`.
-    pub fn selected_row_as(&self, format: CopyFormat) -> Option<String> {
+    /// The row of the selected cell or row.
+    pub fn selected_row(&self) -> Option<&DataRow> {
         let (Selection::Cell { row, .. } | Selection::Row(row)) = self.selected?;
-        format_row(format, &self.columns, self.rows.get(row)?)
+        self.rows.get(row)
+    }
+
+    /// The selected row with its column names, in `format`.
+    pub fn selected_row_as(&self, format: CopyFormat) -> Option<String> {
+        format_row(format, &self.columns, self.selected_row()?)
     }
 
     pub fn columns(&self) -> &Arc<[ColumnMeta]> {
@@ -974,7 +1010,7 @@ impl ResultGrid {
     }
 
     pub fn view(&self, sort: Option<Sort>) -> Element<'_, Message> {
-        iced::widget::responsive(move |size| {
+        let body = iced::widget::responsive(move |size| {
             // Keep the grid at the same widget-tree position when toggling
             // the inspector, preserving the virtual viewport and sticky header.
             let detail = if self.inspecting() {
@@ -1006,8 +1042,13 @@ impl ResultGrid {
                     );
             }
             layout.into()
-        })
-        .into()
+        });
+        // Keep the viewport mounted when the selection bar appears or disappears.
+        let mut grid = column![container(body).width(Fill).height(Fill)];
+        if let Some(stats) = &self.stats {
+            grid = grid.push(ui::divider()).push(stats.view());
+        }
+        grid.into()
     }
 
     /// The grid in table-edit mode: no inspector, double-click edits.
@@ -1314,20 +1355,26 @@ fn cell<'a>(content: impl Into<Element<'a, Message>>, width: f32, style: CellSty
         .style(move |_| {
             let (background, text_color) = match style {
                 CellStyle::Normal { striped } => (if striped { ui::PANEL } else { ui::BASE }, ui::TEXT),
-                CellStyle::Null => (iced::color!(0x242332), iced::color!(0xc9aedc)),
+                CellStyle::Null => (
+                    ui::tone(iced::color!(0x242332), iced::color!(0xf3ecf8)),
+                    ui::PURPLE,
+                ),
                 CellStyle::Selected => (ui::TINT, ui::ACCENT),
-                CellStyle::Pending => (iced::color!(0x3e3027), ui::ORANGE),
-                CellStyle::Deleted => (iced::color!(0x41232f), ui::RED),
+                CellStyle::Pending => (
+                    ui::tone(iced::color!(0x3e3027), iced::color!(0xfdeedd)),
+                    ui::ORANGE,
+                ),
+                CellStyle::Deleted => (ui::tone(iced::color!(0x41232f), iced::color!(0xfce3e6)), ui::RED),
                 CellStyle::RowNumber => (ui::PANEL, ui::MUTED),
             };
             container::Style {
                 background: Some(background.into()),
-                text_color: Some(text_color),
+                text_color: Some(text_color.get()),
                 border: Border {
                     color: if matches!(style, CellStyle::Selected) {
-                        ui::ACCENT
+                        ui::ACCENT.get()
                     } else {
-                        ui::LINE
+                        ui::LINE.get()
                     },
                     width: 0.5,
                     radius: 0.0.into(),
@@ -1382,15 +1429,15 @@ fn header_cell(
             match look {
                 HeaderLook::Normal => ui::RAISED,
                 HeaderLook::Dragged => ui::TINT,
-                HeaderLook::Target => Color::from_rgb8(0x24, 0x40, 0x3c),
+                HeaderLook::Target => ui::tone(iced::color!(0x24403c), iced::color!(0xbfe7dc)),
             }
             .into(),
         ),
         border: Border {
             color: if look == HeaderLook::Normal {
-                ui::LINE
+                ui::LINE.get()
             } else {
-                ui::ACCENT
+                ui::ACCENT.get()
             },
             width: if look == HeaderLook::Target { 1.5 } else { 0.5 },
             radius: 0.0.into(),
@@ -1582,7 +1629,7 @@ mod tests {
         };
         view.cycle_sort(0);
         let _ = grid.apply_local(&view);
-        assert_eq!(grid.local.as_ref().unwrap().1, [1, 0]);
+        assert_eq!(grid.local.as_ref().unwrap().1.as_slice(), [1, 0]);
         grid.select(Selection::Cell { row: 1, column: 0 });
         grid.append(Page {
             columns: grid.columns.clone(),
@@ -1590,7 +1637,7 @@ mod tests {
             done: true,
             rows_affected: None,
         });
-        assert_eq!(grid.local.as_ref().unwrap().1, [3, 1, 0]);
+        assert_eq!(grid.local.as_ref().unwrap().1.as_slice(), [3, 1, 0]);
         assert_eq!(grid.selected_text().unwrap().0, "2");
         assert_eq!(grid.rows()[0][0], Value::Int(10));
         let _ = grid.apply_local(&Browse::default());

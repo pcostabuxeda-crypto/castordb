@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::design::{self as ui, Icon};
 use castordb_core::engine::QueryId;
-use castordb_core::{ExportFormat, Page, TableRef};
+use castordb_core::{DriverKind, ExportFormat, Page, TableRef};
 use iced::widget::text_editor::{self, Binding, KeyPress};
 use iced::widget::{button, column, container, pick_list, row, space, text, text_editor as editor_widget};
 use iced::{Center, Element, Fill, Font, Task};
@@ -33,6 +33,48 @@ pub enum QueryStatus {
     Cancelled,
 }
 
+/// What the **Export** button writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportChoice {
+    File(ExportFormat),
+    /// `INSERT` statements for this engine, not necessarily the connected one.
+    Insert(DriverKind),
+}
+
+impl ExportChoice {
+    const ALL: &'static [Self] = &[
+        Self::File(ExportFormat::Csv),
+        Self::File(ExportFormat::Json),
+        Self::File(ExportFormat::JsonLines),
+        Self::File(ExportFormat::Xlsx),
+        Self::File(ExportFormat::Parquet),
+        Self::Insert(DriverKind::Sqlite),
+        Self::Insert(DriverKind::DuckDb),
+        Self::Insert(DriverKind::Postgres),
+        Self::Insert(DriverKind::MySql),
+        Self::Insert(DriverKind::SqlServer),
+        Self::Insert(DriverKind::ClickHouse),
+        Self::Insert(DriverKind::Oracle),
+        Self::Insert(DriverKind::LibSql),
+    ];
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::File(format) => format.extension(),
+            Self::Insert(_) => "sql",
+        }
+    }
+}
+
+impl std::fmt::Display for ExportChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::File(format) => format.fmt(f),
+            Self::Insert(kind) => write!(f, "INSERT {kind}"),
+        }
+    }
+}
+
 pub struct QueryTab {
     /// Stable identity: unlike its index, it survives other tabs closing.
     pub number: u32,
@@ -57,7 +99,7 @@ pub struct QueryTab {
     pub status: QueryStatus,
     /// Rows written so far while an export runs.
     pub exporting: Option<u64>,
-    pub export_format: ExportFormat,
+    pub export_format: ExportChoice,
     /// Set when the tab was opened by clicking a table, so clicking the same
     /// table again reuses it.
     pub preview_of: Option<TableRef>,
@@ -84,7 +126,7 @@ impl QueryTab {
             query: None,
             status: QueryStatus::Idle,
             exporting: None,
-            export_format: ExportFormat::default(),
+            export_format: ExportChoice::File(ExportFormat::Csv),
             preview_of: None,
             find: None,
         }
@@ -285,9 +327,9 @@ impl QueryTab {
             .style(|_, _| text_editor::Style {
                 background: ui::BASE.into(),
                 border: Default::default(),
-                placeholder: ui::MUTED,
-                value: ui::TEXT,
-                selection: iced::color!(0x295970),
+                placeholder: ui::MUTED.get(),
+                value: ui::TEXT.get(),
+                selection: ui::SELECTION.get(),
             })
             .height(if expanded {
                 Fill
@@ -433,11 +475,7 @@ impl QueryTab {
             }
             let hidden = self.grid.hidden_columns();
             if hidden > 0 {
-                let label = if hidden == 1 {
-                    "Show 1 hidden column".to_owned()
-                } else {
-                    format!("Show {hidden} hidden columns")
-                };
+                let label = format!("Show {hidden} hidden");
                 results = results.push(
                     iced::widget::button(
                         iced::widget::row![Icon::Columns.draw(15.0, ui::SOFT), text(label).size(13)]
@@ -476,7 +514,7 @@ impl QueryTab {
                 results = results
                     .push(
                         pick_list(
-                            &ExportFormat::ALL[..],
+                            ExportChoice::ALL,
                             Some(self.export_format),
                             Message::ExportFormatPicked,
                         )

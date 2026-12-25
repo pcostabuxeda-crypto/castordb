@@ -13,10 +13,11 @@ use std::time::Duration;
 use tokio::sync::{mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
 
+use crate::activity::{self, Running};
 use crate::config::{ConnectionConfig, DriverKind};
 use crate::driver::{self, DatabaseDriver};
 use crate::error::DbError;
-use crate::export::{self, ExportFormat};
+use crate::export::{self, Output};
 use crate::import::{self, ImportPlan, ImportProgress};
 use crate::query::{QueryCursor, QueryOptions};
 use crate::sample;
@@ -48,6 +49,27 @@ pub enum Request {
     LoadSchema {
         id: QueryId,
     },
+    /// Runs `sql` and sends its pages of rows to `pages` instead of the
+    /// events, for work that does not belong to a tab. Closing `pages`
+    /// cancels the query.
+    Stream {
+        sql: String,
+        pages: mpsc::Sender<Result<Vec<Row>, DbError>>,
+    },
+    /// Reports the queries running on the server with [`Event::QueriesListed`].
+    ListQueries {
+        id: QueryId,
+    },
+    /// Stops a query from that list, whoever started it, unless it has
+    /// finished. Refused on read-only connections.
+    StopQuery {
+        id: QueryId,
+        query: Running,
+    },
+    LoadStructure {
+        id: QueryId,
+        table: TableRef,
+    },
     ApplyEdits {
         id: QueryId,
         plan: Arc<crate::edits::EditPlan>,
@@ -78,13 +100,13 @@ pub enum Request {
         plan: ImportPlan,
     },
     /// Writes `loaded` rows plus the rest of query `id` (if still open) to
-    /// `path` in `format`, reporting [`Event::ExportProgress`] as it goes.
+    /// `path` as `output`, reporting [`Event::ExportProgress`] as it goes.
     /// [`Request::Cancel`] with the same id stops it and the query, whose
     /// cursor the export has been reading: it ends with `ExportCancelled`.
     Export {
         id: QueryId,
         path: PathBuf,
-        format: ExportFormat,
+        output: Output,
         columns: Arc<[ColumnMeta]>,
         loaded: Arc<Vec<Row>>,
     },
@@ -99,6 +121,18 @@ pub enum Event {
     SchemaLoaded {
         id: QueryId,
         result: Result<Arc<crate::schema::Schema>, String>,
+    },
+    QueriesListed {
+        id: QueryId,
+        result: Result<Vec<Running>, String>,
+    },
+    QueryStopped {
+        id: QueryId,
+        result: Result<(), String>,
+    },
+    StructureLoaded {
+        id: QueryId,
+        result: Result<Arc<crate::structure::Structure>, String>,
     },
     EditsApplied {
         id: QueryId,
@@ -222,6 +256,9 @@ pub fn spawn(page_size: usize) -> (EngineHandle, mpsc::UnboundedReceiver<Event>)
     (EngineHandle { requests: request_tx }, event_rx)
 }
 
+/// Rows per page of [`Request::Stream`].
+const STREAM_ROWS: usize = 1_000;
+
 type SharedCursor = Arc<Mutex<QueryCursor>>;
 
 struct ActiveQuery {
@@ -320,6 +357,72 @@ impl Engine {
                     });
                 });
             }
+            Request::Stream { sql, pages } => {
+                let driver = self.driver.clone();
+                tokio::spawn(async move {
+                    let Some(driver) = driver else {
+                        let _ = pages.send(Err(DbError::NotConnected)).await;
+                        return;
+                    };
+                    // Dropping the cursor cancels the query.
+                    let mut cursor = driver.execute(sql, QueryOptions::new(STREAM_ROWS));
+                    loop {
+                        let page = tokio::select! {
+                            _ = pages.closed() => return,
+                            page = cursor.next_page() => page,
+                        };
+                        let Some(page) = page.transpose() else {
+                            return;
+                        };
+                        let failed = page.is_err();
+                        if pages.send(page.map(|page| page.rows)).await.is_err() || failed {
+                            return;
+                        }
+                    }
+                });
+            }
+            Request::ListQueries { id } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => driver.running_queries().await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::QueriesListed {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
+            Request::StopQuery { id, query } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => activity::stop(driver.as_ref(), &query).await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::QueryStopped {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
+            Request::LoadStructure { id, table } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => driver.structure(&table).await.map(Arc::new),
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::StructureLoaded {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
             Request::ApplyEdits { id, plan } => {
                 // Release the preview's read lock before writing to SQLite.
                 if let Some(active) = self.active.remove(&id) {
@@ -379,7 +482,7 @@ impl Engine {
             Request::Export {
                 id,
                 path,
-                format,
+                output,
                 columns,
                 loaded,
             } => {
@@ -394,7 +497,7 @@ impl Engine {
                 self.exports.insert(id, cancel.clone());
                 tokio::spawn(async move {
                     let result =
-                        export::export(path.clone(), format, columns, loaded, cursor, cancel, progress).await;
+                        export::export(path.clone(), output, columns, loaded, cursor, cancel, progress).await;
                     let event = match result {
                         Ok(summary) => {
                             if summary.cursor_drained {

@@ -1,6 +1,6 @@
 //! Build a preview from explorer metadata only. Never wrap or replay editor SQL.
 
-use crate::{ColumnMeta, DriverKind, TableRef};
+use crate::{ColumnMeta, DriverKind, TableRef, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Operator {
@@ -48,8 +48,10 @@ pub struct Sort {
     pub descending: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Browse {
+    /// The exact row to show, from a foreign key. Combines with the other filters.
+    pub key: Vec<(String, Value)>,
     pub search: String,
     pub column: Option<usize>,
     pub operator: Operator,
@@ -75,7 +77,7 @@ impl Browse {
     }
 
     pub fn filtered(&self) -> bool {
-        self.column.is_some() || !self.search.is_empty()
+        !self.key.is_empty() || self.column.is_some() || !self.search.is_empty()
     }
 
     pub fn sql(
@@ -92,13 +94,18 @@ impl Browse {
         };
         let contains = |field: &str, value: &str| {
             let function = match kind {
-                DriverKind::Sqlite | DriverKind::DuckDb => "instr",
+                DriverKind::Sqlite | DriverKind::LibSql | DriverKind::DuckDb => "instr",
                 DriverKind::Postgres => "strpos",
                 DriverKind::MySql => {
                     return format!(
                         "instr(lower(CAST({field} AS CHAR CHARACTER SET utf8mb4)), lower({value})) > 0"
                     )
                 }
+                DriverKind::ClickHouse => {
+                    return format!("positionCaseInsensitiveUTF8(toString({field}), {value}) > 0")
+                }
+                // Every type but LONG and XMLTYPE converts to CLOB, also long text.
+                DriverKind::Oracle => return format!("INSTR(LOWER(TO_CLOB({field})), LOWER({value})) > 0"),
                 DriverKind::SqlServer => {
                     return format!("CHARINDEX(lower({value}), lower(CAST({field} AS NVARCHAR(MAX)))) > 0")
                 }
@@ -107,6 +114,12 @@ impl Browse {
         };
         let mut sql = format!("SELECT * FROM {}", table.sql_name_for(kind));
         let mut predicates = Vec::new();
+        for (column, value) in &self.key {
+            // Plain equality compares like the foreign key: with the column's type and collation.
+            let value =
+                crate::edits::encode(kind, value).map_err(|_| "This key value cannot be used to filter")?;
+            predicates.push(format!("{} = {value}", kind.quote(column)));
+        }
         if let Some(i) = self.column {
             let field = name(i)?;
             let op = self.operator;
@@ -158,9 +171,19 @@ pub(crate) fn literal(kind: DriverKind, input: &str) -> Result<String, &'static 
             "CONVERT(X'{}' USING utf8mb4)",
             &crate::types::hex(input.as_bytes())[2..]
         ),
-        DriverKind::Sqlite | DriverKind::DuckDb => format!("'{quoted}'"),
-        // T-SQL has no backslash escapes; N keeps non-Latin text intact.
+        DriverKind::Sqlite | DriverKind::LibSql | DriverKind::DuckDb | DriverKind::Oracle => {
+            format!("'{quoted}'")
+        }
+        // In T-SQL a backslash before a line break removes both, so split the text there.
+        DriverKind::SqlServer if quoted.contains("\\\n") || quoted.contains("\\\r\n") => format!(
+            "(CAST(N'' AS nvarchar(max)) + N'{}')",
+            quoted
+                .replace("\\\n", "\\' + N'\n")
+                .replace("\\\r\n", "\\' + N'\r\n")
+        ),
+        // T-SQL has no other backslash escapes; N keeps non-Latin text intact.
         DriverKind::SqlServer => format!("N'{quoted}'"),
+        DriverKind::ClickHouse => format!("'{}'", quoted.replace('\\', "\\\\")),
         DriverKind::Postgres => format!("E'{}'", quoted.replace('\\', "\\\\")),
     })
 }
@@ -200,5 +223,57 @@ ORDER BY "a""bc" ASC"#
         assert!(view.sort.is_none());
         view.search.push('\0');
         assert!(view.sql(&table, DriverKind::Postgres, &columns).is_err());
+    }
+
+    #[test]
+    fn keys_filter_every_part_in_each_dialect() {
+        let table = TableRef {
+            schema: Some("crm".into()),
+            name: "shops".into(),
+        };
+        let mut view = Browse {
+            key: vec![
+                ("id".into(), Value::Int(7)),
+                ("co\"de".into(), Value::Text("a'\\b".into())),
+                ("raw".into(), Value::Bytes(vec![0xff])),
+            ],
+            ..Browse::default()
+        };
+        assert!(view.filtered());
+        for (kind, expected) in [
+            (
+                DriverKind::Sqlite,
+                r#""id" = 7 AND "co""de" = 'a''\b' AND "raw" = X'ff'"#,
+            ),
+            (
+                DriverKind::DuckDb,
+                r#""id" = 7 AND "co""de" = 'a''\b' AND "raw" = from_hex('ff')"#,
+            ),
+            (
+                DriverKind::Postgres,
+                r#""id" = 7 AND "co""de" = E'a''\\b' AND "raw" = decode('ff', 'hex')"#,
+            ),
+            (
+                DriverKind::MySql,
+                "`id` = 7 AND `co\"de` = CONVERT(X'61275c62' USING utf8mb4) AND `raw` = X'ff'",
+            ),
+            (
+                DriverKind::SqlServer,
+                r#"[id] = 7 AND [co"de] = N'a''\b' AND [raw] = 0xff"#,
+            ),
+            (
+                DriverKind::ClickHouse,
+                r#""id" = 7 AND "co""de" = 'a''\\b' AND "raw" = unhex('ff')"#,
+            ),
+            (
+                DriverKind::Oracle,
+                r#""id" = 7 AND "co""de" = 'a''\b' AND "raw" = HEXTORAW('ff')"#,
+            ),
+        ] {
+            let sql = view.sql(&table, kind, &[]).unwrap().replace("\n  AND ", " AND ");
+            assert!(sql.contains(&format!("WHERE {expected}")), "{sql}");
+        }
+        view.key[0].1 = Value::Float(f64::NAN);
+        assert!(view.sql(&table, DriverKind::Postgres, &[]).is_err());
     }
 }

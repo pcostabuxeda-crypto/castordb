@@ -63,7 +63,7 @@ impl Menu {
                 Kind::Table => (Icon::Table, ui::ACCENT),
                 Kind::Column => (Icon::Columns, ui::BLUE),
                 Kind::Function => (Icon::Function, ui::ORANGE),
-                Kind::Keyword => (Icon::Code, iced::color!(0xc9aedc)),
+                Kind::Keyword => (Icon::Code, ui::PURPLE),
                 Kind::Type => (Icon::Database, ui::SOFT),
             };
             let label = if item.kind == Kind::Function {

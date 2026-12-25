@@ -169,6 +169,7 @@ pub struct ImportWizard {
     new_name: String,
     new_columns: Vec<NewColumn>,
     table: Option<TableRef>,
+    driver: Option<DriverKind>,
     columns: Columns,
     mappings: Vec<Mapping>,
     phase: Phase,
@@ -187,6 +188,7 @@ impl ImportWizard {
             new_name: String::new(),
             new_columns: Vec::new(),
             table: None,
+            driver: None,
             columns: Columns::NotChosen,
             mappings: Vec::new(),
             phase: Phase::Editing,
@@ -304,7 +306,7 @@ impl ImportWizard {
                     if kind == Some(ColumnType::Text) {
                         mapping.kind = ColumnType::Text;
                     } else if source.index.is_some() {
-                        mapping.kind = ColumnType::for_sql_type(&mapping.column.data_type);
+                        mapping.kind = ColumnType::for_sql_type(self.driver, &mapping.column.data_type);
                     }
                 }
             }
@@ -342,10 +344,16 @@ impl ImportWizard {
     }
 
     /// Columns of the chosen existing table, once loaded.
-    pub fn columns_loaded(&mut self, table: &TableRef, columns: Result<&[ColumnInfo], &str>) {
+    pub fn columns_loaded(
+        &mut self,
+        driver: Option<DriverKind>,
+        table: &TableRef,
+        columns: Result<&[ColumnInfo], &str>,
+    ) {
         if self.table.as_ref() != Some(table) {
             return;
         }
+        self.driver = driver;
         match columns {
             Ok(columns) => {
                 self.mappings = columns
@@ -353,7 +361,7 @@ impl ImportWizard {
                     .map(|column| Mapping {
                         column: column.clone(),
                         source: None,
-                        kind: ColumnType::for_sql_type(&column.data_type),
+                        kind: ColumnType::for_sql_type(driver, &column.data_type),
                     })
                     .collect();
                 self.columns = Columns::Loaded;
@@ -508,7 +516,7 @@ impl ImportWizard {
             ui::divider(),
             container(body).padding([18, 22]).width(Fill).height(Fill),
             ui::divider(),
-            self.footer(tables),
+            self.footer(tables, driver),
         ];
         container(card)
             .width(Fill)
@@ -580,7 +588,7 @@ impl ImportWizard {
         .into()
     }
 
-    fn footer(&self, tables: &[TableNode]) -> Element<'_, Message> {
+    fn footer(&self, tables: &[TableNode], driver: Option<DriverKind>) -> Element<'_, Message> {
         let go = |label, step| {
             button(text(label).size(13))
                 .padding([7, 16])
@@ -615,7 +623,11 @@ impl ImportWizard {
         };
         let mut bar = Row::new().spacing(10).align_y(Center);
         let (message, color) = problem.unwrap_or((
-            String::from("Everything is written in one transaction: on any error nothing is imported."),
+            String::from(if transactional(driver) {
+                "Everything is written in one transaction: on any error nothing is imported."
+            } else {
+                "ClickHouse has no transactions: an error can leave part of the rows in an existing table."
+            }),
             ui::MUTED,
         ));
         bar = bar.push(text(message).size(12).color(color));
@@ -954,8 +966,15 @@ impl ImportWizard {
                     .size(12)
                     .color(ui::MUTED),
                     note(
-                        "Nothing changes until the whole file is in: if a value does not fit, or you cancel, \
-                         the transaction is rolled back and the database is left as it was.",
+                        if transactional(driver) {
+                            "Nothing changes until the whole file is in: if a value does not fit, or you \
+                             cancel, the transaction is rolled back and the database is left as it was."
+                        } else if plan.create {
+                            "If a value does not fit, or you cancel, the new table is removed again."
+                        } else {
+                            "Rows are added in steps of about 16 MB. If a later value does not fit, or you \
+                             cancel, the rows of the earlier steps stay in the table."
+                        },
                         ui::SOFT
                     ),
                 ]
@@ -976,7 +995,11 @@ impl ImportWizard {
                 });
                 column![
                     text(if *cancelling {
-                        "Cancelling and rolling back…"
+                        if transactional(driver) {
+                            "Cancelling and rolling back…"
+                        } else {
+                            "Cancelling…"
+                        }
                     } else {
                         "Importing…"
                     })
@@ -1000,26 +1023,43 @@ impl ImportWizard {
                 Icon::Table,
                 ui::ACCENT,
                 format!("Imported {rows} rows into {table}"),
-                "The transaction was committed.",
+                if transactional(driver) {
+                    "The transaction was committed."
+                } else {
+                    "The server confirmed every row."
+                },
             ),
             Phase::Failed(error) => outcome(
                 Icon::Close,
                 ui::RED,
-                String::from("The import failed and was rolled back"),
+                String::from(if transactional(driver) {
+                    "The import failed and was rolled back"
+                } else {
+                    "The import failed"
+                }),
                 error,
             ),
             Phase::Cancelled => outcome(
                 Icon::Stop,
                 ui::ORANGE,
                 String::from("Import cancelled"),
-                "The transaction was rolled back: nothing was imported.",
+                if transactional(driver) {
+                    "The transaction was rolled back: nothing was imported."
+                } else {
+                    "Nothing was imported."
+                },
             ),
         };
         container(status).max_width(760).into()
     }
 }
 
-fn outcome<'a>(icon: Icon, color: iced::Color, title: String, detail: &'a str) -> Element<'a, Message> {
+/// ClickHouse is the only engine where a failed import can leave rows behind.
+fn transactional(driver: Option<DriverKind>) -> bool {
+    driver != Some(DriverKind::ClickHouse)
+}
+
+fn outcome<'a>(icon: Icon, color: ui::Tone, title: String, detail: &'a str) -> Element<'a, Message> {
     row![
         icon.draw(22.0, color),
         column![
@@ -1032,7 +1072,7 @@ fn outcome<'a>(icon: Icon, color: iced::Color, title: String, detail: &'a str) -
     .into()
 }
 
-fn note<'a>(message: impl text::IntoFragment<'a>, color: iced::Color) -> iced::widget::Text<'a> {
+fn note<'a>(message: impl text::IntoFragment<'a>, color: ui::Tone) -> iced::widget::Text<'a> {
     text(message).size(13).color(color)
 }
 
@@ -1285,7 +1325,7 @@ mod tests {
             column("full_name", "text"),
             column("note", "text"),
         ];
-        wizard.columns_loaded(&table, Ok(&columns));
+        wizard.columns_loaded(None, &table, Ok(&columns));
         let plan = wizard.plan().expect("plan");
         assert!(!plan.create);
         assert_eq!(

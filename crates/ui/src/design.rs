@@ -1,46 +1,141 @@
 //! Shared colour, typography and controls for the desktop workspace.
 
+use std::cell::Cell;
+
 use iced::widget::{button, container, row, svg, text, text_input, tooltip, Button, Svg};
 use iced::{color, font, Border, Color, Element, Font, Theme};
 
 use crate::app::Message;
 
-pub const BASE: Color = color!(0x13161d);
-pub const PANEL: Color = color!(0x191d26);
-pub const RAISED: Color = color!(0x222834);
-pub const LINE: Color = color!(0x303744);
-pub const TEXT: Color = color!(0xe9edf5);
-pub const SOFT: Color = color!(0xbac4d3);
-pub const MUTED: Color = color!(0x95a3b9);
-pub const ACCENT: Color = color!(0x5de0bf);
-pub const TINT: Color = color!(0x193934);
-pub const ORANGE: Color = color!(0xffb378);
-pub const RED: Color = color!(0xff8995);
-pub const BLUE: Color = color!(0x87bbff);
+/// A colour of the interface in the dark and the light theme.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tone {
+    dark: Color,
+    light: Color,
+}
+
+pub const fn tone(dark: Color, light: Color) -> Tone {
+    Tone { dark, light }
+}
+
+impl Tone {
+    pub fn get(self) -> Color {
+        if is_light() {
+            self.light
+        } else {
+            self.dark
+        }
+    }
+
+    pub fn scale_alpha(self, factor: f32) -> Color {
+        self.get().scale_alpha(factor)
+    }
+}
+
+impl From<Tone> for Color {
+    fn from(tone: Tone) -> Self {
+        tone.get()
+    }
+}
+
+impl From<Tone> for iced::Background {
+    fn from(tone: Tone) -> Self {
+        tone.get().into()
+    }
+}
+
+/// `#rrggbb`, for the SVG drawings.
+impl std::fmt::Display for Tone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [r, g, b, _] = self.get().into_rgba8();
+        write!(f, "#{r:02x}{g:02x}{b:02x}")
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Appearance {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+thread_local! {
+    // Iced updates and draws on one thread, and each test gets its own.
+    static CHOICE: Cell<Appearance> = const { Cell::new(Appearance::Dark) };
+    static SYSTEM_IS_LIGHT: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn appearance() -> Appearance {
+    CHOICE.get()
+}
+
+pub fn set_appearance(choice: Appearance) {
+    CHOICE.set(choice);
+}
+
+pub fn set_system(mode: iced::theme::Mode) {
+    SYSTEM_IS_LIGHT.set(mode == iced::theme::Mode::Light);
+}
+
+pub fn is_light() -> bool {
+    match CHOICE.get() {
+        Appearance::Dark => false,
+        Appearance::Light => true,
+        Appearance::System => SYSTEM_IS_LIGHT.get(),
+    }
+}
+
+pub const BASE: Tone = tone(color!(0x13161d), color!(0xffffff));
+pub const PANEL: Tone = tone(color!(0x191d26), color!(0xf5f7fa));
+pub const RAISED: Tone = tone(color!(0x222834), color!(0xe8ecf2));
+pub const LINE: Tone = tone(color!(0x303744), color!(0xd3dae4));
+pub const TEXT: Tone = tone(color!(0xe9edf5), color!(0x1a2230));
+pub const SOFT: Tone = tone(color!(0xbac4d3), color!(0x3d4a5e));
+pub const MUTED: Tone = tone(color!(0x95a3b9), color!(0x566378));
+pub const ACCENT: Tone = tone(color!(0x5de0bf), color!(0x0b6b58));
+pub const TINT: Tone = tone(color!(0x193934), color!(0xd3f0e8));
+pub const ORANGE: Tone = tone(color!(0xffb378), color!(0x9a4a06));
+pub const RED: Tone = tone(color!(0xff8995), color!(0xb42338));
+pub const BLUE: Tone = tone(color!(0x87bbff), color!(0x1c5cb0));
+/// NULL values, booleans and SQL keywords.
+pub const PURPLE: Tone = tone(color!(0xc9aedc), color!(0x7a3f9d));
+pub const SELECTION: Tone = tone(color!(0x295970), color!(0xb5d9ee));
 pub const BOLD: Font = Font {
     weight: font::Weight::Bold,
     ..Font::DEFAULT
 };
 
 pub fn theme() -> Theme {
-    Theme::custom(
-        "Castor",
+    // The editor highlights its text again only when the theme's name changes.
+    Theme::custom_with_fn(
+        if is_light() { "Castor Light" } else { "Castor" },
         iced::theme::Palette {
-            background: BASE,
-            text: TEXT,
-            primary: ACCENT,
-            success: ACCENT,
-            warning: ORANGE,
-            danger: RED,
+            background: BASE.get(),
+            text: TEXT.get(),
+            primary: ACCENT.get(),
+            success: ACCENT.get(),
+            warning: ORANGE.get(),
+            danger: RED.get(),
+        },
+        |palette| {
+            let mut extended = iced::theme::palette::Extended::generate(palette);
+            if is_light() {
+                // Dropdowns: the generated gray does not match the other surfaces.
+                extended.background.weak.color = RAISED.get();
+            }
+            extended
         },
     )
 }
 
-pub fn surface(color: Color) -> impl Fn(&Theme) -> container::Style {
+pub fn surface(color: impl Into<Color>) -> impl Fn(&Theme) -> container::Style {
+    let color = color.into();
     move |_| container::Style::default().background(color)
 }
 
-pub fn frame(color: Color, edge: Color) -> impl Fn(&Theme) -> container::Style {
+pub fn frame(color: impl Into<Color>, edge: impl Into<Color>) -> impl Fn(&Theme) -> container::Style {
+    let (color, edge) = (color.into(), edge.into());
     move |_| {
         container::Style::default().background(color).border(Border {
             color: edge,
@@ -57,20 +152,26 @@ pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
         _ => LINE,
     };
     text_input::Style {
-        background: BASE.into(),
+        background: BASE.get().into(),
         border: Border {
-            color: edge,
+            color: edge.get(),
             width: 1.0,
             radius: 5.0.into(),
         },
-        value: TEXT,
-        icon: MUTED,
-        placeholder: MUTED,
-        selection: color!(0x295970),
+        value: TEXT.get(),
+        icon: MUTED.get(),
+        placeholder: MUTED.get(),
+        selection: SELECTION.get(),
     }
 }
 
-fn control(bg: Color, fg: Color, hover: Color, status: button::Status) -> button::Style {
+fn control(
+    bg: impl Into<Color>,
+    fg: impl Into<Color>,
+    hover: impl Into<Color>,
+    status: button::Status,
+) -> button::Style {
+    let (bg, fg, hover) = (bg.into(), fg.into(), hover.into());
     let (bg, fg) = match status {
         button::Status::Active => (bg, fg),
         button::Status::Disabled => (bg.scale_alpha(0.35), fg.scale_alpha(0.5)),
@@ -86,7 +187,12 @@ fn control(bg: Color, fg: Color, hover: Color, status: button::Status) -> button
 }
 
 pub fn primary(_: &Theme, status: button::Status) -> button::Style {
-    control(ACCENT, color!(0x08251f), color!(0x8febd2), status)
+    control(
+        ACCENT,
+        tone(color!(0x08251f), color!(0xffffff)),
+        tone(color!(0x8febd2), color!(0x095546)),
+        status,
+    )
 }
 
 pub fn secondary(_: &Theme, status: button::Status) -> button::Style {
@@ -98,11 +204,16 @@ pub fn quiet(_: &Theme, status: button::Status) -> button::Style {
 }
 
 pub fn selected(_: &Theme, status: button::Status) -> button::Style {
-    control(TINT, ACCENT, color!(0x234943), status)
+    control(TINT, ACCENT, tone(color!(0x234943), color!(0xbfe7dc)), status)
 }
 
 pub fn danger(_: &Theme, status: button::Status) -> button::Style {
-    control(Color::TRANSPARENT, RED, color!(0x462833), status)
+    control(
+        Color::TRANSPARENT,
+        RED,
+        tone(color!(0x462833), color!(0xfbdfe3)),
+        status,
+    )
 }
 
 pub fn heading(label: &str) -> iced::widget::Text<'_> {
@@ -209,7 +320,8 @@ impl Icon {
         }
     }
 
-    pub fn draw(self, size: f32, color: Color) -> Svg<'static> {
+    pub fn draw(self, size: f32, color: impl Into<Color>) -> Svg<'static> {
+        let color = color.into();
         let data = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="{}" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
             self.path()
@@ -242,4 +354,39 @@ pub fn tool(icon: Icon, hint: &'static str, message: Message) -> Element<'static
         .padding(7)
         .gap(4)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_readable_on_every_surface_in_both_themes() {
+        for choice in [Appearance::Dark, Appearance::Light] {
+            set_appearance(choice);
+            for ink in [TEXT, SOFT, MUTED, ACCENT, ORANGE, RED, BLUE, PURPLE] {
+                for surface in [BASE, PANEL, RAISED] {
+                    let ratio = ink.get().relative_contrast(surface.get());
+                    assert!(ratio >= 4.5, "{choice:?}: {ink} on {surface} is {ratio}");
+                }
+            }
+            assert!(ACCENT.get().relative_contrast(TINT.get()) >= 4.5, "{choice:?}");
+            assert!(TEXT.get().relative_contrast(SELECTION.get()) >= 4.5, "{choice:?}");
+        }
+    }
+
+    #[test]
+    fn system_choice_follows_the_system() {
+        use iced::theme::Mode;
+        set_system(Mode::Light);
+        assert!(!is_light());
+        set_appearance(Appearance::System);
+        assert!(is_light());
+        assert_eq!(BASE.to_string(), "#ffffff");
+        // Linux desktops may have no preference.
+        for mode in [Mode::Dark, Mode::None] {
+            set_system(mode);
+            assert!(!is_light());
+        }
+    }
 }

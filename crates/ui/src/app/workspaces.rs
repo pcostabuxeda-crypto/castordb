@@ -3,7 +3,7 @@ use super::*;
 use iced::futures::StreamExt;
 use iced::widget::column;
 
-mod compare;
+pub(super) mod compare;
 mod session;
 pub(super) use compare::Command;
 
@@ -34,6 +34,7 @@ impl Workspace {
         app.pending_close.is_none()
             && app.pending_edit.is_none()
             && app.pending_run.is_none()
+            && app.prompt.is_none()
             && app.editing.is_none()
             && app.import.is_none()
             && app.palette.is_none()
@@ -53,6 +54,7 @@ pub struct Desktop {
 
 #[derive(Clone, Debug)]
 pub enum Action {
+    System(iced::theme::Mode),
     Session(session::Command),
     Compare(Command),
     Current(Message),
@@ -69,7 +71,11 @@ impl Desktop {
         let restore = desktop.load_session();
         (
             desktop,
-            Task::batch([restore, load.map(|m| Action::Scoped(1, m))]),
+            Task::batch([
+                restore,
+                load.map(|m| Action::Scoped(1, m)),
+                iced::system::theme().map(Action::System),
+            ]),
         )
     }
 
@@ -95,8 +101,17 @@ impl Desktop {
         self.current().app.title()
     }
 
-    pub fn theme(&self) -> Theme {
-        self.current().app.theme()
+    /// `None` lets the window follow the system: macOS reports no changes to
+    /// a window with a fixed theme. `view` applies the colours in every case.
+    pub fn theme(&self) -> Option<Theme> {
+        (ui::appearance() != ui::Appearance::System).then(ui::theme)
+    }
+
+    pub fn style(&self, _: &Theme) -> iced::theme::Style {
+        iced::theme::Style {
+            background_color: ui::BASE.get(),
+            text_color: ui::TEXT.get(),
+        }
     }
 
     pub fn subscription(&self) -> Subscription<Action> {
@@ -110,6 +125,13 @@ impl Desktop {
         Subscription::batch(engines.chain([
             self.current().app.subscription().map(Action::Current),
             self.session.subscription(),
+            iced::system::theme_changes().map(Action::System),
+            if self.comparison.as_ref().is_some_and(|c| c.running()) {
+                iced::time::every(std::time::Duration::from_millis(250))
+                    .map(|_| Action::Compare(Command::tick()))
+            } else {
+                Subscription::none()
+            },
         ]))
     }
 
@@ -285,6 +307,10 @@ impl Desktop {
     }
 
     pub fn view(&self) -> Element<'_, Action> {
+        iced::widget::themer(Some(ui::theme()), self.body()).into()
+    }
+
+    fn body(&self) -> Element<'_, Action> {
         if let Some(view) = self.session.view() {
             return view;
         }
@@ -303,8 +329,8 @@ impl Desktop {
             let active = item.id == id;
             let (label, color) = match &item.app.connection {
                 ConnectionState::Connected { label, .. } => (label.as_str(), item.app.safety.accent()),
-                ConnectionState::Connecting => ("Connecting…", ui::ORANGE),
-                ConnectionState::Disconnected => ("Disconnected", ui::MUTED),
+                ConnectionState::Connecting => ("Connecting…", ui::ORANGE.get()),
+                ConnectionState::Disconnected => ("Disconnected", ui::MUTED.get()),
             };
             let status = if item.busy() {
                 "  Running…"
@@ -348,12 +374,9 @@ impl Desktop {
         .padding([6, 10])
         .on_press_maybe(enabled.then_some(Action::New));
         let compare = button(
-            row![
-                Icon::Columns.draw(15.0, ui::SOFT),
-                text("Compare schemas").size(13)
-            ]
-            .spacing(6)
-            .align_y(iced::Center),
+            row![Icon::Columns.draw(15.0, ui::SOFT), text("Compare").size(13)]
+                .spacing(6)
+                .align_y(iced::Center),
         )
         .style(ui::secondary)
         .padding([6, 10])
