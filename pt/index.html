@@ -360,6 +360,28 @@
     </figure>
 
     <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-active-queries.png" width="1920" height="1230" loading="lazy"
+           alt="Consultas em execução em um servidor PostgreSQL de exemplo, uma delas bloqueada por outra"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Consultas ativas <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Veja o que um servidor PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse ou Oracle está executando: quem enviou cada consulta, de que programa, há quanto tempo e o que a bloqueia.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><strong>Stop</strong> cancela uma consulta depois de perguntar. As conexões somente leitura podem ver, mas não parar.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-compare-rows.png" width="1920" height="1230" loading="lazy"
+           alt="Produtos alterados, removidos e adicionados entre duas lojas de exemplo"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Comparar linhas <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Escolha uma tabela em cada uma de duas conexões e encontre as linhas em falta, a mais ou alteradas, com o valor antigo e o novo de cada alteração. As duas tabelas podem estar em sistemas diferentes.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">As linhas são emparelhadas pela chave primária ou pelas colunas que escolher. Nada é escrito em nenhum dos dois bancos de dados.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="/assets/workspace-charts.png" width="1920" height="1230" loading="lazy"
            alt="Unidades em estoque por categoria no banco de dados de exemplo"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
@@ -416,6 +438,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
         <h3 class="mt-4 font-semibold">Credenciais no chaveiro do sistema</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">As senhas salvas vão para o Gerenciador de Credenciais do Windows, as Chaves do macOS ou o Secret Service no Linux, nunca para o arquivo de conexões.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span> Escolha <strong>verify-full</strong> para recusar um servidor cujo certificado expirou, indica outro host ou vem de uma autoridade desconhecida. Adicione seu próprio arquivo de CA se precisar.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -433,6 +456,7 @@
         <h3 class="mt-4 font-semibold">Exportação em fluxo contínuo</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80"><strong>Export</strong> grava as páginas restantes em disco como CSV, JSON ou JSON Lines. As linhas copiadas são coladas em planilhas como valores separados por tabulação.</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">Pastas de trabalho do Excel com cabeçalho fixo e filtrável e novas planilhas depois de um milhão de linhas, e arquivos Parquet com tipos. Cancele uma exportação quando quiser e o arquivo anterior fica como estava.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span> Copie linhas como instruções <code>INSERT</code>, ou exporte todo o resultado como arquivo <code>.sql</code> para o sistema de banco de dados que escolher, mesmo que seja outro.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>

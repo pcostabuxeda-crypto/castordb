@@ -360,6 +360,28 @@
     </figure>
 
     <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-active-queries.png" width="1920" height="1230" loading="lazy"
+           alt="Consultas en ejecución en un servidor PostgreSQL de ejemplo, una de ellas bloqueada por otra"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Consultas activas <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Mira qué está ejecutando un servidor PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse u Oracle: quién envió cada consulta, desde qué programa, cuánto lleva y qué la bloquea.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><strong>Stop</strong> cancela una consulta después de preguntarte. Las conexiones de solo lectura pueden mirar, pero no detener.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-compare-rows.png" width="1920" height="1230" loading="lazy"
+           alt="Productos modificados, eliminados y añadidos entre dos tiendas de ejemplo"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Comparar filas <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Elige una tabla en cada una de dos conexiones y encuentra las filas que faltan, sobran o han cambiado, con el valor antiguo y el nuevo de cada cambio. Las dos tablas pueden ser de motores distintos.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Las filas se emparejan por clave primaria, o por las columnas que elijas. No se escribe nada en ninguna de las dos bases de datos.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="/assets/workspace-charts.png" width="1920" height="1230" loading="lazy"
            alt="Unidades en existencias por categoría en la base de datos de ejemplo"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
@@ -416,6 +438,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
         <h3 class="mt-4 font-semibold">Credenciales en el llavero del sistema</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Las contraseñas guardadas van al Administrador de credenciales de Windows, al Llavero de macOS o a Secret Service en Linux, nunca al archivo de conexiones.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span> Elige <strong>verify-full</strong> para rechazar un servidor cuyo certificado haya caducado, sea de otro host o venga de una autoridad desconocida. Añade tu propio archivo de CA si lo necesitas.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -433,6 +456,7 @@
         <h3 class="mt-4 font-semibold">Exportación en streaming</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80"><strong>Export</strong> escribe en disco las páginas restantes como CSV, JSON o JSON Lines. Las filas copiadas se pegan en hojas de cálculo como valores separados por tabuladores.</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">Libros de Excel con el encabezado fijo y filtrable y hojas nuevas a partir del millón de filas, y archivos Parquet con tipos. Cancela una exportación cuando quieras y el archivo anterior queda como estaba.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span> Copia filas como sentencias <code>INSERT</code>, o exporta todo el resultado como archivo <code>.sql</code> para el motor que elijas, aunque sea otro.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
