@@ -36,7 +36,7 @@ impl Default for FormatOptions {
 /// then `->` + `>` = `->>`).
 const OPERATORS: &[&str] = &[
     "::", "<>", "<=", ">=", "!=", "||", "->", "->>", "#>", "#>>", "@>", "<@", "&&", "~*", "!~", "!~*", "<<",
-    ">>", "=>", ":=",
+    ">>", "=>", ":=", "**", "^=",
 ];
 
 /// Statement keywords that make a parenthesis a nested query.
@@ -324,6 +324,19 @@ impl Layout {
             self.gap = false;
         }
         match token.text {
+            // Alone on its line it ends a PL/SQL block in Oracle.
+            "/" if token.broken
+                && tokens.get(index + 1).is_none_or(|next| next.broken)
+                && self.previous.as_ref().is_some_and(|last| last.text == ";") =>
+            {
+                self.out.text.truncate(self.out.text.trim_end().len());
+                self.out.fresh = false;
+                self.out.newline(0);
+                self.emit(token, false);
+                self.out.newline(0);
+                self.gap = true;
+                1
+            }
             ";" => {
                 self.emit(token, false);
                 self.frames.truncate(1);

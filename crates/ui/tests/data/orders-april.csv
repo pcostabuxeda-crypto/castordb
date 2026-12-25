@@ -1,0 +1,7 @@
+order_id,order_date,region,product,units,unit_price,shipping_cost,status,discount
+12101,2026-04-01,South,Desk lamp,3,49.5,9.95,Shipped,0.1
+12102,2026-04-01,East,USB hub,2,39.9,4.5,Shipped,
+12103,2026-04-02,North,Laptop stand,1,65,,Pending,0.15
+12104,2026-04-03,West,USB hub,8,39.9,free,Shipped,0.2
+12105,2026-04-04,East,Desk lamp,2,49.5,9.95,Pending,
+12106,2026-04-06,South,Laptop stand,4,65,12,Shipped,0.1

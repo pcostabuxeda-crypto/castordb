@@ -2,8 +2,10 @@
 //! query execution. This crate has no GUI dependencies; front-ends talk to it
 //! through the asynchronous [`engine`] (request/event channels).
 
+pub mod activity;
 pub mod browse;
 pub mod config;
+pub mod diff;
 pub mod driver;
 pub mod edits;
 pub mod engine;
@@ -11,19 +13,24 @@ pub mod error;
 pub mod export;
 pub mod format;
 pub mod import;
+pub mod insert;
+pub mod params;
 pub mod plan;
 pub mod query;
 pub mod sample;
 pub mod schema;
 pub mod sql;
+pub mod structure;
 pub mod types;
 
 pub use config::{
-    ConnectionConfig, DriverKind, MySqlConfig, PostgresConfig, SqlServerConfig, SshAuth, SshConfig, SslMode,
+    ClickHouseConfig, ConnectionConfig, DriverKind, LibSqlConfig, MySqlConfig, OracleConfig, PostgresConfig,
+    SqlServerConfig, SshAuth, SshConfig, SslMode,
 };
 pub use driver::{connect, DatabaseDriver};
 pub use error::DbError;
 pub use export::ExportFormat;
+pub use insert::InsertInto;
 pub use query::{QueryCursor, QueryOptions};
 pub use types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
 

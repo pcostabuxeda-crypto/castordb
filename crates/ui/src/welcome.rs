@@ -1,13 +1,13 @@
 //! The home tab stays available alongside open SQL tabs.
 use iced::widget::{button, column, container, row, scrollable, space, svg, text};
-use iced::{Center, Color, Element, Fill};
+use iced::{Center, Element, Fill};
 
 use crate::app::Message;
 use crate::design::{self as ui, Icon};
 
 fn shortcut<'a>(
     icon: Icon,
-    color: Color,
+    color: ui::Tone,
     label: &'a str,
     hint: &'a str,
     action: Option<Message>,
@@ -72,6 +72,27 @@ pub fn view(busy: bool, session_enabled: Option<bool>) -> Element<'static, Messa
             (!busy).then_some(Message::NewSqlServer)
         ),
         shortcut(
+            Icon::Database,
+            ui::ORANGE,
+            "Connect to ClickHouse",
+            "HTTP interface, ports 8123 or 8443",
+            (!busy).then_some(Message::NewClickHouse)
+        ),
+        shortcut(
+            Icon::Database,
+            ui::PURPLE,
+            "Connect to Oracle",
+            "Oracle Database 12.2 or later",
+            (!busy).then_some(Message::NewOracle)
+        ),
+        shortcut(
+            Icon::Database,
+            ui::BLUE,
+            "Connect to Turso",
+            "Turso and libSQL databases",
+            (!busy).then_some(Message::NewLibSql)
+        ),
+        shortcut(
             Icon::Edit,
             ui::ORANGE,
             "Open SQL file",
@@ -116,6 +137,28 @@ pub fn view(busy: bool, session_enabled: Option<bool>) -> Element<'static, Messa
     .padding([13, 16])
     .width(Fill)
     .on_press_maybe((!busy).then_some(Message::OpenSample));
+    let themes = [
+        (ui::Appearance::Dark, "Dark"),
+        (ui::Appearance::Light, "Light"),
+        (ui::Appearance::System, "System"),
+    ]
+    .into_iter()
+    .fold(
+        row![text("Theme").size(14)].spacing(6).align_y(Center),
+        |themes, (appearance, label)| {
+            let style = if appearance == ui::appearance() {
+                ui::selected
+            } else {
+                ui::quiet
+            };
+            themes.push(
+                button(text(label).size(13))
+                    .padding([5, 10])
+                    .style(style)
+                    .on_press(Message::SetTheme(appearance)),
+            )
+        },
+    );
     let content = column![
         banner,
         row![
@@ -128,6 +171,7 @@ pub fn view(busy: bool, session_enabled: Option<bool>) -> Element<'static, Messa
         .align_y(Center),
         shortcuts,
         sample,
+        themes,
     ]
     .spacing(15)
     .extend(session_enabled.into_iter().map(|enabled| {

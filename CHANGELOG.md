@@ -7,6 +7,107 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+### Added
+
+- Compare the rows of two tables from different connections, even in different
+  engines. Choose **Compare**, then **Rows**, to count the equal, added, removed and
+  changed rows and see the old and new values. The **Compare schemas** button is now
+  called **Compare**.
+- The core API adds the `diff` module and `Request::Stream`.
+- See the **Active queries** of a PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse
+  or Oracle server: user, program, time, SQL and what blocks each one. **Stop** cancels one after
+  asking. Read-only connections cannot stop queries.
+- The core API adds the `activity` module, `DatabaseDriver::running_queries` and
+  `DatabaseDriver::stop_query`, and `DbError::Finished`.
+- **verify-full** SSL mode for PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse and
+  Oracle. It refuses a server whose certificate has expired, names another host or comes from an
+  unknown authority, also through an SSH tunnel. CastorDB trusts the system's certificates
+  and, if you choose one, your own CA file.
+- The core API adds `SslMode::VerifyFull`, `DbError::Certificate` and a `ca_file` field in
+  the server configurations.
+- Copy rows as `INSERT` statements with **Copy selection as** or **Copy row as**, and
+  export a whole result as a `.sql` file for any of the supported engines. Exported
+  files hold up to 500 rows per statement and handle SQL Server `IDENTITY` columns.
+- The core API adds `InsertInto` and `export::Output`. `export` and `Request::Export`
+  now take an `Output`, which an `ExportFormat` converts into.
+- Connect to ClickHouse over its HTTP interface, with TLS or an SSH tunnel. Browse,
+  filter and export tables, run scripts, cancel queries, see plans, structure and
+  diagrams, compare schemas and import CSV files. ClickHouse has no transactions, so
+  table previews are read-only there and a failed import into an existing table can
+  leave rows behind; the import wizard says so.
+- The core API adds `DriverKind::ClickHouse`, `ClickHouseConfig` and `ClickHouseDriver`.
+- Connect to Oracle Database by service name, with TLS or an SSH tunnel and without
+  installing Oracle's client. Browse, filter, edit and export tables, run SQL and PL/SQL
+  scripts, cancel queries, see plans, structure and diagrams, compare schemas and import
+  CSV files. A script is one transaction, and a line with only `/` ends a PL/SQL block.
+- The core API adds `DriverKind::Oracle`, `OracleConfig`, `OracleDriver` and
+  `params::statement_at`.
+- Connect to Turso databases and other libSQL servers with a `libsql://` URL and an auth
+  token, over TLS with a checked certificate or through an SSH tunnel. Browse, filter,
+  edit and export tables, run scripts with triggers and transactions, cancel queries, see
+  plans, structure and diagrams, compare schemas and import CSV files.
+- The core API adds `DriverKind::LibSql`, `DriverKind::is_sqlite`, `LibSqlConfig` and
+  `LibSqlDriver`.
+- Passwords without quotes after `IDENTIFIED BY` are left out of the query history.
+- Light theme. Choose **Dark**, **Light** or **System** on the home page or in the
+  command palette. The change applies at once, and charts and diagrams are exported
+  with the colors on screen. CastorDB still starts dark until you choose another.
+- See the structure of a table or view. Right-click it in the explorer to list its keys,
+  indexes and triggers beside the SQL that creates it, ready to copy. PostgreSQL and SQL
+  Server do not keep that SQL for tables, so CastorDB writes it from their catalog.
+- The core API adds `DatabaseDriver::structure` and the `structure` module.
+- Search the schema diagram by column as well as by table. Each matching table
+  is listed once with the column that matches; choosing it centers the table and
+  highlights the column. Typing no longer moves the view, and clearing the search
+  keeps the zoom and position. Exported SVG files leave the highlight out.
+- Summarize a schema comparison with counts of added, removed and changed tables
+  and columns. **Export Markdown** saves all differences as a readable report, and
+  **Export filtered** saves only those that match the search and category. The JSON
+  export is unchanged.
+- The core API adds `Counts`, `Summary` and `summarize` to `schema::compare`.
+- Combine CSV, Parquet or JSON files of one format in the DuckDB data file
+  explorer. Tick the files and choose **Combine** to line up their columns by
+  name with `union_by_name`, preview rows from several of them and open the SQL in
+  a new tab. An optional column holds the source file name. The explorer lists
+  columns that are missing or have another type in some files, and explains why
+  files cannot be combined.
+- Complete common table expressions (CTEs) in the SQL editor. Type a CTE name
+  after `FROM` or `JOIN`, or type its alias and a dot to see declared columns,
+  simple column references and `AS` aliases without executing the query.
+- Query parameters. Write `:name` in a query and CastorDB asks for the value
+  before **Run**, **Run all** or **Explain**. Values can be text, numbers or
+  `NULL`, are quoted for each engine and stay filled in until you
+  close the workspace. The editor and query history keep the query as written.
+- Select multiple result cells to see counts, NULLs, sum, average, minimum
+  and maximum without running another query. Overlapping ranges count each
+  cell once, and large selections are summarized in the background.
+- **Open referenced row** in the grid menu of a table. Right-click a foreign key
+  value to open the row it points to in a new tab. Composite keys filter by
+  every column, and keys can lead to another schema. The entry is disabled when
+  the key is NULL, and does not appear in the results of your own queries.
+
+### Changed
+
+- PostgreSQL URLs with `sslmode=verify-ca` or `verify-full`, or with `require` and
+  `sslrootcert`, now check the certificate. CastorDB used to connect without checking it.
+
+### Fixed
+
+- Choosing a server after SQLite or DuckDB in the connection form fills in the port, user
+  and SSL mode of that server. It used to keep PostgreSQL's, such as port 5432 for MySQL.
+- DuckDB lists, structs and maps show quotes around text that needs them, such as
+  `['a,b', c]`, so one text with a comma no longer looks like two.
+- Editing a SQL Server cell no longer drops a backslash at the end of a line together
+  with its line break.
+- The schema diagram's minimap no longer covers a table in small schemas. With up to
+  nine tables it starts folded; its button in the corner opens it.
+- The grid menu no longer turns black when the pointer moves over the **JSON**,
+  **CSV** and **Markdown** buttons.
+- The Windows app starts on PCs without the Microsoft Visual C++ Redistributable.
+  Its runtime is now part of `castordb.exe`.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added
@@ -43,7 +144,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   positions and sidebars across workspaces without reconnecting or running SQL.
 - Save SQL snippets in folders and search them with Ctrl/Cmd+Shift+K. Fill in
   reusable variables, preview the SQL and insert it without running it. Includes
-  examples for all five drivers and JSON import and export.
+  examples for every engine and JSON import and export.
 - Explore local Parquet, CSV and JSON files in a writable DuckDB workspace.
   Preview rows, analyze column statistics and open a query for selected columns
   in a new tab without importing the data.
@@ -233,7 +334,8 @@ First public version. Requires Rust 1.94 or newer to build from source.
   row copy as tab-separated values, streaming CSV export.
 - Status bar with row counts, affected rows and execution time.
 
-[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.2.0...v0.3.0

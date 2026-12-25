@@ -6,7 +6,7 @@ use iced::advanced::{
     clipboard, layout, renderer, renderer::Headless, widget::Tree, Layout, Renderer as _, Shell,
 };
 use iced::{mouse, Font, Pixels, Rectangle, Renderer, Size};
-use resvg::tiny_skia::{IntSize, Pixmap};
+use resvg::tiny_skia::{IntSize, Mask, Pixmap};
 use std::time::Duration;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -15,36 +15,50 @@ fn capture(app: &App, renderer: &mut Renderer, name: &str) -> Result<()> {
     draw(app.view(), renderer, name)
 }
 
-fn draw<M>(mut view: Element<'_, M>, renderer: &mut Renderer, name: &str) -> Result<()> {
+fn draw<M>(view: Element<'_, M>, renderer: &mut Renderer, name: &str) -> Result<()> {
+    draw_scrolled(view, renderer, name, 0.0)
+}
+
+/// Draws the view after turning the wheel down over its center.
+fn draw_scrolled<M>(mut view: Element<'_, M>, renderer: &mut Renderer, name: &str, down: f32) -> Result<()> {
     let size = Size::new(1280.0, 820.0);
     let bounds = Rectangle::with_size(size);
     let mut tree = Tree::new(view.as_widget());
     let root = view.as_widget_mut();
     let node = root.layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, size));
+    let wheel = iced::Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -down },
+    });
     // Iced resolves the enabled state of buttons on the redraw event.
-    root.update(
-        &mut tree,
-        &iced::Event::Window(window::Event::RedrawRequested(iced::time::Instant::now())),
-        Layout::new(&node),
-        mouse::Cursor::Unavailable,
-        renderer,
-        &mut clipboard::Null,
-        &mut Shell::new(&mut Vec::new()),
-        &bounds,
-    );
+    let redraw = iced::Event::Window(window::Event::RedrawRequested(iced::time::Instant::now()));
+    let center = mouse::Cursor::Available(bounds.center());
+    for (event, cursor) in [(wheel, center), (redraw, mouse::Cursor::Unavailable)] {
+        root.update(
+            &mut tree,
+            &event,
+            Layout::new(&node),
+            cursor,
+            renderer,
+            &mut clipboard::Null,
+            &mut Shell::new(&mut Vec::new()),
+            &bounds,
+        );
+    }
     renderer.reset(bounds);
     root.draw(
         &tree,
         renderer,
         &ui::theme(),
-        &renderer::Style { text_color: ui::TEXT },
+        &renderer::Style {
+            text_color: ui::TEXT.get(),
+        },
         Layout::new(&node),
         mouse::Cursor::Unavailable,
         &bounds,
     );
 
     let pixels = Size::new(1920, 1230);
-    let rgba = renderer.screenshot(pixels, 1.5, ui::BASE);
+    let rgba = renderer.screenshot(pixels, 1.5, ui::BASE.get());
     let dimensions = IntSize::from_wh(pixels.width, pixels.height).ok_or("Invalid screenshot size")?;
     let image = Pixmap::from_vec(rgba, dimensions).ok_or("Invalid screenshot buffer")?;
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/readme");
@@ -53,7 +67,18 @@ fn draw<M>(mut view: Element<'_, M>, renderer: &mut Renderer, name: &str) -> Res
     Ok(())
 }
 
+/// Delivers the next event. Foreign keys load in the background after a table
+/// preview, so their event does not count as the one a capture waits for.
 async fn receive(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Result<()> {
+    while receive_any(app, events).await? {}
+    Ok(())
+}
+
+/// Returns whether the event was the foreign keys.
+async fn receive_any(
+    app: &mut App,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+) -> Result<bool> {
     let event = tokio::time::timeout(Duration::from_secs(30), events.recv())
         .await?
         .ok_or("Sample engine closed")?;
@@ -69,8 +94,9 @@ async fn receive(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceive
         } => return Err(error.clone().into()),
         _ => {}
     }
+    let keys = matches!((&event, &app.keys), (Event::SchemaLoaded { id, .. }, Keys::Loading(k)) if id == k);
     let _ = app.update(Message::Engine(event));
-    Ok(())
+    Ok(keys)
 }
 
 #[tokio::test]
@@ -126,7 +152,17 @@ async fn render_data_files() -> Result<()> {
     for index in [1, 2, 4, 5] {
         let _ = app.update(message(Action::Toggle(index, true)));
     }
-    capture(&app, &mut renderer, "files")
+    capture(&app, &mut renderer, "files")?;
+
+    let _ = app.update(message(Action::Add(vec!["tests/data/orders-april.csv".into()])));
+    receive(&mut app, &mut events).await?;
+    let _ = app.update(message(Action::MarkAll(true)));
+    let _ = app.update(message(Action::Combine));
+    receive(&mut app, &mut events).await?; // Columns of each file
+    receive(&mut app, &mut events).await?; // Combined preview
+    let _ = app.update(message(Action::Origin(true)));
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "files-combined")
 }
 
 #[tokio::test]
@@ -149,6 +185,163 @@ async fn render_duckdb() -> Result<()> {
     query(&mut app,"SELECT i AS id, [i, i * 2] AS samples,\n       (i * 1.25)::DECIMAL(10, 2) AS amount\nFROM range(1, 21) AS t(i);");
     receive(&mut app, &mut events).await?;
     capture(&app, &mut renderer, "duckdb")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme, needs CASTORDB_CLICKHOUSE_URL"]
+async fn render_clickhouse() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let url = std::env::var("CASTORDB_CLICKHOUSE_URL")?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    let _ = app.update(Message::NewClickHouse);
+    let _ = app.update(Message::Form(FormMessage::PastedUrl(url.clone())));
+    let _ = app.update(Message::Form(FormMessage::Database("castor_demo".into())));
+    capture(&app, &mut renderer, "clickhouse-form")?;
+    // The editor would ask before running DROP.
+    let config = castordb_core::ClickHouseConfig::from_url(&url)?;
+    let server = castordb_core::connect(&castordb_core::ConnectionConfig::ClickHouse(config)).await?;
+    let setup = "DROP DATABASE IF EXISTS castor_demo;
+CREATE DATABASE castor_demo;
+USE castor_demo;
+CREATE TABLE page_views (at DateTime('UTC'), page LowCardinality(String), country FixedString(2),
+    visitor UInt64, ms UInt16, INDEX by_country country TYPE set(100) GRANULARITY 4)
+    ENGINE = MergeTree PARTITION BY toYYYYMM(at) ORDER BY (page, at);
+CREATE VIEW slow_pages AS SELECT page, quantile(0.95)(ms) AS p95 FROM page_views GROUP BY page;
+INSERT INTO page_views SELECT toDateTime('2026-11-01 00:00:00', 'UTC') + number * 5,
+    ['/home', '/pricing', '/docs', '/blog', '/login'][1 + sipHash64(number) % 5],
+    ['ES', 'FR', 'DE', 'US', 'BR'][1 + sipHash64(number, 1) % 5],
+    sipHash64(number, 2) % 90000, 40 + sipHash64(number, 3) % 900 FROM numbers(1000000);";
+    let mut cursor = server.execute(setup.into(), castordb_core::QueryOptions::new(10));
+    while cursor.next_page().await?.is_some() {}
+    let _ = app.update(Message::Connect);
+    receive(&mut app, &mut events).await?;
+    query(
+        &mut app,
+        "SELECT toStartOfHour(at) AS hour, page, count() AS views,
+       uniq(visitor) AS visitors, quantile(0.95)(ms) AS p95_ms
+FROM page_views
+WHERE country = 'ES'
+GROUP BY hour, page
+ORDER BY hour, views DESC;",
+    );
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "clickhouse")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme, needs CASTORDB_ORACLE_URL"]
+async fn render_oracle() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let mut config = castordb_core::OracleConfig::from_url(&std::env::var("CASTORDB_ORACLE_URL")?)?;
+    let server = castordb_core::connect(&castordb_core::ConnectionConfig::Oracle(config.clone())).await?;
+    let setup = r#"BEGIN EXECUTE IMMEDIATE 'DROP USER shop CASCADE';
+EXCEPTION WHEN OTHERS THEN IF SQLCODE <> -1918 THEN RAISE; END IF; END;
+/
+CREATE USER shop IDENTIFIED BY "Castor_db1" DEFAULT TABLESPACE sysaux QUOTA UNLIMITED ON sysaux;
+GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE PROCEDURE TO shop;
+CREATE TABLE shop.customers (id NUMBER(10) PRIMARY KEY, name VARCHAR2(80) NOT NULL, country CHAR(2));
+CREATE TABLE shop.orders (id NUMBER(10) PRIMARY KEY, customer_id NUMBER(10) NOT NULL REFERENCES shop.customers,
+    ordered_at TIMESTAMP(0) NOT NULL, total NUMBER(10, 2) NOT NULL);
+CREATE VIEW shop.big_orders AS SELECT * FROM shop.orders WHERE total > 400;
+INSERT INTO shop.customers SELECT LEVEL, 'Customer ' || LEVEL,
+    DECODE(MOD(LEVEL, 5), 0, 'ES', 1, 'FR', 2, 'DE', 3, 'US', 'BR') FROM dual CONNECT BY LEVEL <= 200;
+INSERT INTO shop.orders SELECT LEVEL, 1 + MOD(LEVEL * 7919, 200),
+    TIMESTAMP '2026-11-01 00:00:00' + NUMTODSINTERVAL(LEVEL * 20, 'MINUTE'),
+    20 + MOD(LEVEL * 104729, 48000) / 100 FROM dual CONNECT BY LEVEL <= 2000"#;
+    let mut cursor = server.execute(setup.into(), castordb_core::QueryOptions::new(10));
+    while cursor.next_page().await?.is_some() {}
+
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    let _ = app.update(Message::NewOracle);
+    config.user = "shop".into();
+    let url = format!(
+        "oracle://shop:Castor_db1@{}:{}/{}",
+        config.host, config.port, config.database
+    );
+    let _ = app.update(Message::Form(FormMessage::PastedUrl(url)));
+    capture(&app, &mut renderer, "oracle-form")?;
+    let _ = app.update(Message::Connect);
+    receive(&mut app, &mut events).await?;
+    query(
+        &mut app,
+        "CREATE FUNCTION with_tax(amount NUMBER) RETURN NUMBER IS
+BEGIN
+  RETURN ROUND(amount * 1.21, 2);
+END;
+/
+SELECT c.name, c.country, TRUNC(o.ordered_at) AS day, SUM(with_tax(o.total)) AS total
+FROM orders o JOIN customers c ON c.id = o.customer_id
+GROUP BY c.name, c.country, TRUNC(o.ordered_at)
+ORDER BY total DESC;",
+    );
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "oracle")
+}
+
+#[tokio::test]
+#[ignore = "generates libSQL images in target/readme; empties the database of CASTORDB_LIBSQL_URL"]
+async fn render_libsql() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let url = std::env::var("CASTORDB_LIBSQL_URL")?;
+    let config = castordb_core::LibSqlConfig::from_url(&url)?;
+    let server = castordb_core::connect(&castordb_core::ConnectionConfig::LibSql(config)).await?;
+    let mut setup = String::from("PRAGMA foreign_keys = OFF;");
+    for info in server.list_tables().await? {
+        let kind = match info.kind {
+            castordb_core::TableKind::View => "VIEW",
+            _ => "TABLE",
+        };
+        let name = info.table.sql_name_for(server.kind());
+        setup.push_str(&format!("DROP {kind} {name};"));
+    }
+    setup.push_str(
+        "CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price REAL NOT NULL, stock INTEGER);
+         CREATE TABLE orders (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products,
+             units INTEGER NOT NULL);
+         CREATE TABLE alerts (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products,
+             missing INTEGER NOT NULL);
+         CREATE VIEW low_stock AS SELECT * FROM products WHERE stock < 20;
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
+         INSERT INTO products SELECT i, 'Product ' || i, 5 + (i * 7919 % 9500) / 100.0, i * 31 % 200 FROM n;",
+    );
+    let mut cursor = server.execute(setup, castordb_core::QueryOptions::new(10));
+    while cursor.next_page().await?.is_some() {}
+
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    app.notice = None;
+    capture(&app, &mut renderer, "libsql-home")?;
+    let _ = app.update(Message::NewLibSql);
+    capture(&app, &mut renderer, "libsql-form")?;
+    let _ = app.update(Message::Form(FormMessage::PastedUrl(url)));
+    let _ = app.update(Message::Connect);
+    receive(&mut app, &mut events).await?;
+    query(
+        &mut app,
+        "CREATE TRIGGER warn_stock AFTER INSERT ON orders BEGIN
+  INSERT INTO alerts (product_id, missing)
+  SELECT id, NEW.units - stock FROM products WHERE id = NEW.product_id AND stock < NEW.units;
+END;
+
+INSERT INTO orders (product_id, units) SELECT id, 120 FROM products;
+
+SELECT p.name, p.price, p.stock, a.missing
+FROM alerts a JOIN products p ON p.id = a.product_id
+ORDER BY a.missing DESC;",
+    );
+    receive(&mut app, &mut events).await?;
+    capture(&app, &mut renderer, "libsql")
 }
 
 #[tokio::test]
@@ -224,6 +417,9 @@ LIMIT 10;";
     query(&mut app, sql);
     receive(&mut app, &mut events).await?;
     capture(&app, &mut renderer, "query")?;
+    ui::set_appearance(ui::Appearance::Light);
+    capture(&app, &mut renderer, "light")?;
+    ui::set_appearance(ui::Appearance::Dark);
 
     let _ = app.update(Message::NewTab);
     app.tab_mut().editor = text_editor::Content::with_text(
@@ -309,6 +505,27 @@ ORDER BY units DESC;",
     let _ = app.update(Message::Edit(editing::Action::Review));
     capture(&app, &mut renderer, "review")?;
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_certificates() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::NewPostgres);
+    for message in [
+        FormMessage::Name("Orders (cloud)".into()),
+        FormMessage::Host("orders.db.example.com".into()),
+        FormMessage::Database("orders".into()),
+        FormMessage::User("reporting".into()),
+        FormMessage::SslMode(castordb_core::SslMode::VerifyFull),
+        FormMessage::CaFile("~/certs/company-ca.pem".into()),
+    ] {
+        let _ = app.update(Message::Form(message));
+    }
+    capture(&app, &mut renderer, "certificates")
 }
 
 #[tokio::test]
@@ -413,6 +630,73 @@ ORDER BY o.id;",
     capture(&app, &mut renderer, "profile")
 }
 
+/// Hovering a menu button repaints only that button. tiny-skia ignores the repainted
+/// region when it draws a shadow, so shadows pile up until the window turns black.
+#[tokio::test]
+async fn partial_repaints_leave_the_rest_of_the_grid_menu_alone() -> Result<()> {
+    use crate::grid::{GridAction, MenuTarget};
+    use iced::advanced::graphics::Viewport;
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(&mut app, "SELECT * FROM products;");
+    receive(&mut app, &mut events).await?;
+    let target = MenuTarget::Cell {
+        position: 0,
+        column: 1,
+    };
+    let _ = app.update(Message::Grid(GridAction::Target(target)));
+    let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::new(300.0, 20.0))));
+    assert!(app.tab().grid.menu_open());
+
+    draw(app.view(), &mut renderer, "grid-menu")?;
+    let Renderer::Secondary(renderer) = &mut renderer else {
+        return Err("Expected the software renderer".into());
+    };
+    let (width, height) = (1280, 820);
+    let viewport = Viewport::with_physical_size(Size::new(width, height), 1.0);
+    let mut pixels = Pixmap::new(width, height).ok_or("Invalid size")?;
+    let mut mask = Mask::new(width, height).ok_or("Invalid size")?;
+    let mut paint = |pixels: &mut Pixmap, region| {
+        renderer.draw(
+            &mut pixels.as_mut(),
+            &mut mask,
+            &viewport,
+            &[region],
+            ui::BASE.get(),
+        );
+    };
+    paint(&mut pixels, Rectangle::with_size(Size::new(1280.0, 820.0)));
+    for tile in 0..8 {
+        let (x, y) = (tile % 4 * 320, tile / 4 * 410);
+        let before = pixels.clone();
+        let region = Rectangle::new(iced::Point::new(x as f32, y as f32), Size::new(320.0, 410.0));
+        paint(&mut pixels, region);
+        let changed = before
+            .pixels()
+            .iter()
+            .zip(pixels.pixels())
+            .enumerate()
+            .filter(|(i, (a, b))| {
+                let (px, py) = (*i as u32 % width, *i as u32 / width);
+                let inside = (x..x + 320).contains(&px) && (y..y + 410).contains(&py);
+                a != b && !inside
+            })
+            .count();
+        assert_eq!(changed, 0, "pixels changed outside the region at {x}, {y}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
 async fn render_grid() -> Result<()> {
@@ -461,6 +745,8 @@ ORDER BY o.id;",
     click(&mut app, keyboard::Modifiers::SHIFT, 4, 7);
     click(&mut app, keyboard::Modifiers::COMMAND, 6, 2);
     assert_eq!(app.tab().grid.selected_cell_count(), 13);
+    app.notice = None;
+    capture(&app, &mut renderer, "selection-stats")?;
     let target = MenuTarget::Cell {
         position: 3,
         column: 4,
@@ -469,7 +755,200 @@ ORDER BY o.id;",
     let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::new(612.0, 36.0))));
     assert!(app.tab().grid.menu_open());
     app.notice = None;
-    capture(&app, &mut renderer, "grid")
+    capture(&app, &mut renderer, "grid")?;
+    app.tab_mut().export_format = crate::query_tab::ExportChoice::Insert(castordb_core::DriverKind::Postgres);
+    capture(&app, &mut renderer, "insert")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_foreign_key() -> Result<()> {
+    use crate::grid::{GridAction, MenuTarget};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    let items = app
+        .tables
+        .iter()
+        .position(|node| node.info.table.name == "order_items")
+        .ok_or("Missing order_items table")?;
+    let _ = app.update(Message::OpenTable(items));
+    receive(&mut app, &mut events).await?;
+    assert!(receive_any(&mut app, &mut events).await?);
+    let target = MenuTarget::Cell {
+        position: 3,
+        column: 2,
+    };
+    let _ = app.update(Message::Grid(GridAction::Target(target)));
+    let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::new(330.0, 60.0))));
+    let [reference] = app.tab().grid.references() else {
+        return Err("Expected one foreign key".into());
+    };
+    let reference = reference.clone();
+    app.notice = None;
+    capture(&app, &mut renderer, "foreign-key")?;
+    let _ = app.update(Message::Grid(GridAction::Choose(Box::new(Message::Grid(
+        GridAction::Follow(reference),
+    )))));
+    receive(&mut app, &mut events).await?;
+    assert_eq!(app.tab().title, "products");
+    assert_eq!(app.tab().grid.row_count(), 1);
+    capture(&app, &mut renderer, "foreign-key-row")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_cte_completion() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?;
+    receive(&mut app, &mut events).await?;
+    let sql = "WITH inventory AS (
+    SELECT category, COUNT(*) AS products,
+           SUM(stock) AS units, ROUND(AVG(price), 2) AS avg_price
+    FROM products
+    GROUP BY category
+)
+SELECT i.category, i.
+FROM inventory AS i
+ORDER BY i.units DESC;";
+    let editor = &mut app.tab_mut().editor;
+    *editor = text_editor::Content::with_text(sql);
+    editor.move_to(text_editor::Cursor {
+        position: text_editor::Position {
+            line: 6,
+            column: "SELECT i.category, i.".len(),
+        },
+        selection: None,
+    });
+    app.tab_mut().refresh_dirty();
+    let _ = app.update(Message::ToggleEditor);
+    let _ = app.update(Message::Complete(Completion::Open));
+    let menu = app.tab().completion.as_ref().ok_or("Missing CTE menu")?;
+    assert!(menu.has_items() && menu.pending.is_empty());
+    capture(&app, &mut renderer, "cte-completion")?;
+    let _ = app.update(Message::Complete(Completion::Accept(None)));
+    assert_eq!(app.tab().editor.text(), sql.replace("i.\n", "i.units\n"));
+    assert!(app.tab().query.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_parameters() -> Result<()> {
+    use super::params::{Action, Kind};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(
+        &mut app,
+        "SELECT c.name, o.status, o.ordered_at
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+WHERE c.country = :country
+  AND o.id > :after_order
+  AND (:status IS NULL OR o.status = :status)
+ORDER BY o.id
+LIMIT 50;",
+    );
+    let _ = app.update(Message::Params(Action::Value(0, "Ireland".into())));
+    let _ = app.update(Message::Params(Action::Value(1, "100".into())));
+    let _ = app.update(Message::Params(Action::Kind(2, Kind::Null)));
+    let _ = app.update(Message::Params(Action::Submit));
+    receive(&mut app, &mut events).await?;
+    assert!(!app.tab().grid.rows().is_empty());
+    let _ = app.update(Message::Run(RunScope::All));
+    capture(&app, &mut renderer, "parameters")
+}
+
+#[tokio::test]
+async fn tab_moves_between_parameters_and_never_reaches_the_editor() -> Result<()> {
+    use super::params::{tab, Action};
+    use iced::advanced::widget::operation::Outcome;
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::Engine(Event::Connected {
+        kind: castordb_core::DriverKind::Postgres,
+        label: "sample".into(),
+        tables: vec![],
+    }));
+    let _ = app.update(Message::SelectTab(0));
+    let mut driver = Driver::new(&app, renderer);
+    query(&mut app, "SELECT :a, :b");
+    let size = Size::new(1280.0, 820.0);
+    // The field that receives a typed character after each Tab.
+    let mut typed = |app: &mut App, backwards| {
+        let mut next = Some(tab::<()>(backwards));
+        while let Some(mut operation) = next.take() {
+            let mut view = app.view();
+            driver.tree.diff(view.as_widget());
+            let root = view.as_widget_mut();
+            let limits = layout::Limits::new(Size::ZERO, size);
+            let node = root.layout(&mut driver.tree, &driver.renderer, &limits);
+            root.operate(
+                &mut driver.tree,
+                Layout::new(&node),
+                &driver.renderer,
+                operation.as_mut(),
+            );
+            if let Outcome::Chain(chained) = operation.finish() {
+                next = Some(chained);
+            }
+        }
+        let key = keyboard::Key::Character("x".into());
+        let sent = driver.send(
+            app,
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyX),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::empty(),
+                text: Some("x".into()),
+                repeat: false,
+            }),
+        );
+        match sent.as_slice() {
+            [] => None,
+            [Message::Params(Action::Value(index, _))] => Some(*index),
+            other => panic!("{other:?}"),
+        }
+    };
+    // Past the last field nothing has focus, and the next Tab starts again.
+    let forward: Vec<_> = (0..4).map(|_| typed(&mut app, false)).collect();
+    assert_eq!(forward, [Some(0), Some(1), None, Some(0)]);
+    typed(&mut app, false);
+    assert_eq!(typed(&mut app, true), Some(0));
+    assert_eq!(app.tab().editor.text().trim(), "SELECT :a, :b");
+    Ok(())
 }
 
 #[tokio::test]
@@ -553,31 +1032,20 @@ ORDER BY orders DESC;",
     capture(&app, &mut renderer, "find")
 }
 
-#[tokio::test]
-#[ignore = "generates a workspace image in target/readme"]
-async fn render_comparison() -> Result<()> {
-    use castordb_core::{schema::compare::compare, DriverKind::Sqlite};
+/// Opens the comparison of two sample stores, with both schemas loaded.
+async fn comparison(
+    folder: &std::path::Path,
+    baseline: &str,
+    target: &str,
+) -> Result<(Desktop, Vec<Arc<castordb_core::schema::Schema>>, u64)> {
     use workspaces::{Action as Workspace, Command};
-    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
-        .await
-        .ok_or("Missing headless renderer")?;
-    let temp = tempfile::tempdir()?;
     let mut desktop = Desktop::from_app(App::with_startup(None).0);
     let mut engines = Vec::new();
-    let baseline = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT, phone TEXT);
-        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER, total REAL NOT NULL, paid INTEGER);
-        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER);
-        CREATE TABLE legacy_tags(id INTEGER, tag TEXT);";
-    let target = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT NOT NULL, country TEXT);
-        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id),
-          total NUMERIC NOT NULL, status TEXT NOT NULL);
-        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER NOT NULL);
-        CREATE TABLE shipments(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), carrier TEXT);";
     for (name, sql) in [("store-live.db", baseline), ("store-preview.db", target)] {
         if !engines.is_empty() {
             let _ = desktop.update(Workspace::New);
         }
-        let path = temp.path().join(name);
+        let path = folder.join(name);
         std::fs::File::create(&path)?;
         let app = desktop.active_app();
         let (handle, mut events) = engine::spawn(PAGE_SIZE);
@@ -605,11 +1073,80 @@ async fn render_comparison() -> Result<()> {
         schemas.push(schema.clone());
         let _ = desktop.update(Workspace::Scoped(index as u64 + 1, Message::Engine(event)));
     }
+    Ok((desktop, schemas, token))
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_comparison() -> Result<()> {
+    use castordb_core::{schema::compare::compare, DriverKind::Sqlite};
+    use workspaces::{Action as Workspace, Command};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let baseline = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT, phone TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER, total REAL NOT NULL, paid INTEGER);
+        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER);
+        CREATE TABLE legacy_tags(id INTEGER, tag TEXT);";
+    let target = "CREATE TABLE customers(id INTEGER PRIMARY KEY, email TEXT NOT NULL, country TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id),
+          total NUMERIC NOT NULL, status TEXT NOT NULL);
+        CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER NOT NULL);
+        CREATE TABLE shipments(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), carrier TEXT);";
+    let (mut desktop, schemas, token) = comparison(temp.path(), baseline, target).await?;
     // The headless renderer has no Iced task executor. Deliver the same result explicitly.
     let report = compare((&schemas[0], Sqlite), (&schemas[1], Sqlite));
     assert_eq!(report.len(), 10);
     let _ = desktop.update(Workspace::Compare(Command::Computed(token, Ok(report.into()))));
     draw(desktop.view(), &mut renderer, "compare")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_row_comparison() -> Result<()> {
+    use castordb_core::diff::{self, Side};
+    use castordb_core::DriverKind::Sqlite;
+    use workspaces::compare::data::{Choice, Event as Rows};
+    use workspaces::{Action as Workspace, Command};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let baseline = "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT, price REAL, stock INTEGER);
+        INSERT INTO products WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
+          SELECT i, 'Product ' || i, i * 1.5, i % 40 FROM n;";
+    // UPDATE and DELETE would wait for a confirmation.
+    let target = "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT, price REAL, stock INTEGER);
+        INSERT INTO products VALUES (1201, 'Desk lamp', 34.5, 12), (1202, 'Bookshelf', 89, 4),
+          (8, 'Product 8', 19.95, 8), (21, 'Oak desk', 31.5, 3), (340, 'Product 340', 510, NULL);
+        INSERT INTO products WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
+          SELECT i, 'Product ' || i, i * 1.5, i % 40 FROM n WHERE i NOT IN (8, 21, 77, 340, 902);";
+    let (mut desktop, schemas, _) = comparison(temp.path(), baseline, target).await?;
+    let table = schemas[0].tables[0].table.clone();
+    for event in [Rows::Show(true), Rows::Table(0, Choice(table.clone())), Rows::Run] {
+        let _ = desktop.update(Workspace::Compare(Command::Data(event)));
+    }
+    // The same comparison, because the headless renderer runs no tasks.
+    let mut sides = Vec::new();
+    for name in ["store-live.db", "store-preview.db"] {
+        let (engine, mut events) = engine::spawn(PAGE_SIZE);
+        let path = temp.path().join(name);
+        engine.send(Request::Connect(castordb_core::ConnectionConfig::Sqlite { path }))?;
+        while !matches!(events.recv().await, Some(Event::Connected { .. })) {}
+        sides.push(Side {
+            engine,
+            kind: Sqlite,
+            table: table.clone(),
+            columns: schemas[0].tables[0].columns.clone(),
+        });
+    }
+    let sides = <[Side; 2]>::try_from(sides).map_err(|_| "Expected two sides")?;
+    let report = diff::compare(&sides, &[0], &Default::default()).await?;
+    assert_eq!((report.equal, report.changed, report.only), (1195, 3, [2, 2]));
+    let done = Rows::Done(1, Ok(Arc::new(report)));
+    let _ = desktop.update(Workspace::Compare(Command::Data(done)));
+    draw(desktop.view(), &mut renderer, "compare-rows")
 }
 
 fn query(app: &mut App, sql: &str) {
@@ -727,12 +1264,14 @@ impl Driver {
             &self.tree,
             renderer,
             &ui::theme(),
-            &renderer::Style { text_color: ui::TEXT },
+            &renderer::Style {
+                text_color: ui::TEXT.get(),
+            },
             Layout::new(&node),
             mouse::Cursor::Unavailable,
             &bounds,
         );
-        renderer.screenshot(Size::new(1280, 820), 1.0, ui::BASE)
+        renderer.screenshot(Size::new(1280, 820), 1.0, ui::BASE.get())
     }
 }
 
@@ -753,6 +1292,84 @@ async fn sample_diagram(backend: &str) -> Result<(App, Driver, tempfile::TempDir
     receive(&mut app, &mut events).await?;
     let driver = Driver::new(&app, renderer);
     Ok((app, driver, temp))
+}
+
+/// Searches the sample for `customer_id` and clicks the only result.
+fn pick_customer_id(app: &mut App, driver: &mut Driver) -> Result<()> {
+    let _ = app.update(Message::Diagram(diagram::Action::Search("CUSTOMER_ID".into())));
+    let results: Vec<_> = driver
+        .texts(app)
+        .into_iter()
+        .filter(|(_, text)| text == "customer_id")
+        .collect();
+    let [(bounds, _)] = results.as_slice() else {
+        return Err(format!("Expected one result: {results:?}").into());
+    };
+    driver.moved(app, bounds.center());
+    driver.press(app, mouse::Button::Left);
+    let picked = driver.release(app, mouse::Button::Left);
+    assert!(matches!(
+        picked.as_slice(),
+        [Message::Diagram(diagram::Action::Focus(_))]
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_diagram_search() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    pick_customer_id(&mut app, &mut driver)?;
+    capture(&app, &mut driver.renderer, "diagram-search")
+}
+
+#[tokio::test]
+async fn a_system_change_repaints_every_screen() -> Result<()> {
+    use iced::theme::Mode;
+    let (app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    let mut desktop = Desktop::from_app(app);
+    let dark = driver.frame(desktop.active_app());
+    // A fixed theme ignores the system, and only then does the window have its own.
+    let _ = desktop.update(workspaces::Action::System(Mode::Light));
+    assert!(dark == driver.frame(desktop.active_app()));
+    assert!(desktop.theme().is_some());
+    ui::set_appearance(ui::Appearance::System);
+    let _ = desktop.update(workspaces::Action::System(Mode::Light));
+    assert!(desktop.theme().is_none());
+    // No dark pixel may survive in the cached tables, background or lists.
+    let light = driver.frame(desktop.active_app());
+    let dim = |frame: &[u8]| frame.chunks(4).filter(|p| p[0] < 0x40 && p[2] < 0x40).count();
+    assert!(dim(&dark) > 900_000 && dim(&light) < 60_000, "{}", dim(&light));
+    let _ = desktop.update(workspaces::Action::System(Mode::Dark));
+    assert!(dark == driver.frame(desktop.active_app()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_picked_column_is_centered_and_stays_highlighted_while_dragging() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    pick_customer_id(&mut app, &mut driver)?;
+    let picked = driver.frame(&app);
+    // The canvas spans x 229..1280; its middle is on the centered table.
+    let start = iced::Point::new(754.0, 420.0);
+    driver.moved(&mut app, start);
+    let press = driver.press(&mut app, mouse::Button::Left);
+    assert!(matches!(
+        press.as_slice(),
+        [Message::Diagram(diagram::Action::Select(Some(_)))]
+    ));
+    assert!(picked == driver.frame(&app), "Pressing changed the highlight");
+    assert!(driver
+        .moved(&mut app, start + iced::Vector::new(60.0, 30.0))
+        .is_empty());
+    let preview = driver.frame(&app);
+    assert!(preview != picked);
+    driver.release(&mut app, mouse::Button::Left);
+    assert!(preview == driver.frame(&app), "The diagram jumped on release");
+    // Clearing the search removes the highlight.
+    let _ = app.update(Message::Diagram(diagram::Action::Search(String::new())));
+    assert!(preview != driver.frame(&app));
+    Ok(())
 }
 
 #[tokio::test]
@@ -792,6 +1409,17 @@ async fn diagram_motion_stays_local_until_release() -> Result<()> {
 #[tokio::test]
 async fn minimap_moves_the_view_and_folds() -> Result<()> {
     let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    // The small sample starts folded. Open it with its button in the corner.
+    driver.moved(&mut app, iced::Point::new(1253.0, 764.0));
+    let press = driver.press(&mut app, mouse::Button::Left);
+    assert!(
+        matches!(
+            press.as_slice(),
+            [Message::Diagram(diagram::Action::Minimap(true))]
+        ),
+        "{press:?}"
+    );
+    driver.release(&mut app, mouse::Button::Left);
     let before = driver.frame(&app);
     // The minimap sits in the canvas's bottom-right corner.
     let start = iced::Point::new(1100.0, 700.0);
@@ -838,11 +1466,20 @@ async fn minimap_moves_the_view_and_folds() -> Result<()> {
 async fn measure_diagram_motion() -> Result<()> {
     let backend = std::env::var("CASTORDB_DIAGRAM_RENDERER").unwrap_or_else(|_| "tiny-skia".into());
     let (mut app, mut driver, _temp) = sample_diagram(&backend).await?;
-    for (name, x) in [("table", 460.0), ("pan", 250.0)] {
-        let start = iced::Point::new(x, 155.0);
+    for (name, x, y) in [
+        ("table", 460.0, 155.0),
+        ("pan", 250.0, 155.0),
+        ("highlighted", 754.0, 420.0),
+    ] {
+        if name == "highlighted" {
+            pick_customer_id(&mut app, &mut driver)?;
+        }
+        let start = iced::Point::new(x, y);
         driver.moved(&mut app, start);
         let messages = driver.press(&mut app, mouse::Button::Left);
-        assert!(messages.iter().any(|m| matches!(m, Message::Diagram(diagram::Action::Select(id)) if id.is_some() == (name == "table"))));
+        assert!(messages.iter().any(
+            |m| matches!(m, Message::Diagram(diagram::Action::Select(id)) if id.is_some() == (name != "pan"))
+        ));
         let mut times = Vec::new();
         for i in 0..28 {
             let now = std::time::Instant::now();
@@ -1056,7 +1693,7 @@ async fn render_session() -> Result<()> {
         .ok_or("Missing headless renderer")?;
     let (mut app, _) = App::with_startup(None);
     app.session_enabled = Some(true);
-    capture(&app, &mut renderer, "session")
+    draw_scrolled(app.view(), &mut renderer, "session", 1000.0)
 }
 
 #[tokio::test]
@@ -1084,4 +1721,167 @@ async fn render_snippets() -> Result<()> {
         let _ = app.update(Message::Snippets(action));
     }
     capture(&app, &mut renderer, "snippets")
+}
+
+/// Right-clicks `order_items` in the explorer of the sample database.
+async fn sample_structure() -> Result<(App, Driver, tempfile::TempDir)> {
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?;
+    receive(&mut app, &mut events).await?;
+    let mut driver = Driver::new(&app, renderer);
+    let texts = driver.texts(&app);
+    let (bounds, _) = texts
+        .iter()
+        .find(|(_, text)| text == "order_items")
+        .ok_or("order_items is not in the explorer")?;
+    driver.moved(&mut app, bounds.center());
+    driver.press(&mut app, mouse::Button::Right);
+    receive(&mut app, &mut events).await?;
+    Ok((app, driver, temp))
+}
+
+#[tokio::test]
+async fn a_right_click_in_the_explorer_shows_the_structure() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_structure().await?;
+    let shown: Vec<_> = driver.texts(&app).into_iter().map(|(_, text)| text).collect();
+    for expected in [
+        "order_items",
+        "PRIMARY KEY (id)",
+        "FOREIGN KEY (order_id) REFERENCES orders (id)",
+        "idx_order_items_order",
+        "No triggers",
+    ] {
+        assert!(shown.iter().any(|text| text == expected), "{expected}: {shown:?}");
+    }
+    // The view owns the keyboard: nothing can run in the hidden editor.
+    let tabs = app.tabs.len();
+    let _ = app.update(Message::NewTab);
+    assert_eq!(app.tabs.len(), tabs);
+    // The SQL can be selected but not changed.
+    let edit = text_editor::Action::Edit(text_editor::Edit::Insert('x'));
+    let before = driver.frame(&app);
+    let _ = app.update(Message::Structure(structure::Action::Editor(edit)));
+    assert!(before == driver.frame(&app), "The SQL changed");
+    let _ = app.update(Message::Cancel);
+    assert!(app.structure.is_none());
+    // A late answer must not open the view again.
+    let _ = app.update(Message::Engine(Event::StructureLoaded {
+        id: 1,
+        result: Err("late".into()),
+    }));
+    assert!(app.structure.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_structure() -> Result<()> {
+    let (app, mut driver, _temp) = sample_structure().await?;
+    capture(&app, &mut driver.renderer, "structure")
+}
+
+/// The active queries of a PostgreSQL server, as if it had just answered.
+fn active_queries(read_only: bool) -> Result<App> {
+    use crate::activity::Action;
+    use castordb_core::{activity::Running, DriverKind};
+    let (mut app, _) = App::with_startup(None);
+    let (handle, _events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    app.connection = ConnectionState::Connected {
+        label: "reporting@orders.db.example.com/orders".into(),
+        kind: DriverKind::Postgres,
+    };
+    app.safety.read_only = read_only;
+    let _ = app.update(Message::Activity(Action::Open));
+    let id = app.activity.as_ref().ok_or("the view did not open")?.id;
+    let query = |id: &str, user: &str, client: &str, seconds, state: &str, sql: &str| Running {
+        id: id.into(),
+        user: user.into(),
+        database: "orders".into(),
+        client: client.into(),
+        seconds,
+        state: state.into(),
+        sql: sql.into(),
+    };
+    let _ = app.update(Message::Engine(Event::QueriesListed {
+        id,
+        result: Ok(vec![
+            query(
+                "4121",
+                "reports",
+                "nightly-report · 10.0.4.17",
+                4_980.0,
+                "IO DataFileRead",
+                "SELECT c.country, date_trunc('month', o.ordered_at) AS month, sum(i.quantity * i.unit_price)\n\
+                 FROM orders o JOIN order_items i ON i.order_id = o.id JOIN customers c ON c.id = o.customer_id\n\
+                 GROUP BY 1, 2 ORDER BY 1, 2",
+            ),
+            query(
+                "4377",
+                "migrations",
+                "psql · 10.0.4.9",
+                83.4,
+                "Blocked by 4121",
+                "ALTER TABLE orders ADD COLUMN delivered_at timestamptz",
+            ),
+            query(
+                "4402",
+                "shop",
+                "web · 10.0.4.21",
+                61.2,
+                "Blocked by 4377",
+                "SELECT * FROM orders WHERE customer_id = $1 ORDER BY ordered_at DESC LIMIT 20",
+            ),
+            query("4419", "shop", "web · 10.0.4.22", 0.3, "", "UPDATE products SET stock = stock - $1 WHERE id = $2"),
+        ]),
+    }));
+    Ok(app)
+}
+
+#[tokio::test]
+async fn stopping_an_active_query_asks_first() -> Result<()> {
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let mut app = active_queries(false)?;
+    let mut driver = Driver::new(&app, renderer);
+    let count = |driver: &mut Driver, app: &App, label: &str| {
+        let texts = driver.texts(app);
+        texts.iter().filter(|(_, text)| text == label).count()
+    };
+    assert_eq!(count(&mut driver, &app, "1 h 23 min"), 1);
+    assert_eq!(count(&mut driver, &app, "Stop"), 4);
+    let texts = driver.texts(&app);
+    let (bounds, _) = texts.iter().find(|(_, text)| text == "Stop").ok_or("Stop")?;
+    driver.moved(&mut app, bounds.center());
+    driver.press(&mut app, mouse::Button::Left);
+    driver.release(&mut app, mouse::Button::Left);
+    assert_eq!(count(&mut driver, &app, "Stop it"), 1);
+    assert_eq!(count(&mut driver, &app, "Stop"), 3);
+    let _ = app.update(Message::Activity(crate::activity::Action::Keep));
+    assert_eq!(count(&mut driver, &app, "Stop"), 4);
+    let _ = app.update(Message::Cancel);
+    assert!(app.activity.is_none());
+
+    let app = active_queries(true)?;
+    assert_eq!(count(&mut driver, &app, "Stop"), 0, "read-only");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_active_queries() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    capture(&active_queries(false)?, &mut renderer, "active-queries")
 }

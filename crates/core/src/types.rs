@@ -102,12 +102,28 @@ pub struct TableRef {
     pub name: String,
 }
 
+/// The type inside ClickHouse's `Nullable(...)` and `LowCardinality(...)`.
+pub(crate) fn base_type(mut name: &str) -> &str {
+    while let Some(inner) = name
+        .strip_prefix("Nullable(")
+        .or_else(|| name.strip_prefix("LowCardinality("))
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        name = inner;
+    }
+    name
+}
+
 impl crate::DriverKind {
     pub fn quote(self, name: &str) -> String {
         match self {
             Self::MySql => format!("`{}`", name.replace('`', "``")),
             Self::SqlServer => format!("[{}]", name.replace(']', "]]")),
-            Self::Sqlite | Self::DuckDb | Self::Postgres => quote_identifier(name),
+            // Backslashes escape inside every kind of quote.
+            Self::ClickHouse => quote_identifier(&name.replace('\\', "\\\\")),
+            Self::Sqlite | Self::LibSql | Self::DuckDb | Self::Postgres | Self::Oracle => {
+                quote_identifier(name)
+            }
         }
     }
 }

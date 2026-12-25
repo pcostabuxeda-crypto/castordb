@@ -208,6 +208,9 @@ them to be green before merging:
 | PostgreSQL | the PostgreSQL tests against a PostgreSQL 17 service |
 | MySQL | the MySQL tests against a MySQL 8 service |
 | SQL Server | the SQL Server tests against a SQL Server 2022 service |
+| ClickHouse | the ClickHouse tests against a ClickHouse 25.8 service |
+| Oracle | the Oracle tests against an Oracle Database Free service |
+| libSQL | the libSQL tests against a libSQL server |
 | MSRV (Rust 1.94) | `cargo check` with the minimum supported Rust version (`rust-version` in `Cargo.toml`) |
 
 ### CI for concurrent pull requests
@@ -222,7 +225,7 @@ parallel PRs do not each upload a copy of the bundled DuckDB build. A change to
 the toolchain or dependencies can still require a rebuild. A maintainer can
 warm the caches by running **Actions → CI → Run workflow** on `develop`.
 
-The three database jobs run independently on Linux with the same stable Rust
+The six database jobs run independently on Linux with the same stable Rust
 toolchain and core dependencies. They share the `postgres` cache key, with the
 PostgreSQL job as the only writer. If a job changes toolchain, build flags or
 Cargo features, check whether it still needs the same dependencies. Clippy,
@@ -265,6 +268,35 @@ Changes that touch SQL Server code must also pass the SQL Server tests. The logi
 docker run -d --name castordb-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Castor_db1 \
     -p 127.0.0.1:51433:1433 mcr.microsoft.com/mssql/server:2022-latest
 CASTORDB_MSSQL_URL=sqlserver://sa:Castor_db1@127.0.0.1:51433/master cargo test --workspace
+```
+
+Changes that touch ClickHouse code must also pass the ClickHouse tests. The user needs
+`CREATE DATABASE` and `CREATE USER`. One test waits 35 seconds, so it only runs on request:
+
+```sh
+docker run -d --name castordb-clickhouse -e CLICKHOUSE_PASSWORD=castordb \
+    -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
+    -p 127.0.0.1:18123:8123 clickhouse/clickhouse-server:25.8
+CASTORDB_CLICKHOUSE_URL=clickhouse://default:castordb@127.0.0.1:18123/default \
+    cargo test -p castordb-core --test clickhouse -- --include-ignored
+```
+
+Changes that touch Oracle code must also pass the Oracle tests. The user needs to create users,
+because each test uses its own schema:
+
+```sh
+docker run -d --name castordb-oracle -e ORACLE_PWD=castordb -p 127.0.0.1:11521:1521 \
+    container-registry.oracle.com/database/free:latest-lite
+CASTORDB_ORACLE_URL=oracle://system:castordb@127.0.0.1:11521/FREEPDB1 cargo test --workspace
+```
+
+Changes that touch libSQL code, or the SQLite catalog it shares, must also pass the libSQL tests.
+They drop every table of the database, so use one of its own:
+
+```sh
+docker run -d --name castordb-libsql -p 127.0.0.1:18080:8080 \
+    ghcr.io/tursodatabase/libsql-server:latest
+CASTORDB_LIBSQL_URL=http://127.0.0.1:18080 cargo test --workspace
 ```
 
 UI changes must be tried in the running app (`cargo run -p castordb-ui`) and described in the PR,

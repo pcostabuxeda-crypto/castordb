@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::DriverKind;
 use crate::driver::DatabaseDriver;
 use crate::error::DbError;
-use crate::types::{Row, TableRef, Value};
+use crate::types::{base_type, Row, TableRef, Value};
 use source::Source;
 
 /// Rows shown in the preview (besides the header).
@@ -52,12 +52,12 @@ impl ColumnType {
     /// Column type for `CREATE TABLE` on `driver`.
     pub fn sql_type(self, driver: DriverKind) -> &'static str {
         match (driver, self) {
-            (DriverKind::Sqlite, Self::Text) => "TEXT",
-            (DriverKind::Sqlite, Self::Integer) => "INTEGER",
-            (DriverKind::Sqlite, Self::Decimal) => "REAL",
-            (DriverKind::Sqlite, Self::Boolean) => "BOOLEAN",
-            (DriverKind::Sqlite, Self::Date) => "DATE",
-            (DriverKind::Sqlite, Self::DateTime) => "DATETIME",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::Text) => "TEXT",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::Integer) => "INTEGER",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::Decimal) => "REAL",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::Boolean) => "BOOLEAN",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::Date) => "DATE",
+            (DriverKind::Sqlite | DriverKind::LibSql, Self::DateTime) => "DATETIME",
             (DriverKind::MySql, Self::Text) => "LONGTEXT",
             (DriverKind::MySql, Self::Integer) => "BIGINT",
             (DriverKind::MySql, Self::Decimal) => "DOUBLE",
@@ -70,6 +70,20 @@ impl ColumnType {
             (DriverKind::SqlServer, Self::Boolean) => "BIT",
             (DriverKind::SqlServer, Self::Date) => "DATE",
             (DriverKind::SqlServer, Self::DateTime) => "DATETIME2",
+            (DriverKind::ClickHouse, Self::Text) => "String",
+            (DriverKind::ClickHouse, Self::Integer) => "Nullable(Int64)",
+            (DriverKind::ClickHouse, Self::Decimal) => "Nullable(Float64)",
+            (DriverKind::ClickHouse, Self::Boolean) => "Nullable(Bool)",
+            (DriverKind::ClickHouse, Self::Date) => "Nullable(Date32)",
+            (DriverKind::ClickHouse, Self::DateTime) => "Nullable(DateTime64(6))",
+            // CLOB would take longer text, but Oracle cannot sort, group or compare it.
+            (DriverKind::Oracle, Self::Text) => "VARCHAR2(4000)",
+            (DriverKind::Oracle, Self::Integer) => "NUMBER(19)",
+            (DriverKind::Oracle, Self::Decimal) => "NUMBER",
+            // BOOLEAN needs Oracle 23ai.
+            (DriverKind::Oracle, Self::Boolean) => "NUMBER(1)",
+            (DriverKind::Oracle, Self::Date) => "DATE",
+            (DriverKind::Oracle, Self::DateTime) => "TIMESTAMP",
             (DriverKind::DuckDb | DriverKind::Postgres, Self::Text) => "text",
             (DriverKind::DuckDb | DriverKind::Postgres, Self::Integer) => "bigint",
             (DriverKind::DuckDb | DriverKind::Postgres, Self::Decimal) => "double precision",
@@ -117,15 +131,30 @@ impl ColumnType {
     }
 
     /// The conversion for an existing column declared as `sql_type`.
-    pub fn for_sql_type(sql_type: &str) -> Self {
-        let name = sql_type.to_ascii_lowercase();
-        if name.contains("bool") {
+    pub fn for_sql_type(driver: Option<DriverKind>, sql_type: &str) -> Self {
+        let name = base_type(sql_type).to_ascii_lowercase();
+        if driver == Some(DriverKind::Oracle) && name.starts_with("number") {
+            // `NUMBER(5)` and `NUMBER(*,0)` have no decimals; `NUMBER` can.
+            let whole = name.ends_with(",0)") || (name.ends_with(')') && !name.contains(','));
+            return if whole { Self::Integer } else { Self::Decimal };
+        }
+        if driver == Some(DriverKind::Oracle) && name == "date" {
+            // It also holds a time, so the server checks the text.
+            return Self::Text;
+        }
+        if ["array(", "map(", "tuple(", "enum"]
+            .iter()
+            .any(|kind| name.starts_with(kind))
+        {
+            // `Array(Int32)` and `enum('int')` are not numbers.
+            Self::Text
+        } else if name.contains("bool") {
             Self::Boolean
         } else if name.contains("int") && !name.contains("interval") && !name.contains("point") {
             Self::Integer
         } else if name.contains("timestamp") || name.contains("datetime") {
             Self::DateTime
-        } else if name == "date" {
+        } else if name == "date" || name == "date32" {
             Self::Date
         } else if ["real", "floa", "doub", "numeric", "decimal", "money"]
             .iter()
@@ -394,8 +423,14 @@ impl ImportPlan {
             .iter()
             .map(|column| format!("{} {}", driver.quote(&column.name), column.kind.sql_type(driver)))
             .collect();
+        // ClickHouse needs to know how to store and sort the rows: here, in file order.
+        let storage = if driver == DriverKind::ClickHouse {
+            " ENGINE = MergeTree ORDER BY tuple()"
+        } else {
+            ""
+        };
         format!(
-            "CREATE TABLE {} ({})",
+            "CREATE TABLE {} ({}){storage}",
             self.table.sql_name_for(driver),
             columns.join(", ")
         )
@@ -726,10 +761,29 @@ mod tests {
             ("DATETIME", DateTime),
             ("interval", Text),
             ("character varying", Text),
+            ("Nullable(Int64)", Integer),
+            ("LowCardinality(Nullable(String))", Text),
+            ("Nullable(DateTime64(3, 'UTC'))", DateTime),
+            ("Date32", Date),
+            ("Array(Int32)", Text),
+            ("Enum8('int' = 1)", Text),
             ("", Text),
         ];
         for (sql_type, kind) in cases {
-            assert_eq!(ColumnType::for_sql_type(sql_type), kind, "{sql_type}");
+            assert_eq!(ColumnType::for_sql_type(None, sql_type), kind, "{sql_type}");
+        }
+        for (sql_type, kind) in [
+            ("NUMBER", Decimal),
+            ("NUMBER(5,2)", Decimal),
+            ("NUMBER(5)", Integer),
+            ("NUMBER(*,0)", Integer),
+            ("DATE", Text),
+            ("BINARY_DOUBLE", Decimal),
+            ("TIMESTAMP(6)", DateTime),
+            ("VARCHAR2(20 CHAR)", Text),
+        ] {
+            let found = ColumnType::for_sql_type(Some(DriverKind::Oracle), sql_type);
+            assert_eq!(found, kind, "{sql_type}");
         }
     }
 

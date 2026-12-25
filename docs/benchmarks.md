@@ -5,7 +5,7 @@ much memory it holds afterwards. It runs on Windows and needs only Python 3.
 
 ```sh
 cargo build --release -p castordb-ui
-python scripts/benchmark.py --settle 10 --version "0.4.0 + develop" --out docs/benchmarks/castordb.json
+python scripts/benchmark.py --settle 10 --version "0.6.0" --out docs/benchmarks/castordb.json
 python scripts/benchmark_cards.py           # redraws docs/assets/benchmarks.svg
 ```
 
@@ -47,10 +47,11 @@ CastorDB measures its default software renderer (tiny-skia). Run it with
 the GPU. Both renderers use no CPU when idle.
 
 AMD Ryzen 7 5800X, 32 GB RAM, NVIDIA GeForce RTX 5070, Windows 11 Pro, 2026-12-21.
+The CastorDB software renderer was measured again on 2026-12-25 with v0.6.0.
 
 | App | Version | Startup (first / median) | Private memory | Working set | Size on disk |
 | --- | --- | --- | --- | --- | --- |
-| CastorDB, software renderer (default) | 0.4.0 + develop | 0.11 s / 0.11 s | 12 MiB | 31 MiB | 70 MiB |
+| CastorDB, software renderer (default) | 0.6.0 | 0.42 s / 0.12 s | 12 MiB | 30 MiB | 80 MiB |
 | CastorDB, GPU renderer | 0.4.0 + develop `7fc4428` | 1.93 s / 0.76 s | 211 MiB | 168 MiB | 70 MiB |
 | DBeaver | 26.3.0 CE | 4.40 s / 4.44 s | 501 MiB | 641 MiB | 197 MiB |
 | Beekeeper Studio | 6.3.5 | 0.61 s / 0.61 s | 1068 MiB | 1209 MiB | 1193 MiB |

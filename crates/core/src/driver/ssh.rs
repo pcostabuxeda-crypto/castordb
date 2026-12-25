@@ -291,6 +291,18 @@ impl DatabaseDriver for TunneledDriver {
         self.inner.schema().await
     }
 
+    async fn structure(&self, table: &TableRef) -> Result<crate::structure::Structure, DbError> {
+        self.inner.structure(table).await
+    }
+
+    async fn running_queries(&self) -> Result<Vec<crate::activity::Running>, DbError> {
+        self.inner.running_queries().await
+    }
+
+    async fn stop_query(&self, id: &str) -> Result<(), DbError> {
+        self.inner.stop_query(id).await
+    }
+
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
         self.inner.apply_edits(plan).await
     }

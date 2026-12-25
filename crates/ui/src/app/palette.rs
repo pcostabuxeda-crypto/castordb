@@ -202,6 +202,15 @@ impl Palette {
                 Message::Diagram(crate::diagram::Action::Open),
             );
         }
+        if matches!(app.connection, ConnectionState::Connected { kind, .. } if crate::activity::available(kind))
+        {
+            command(
+                "Show active queries",
+                Icon::Clock,
+                "Server",
+                Message::Activity(crate::activity::Action::Open),
+            );
+        }
         let tab = app.tab();
         if !app.home {
             if tab.chart.is_some() {
@@ -225,6 +234,14 @@ impl Palette {
                         Icon::Diagram,
                         "SQL",
                         Message::Plan(crate::plan::Action::Open),
+                    );
+                }
+                if let Some(table) = tab.preview_of.as_ref().filter(|_| connected) {
+                    command(
+                        "Show table structure",
+                        Icon::Columns,
+                        &table.display_name(),
+                        Message::Structure(crate::structure::Action::Open(table.clone())),
                     );
                 }
                 if tab.grid.visible_count() > 0 && !tab.is_busy() {
@@ -303,6 +320,15 @@ impl Palette {
                 },
                 Message::SetSession(!enabled),
             );
+        }
+        for (appearance, title, detail) in [
+            (ui::Appearance::Dark, "Use dark theme", "Appearance"),
+            (ui::Appearance::Light, "Use light theme", "Appearance"),
+            (ui::Appearance::System, "Match system theme", "Light or dark"),
+        ] {
+            if appearance != ui::appearance() {
+                command(title, Icon::Settings, detail, Message::SetTheme(appearance));
+            }
         }
         match app.renderer {
             crate::rendering::Renderer::Software => command(

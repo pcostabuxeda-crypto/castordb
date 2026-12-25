@@ -1,14 +1,14 @@
 //! A drag stays in the widget until release. Moving the pointer schedules a
 //! redraw without rebuilding the workspace, its table list or the SVG export.
 use super::minimap::{self, Map};
+use super::palette;
 use super::{drawing, height, msg, ui, Action, Message, Scene, HEADER, ROW, WIDTH};
 use iced::advanced::graphics::geometry::Renderer as _;
 use iced::advanced::widget::{tree, Tree};
 use iced::advanced::{layout, renderer, Clipboard, Layout, Renderer as _, Shell, Widget};
 use iced::widget::canvas::{Frame, Path, Stroke, Text};
 use iced::{
-    alignment, color, mouse, Color, Event, Fill, Font, Length, Point, Rectangle, Renderer, Size, Theme,
-    Vector,
+    alignment, mouse, Color, Event, Fill, Font, Length, Point, Rectangle, Renderer, Size, Theme, Vector,
 };
 
 const TITLE_SCALE: f32 = 0.25;
@@ -57,7 +57,9 @@ impl Widget<Message, Theme, Renderer> for &Scene {
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
-        layout::atomic(limits, Fill, Fill)
+        let node = layout::atomic(limits, Fill, Fill);
+        self.canvas.set(node.size());
+        node
     }
 
     fn update(
@@ -262,9 +264,9 @@ impl Widget<Message, Theme, Renderer> for &Scene {
                     continue;
                 }
                 let color = match self.selected {
-                    Some(i) if i == a.table || i == b.table => ui::ACCENT,
-                    Some(_) => color!(0x384454),
-                    None => color!(0x739ac5),
+                    Some(i) if i == a.table || i == b.table => ui::ACCENT.get(),
+                    Some(_) => palette::LINK_DIM.get(),
+                    None => palette::LINK.get(),
                 };
                 draw_link(&mut lines, points, color);
             }
@@ -369,13 +371,13 @@ impl Scene {
 }
 
 fn background(frame: &mut Frame) {
-    frame.fill_rectangle(Point::ORIGIN, frame.size(), color!(0x11151d));
+    frame.fill_rectangle(Point::ORIGIN, frame.size(), palette::CANVAS.get());
     for y in (1..frame.height() as usize).step_by(22) {
         for x in (1..frame.width() as usize).step_by(22) {
             frame.fill_rectangle(
                 Point::new(x as f32, y as f32),
                 Size::new(2.0, 2.0),
-                color!(0x2b3341),
+                palette::DOTS.get(),
             );
         }
     }
@@ -399,24 +401,46 @@ impl Scene {
         let dim = self.selected.is_some() && !selected && !self.linked[i];
         let tint = |color: Color| if dim { color.scale_alpha(0.52) } else { color };
         let edge = if selected {
-            ui::ACCENT
+            ui::ACCENT.get()
         } else if self.linked[i] {
-            color!(0x498f90)
+            palette::LINKED.get()
         } else {
-            color!(0x414e62)
+            palette::CARD_EDGE.get()
         };
         let card = Path::rounded_rectangle(Point::ORIGIN, size, 10.0.into());
         frame.with_save(|f| {
             f.translate(Vector::new(2.0, 5.0));
-            f.fill(&card, tint(color!(0x090d14)));
+            f.fill(&card, tint(palette::SHADOW.get()));
         });
-        frame.fill(&card, if dim { color!(0x161b24) } else { color!(0x1b212c) });
+        frame.fill(
+            &card,
+            if dim {
+                palette::CARD_DIM.get()
+            } else {
+                palette::CARD.get()
+            },
+        );
         frame.stroke(&card, Stroke::default().with_width(1.6).with_color(tint(edge)));
         frame.fill_rectangle(
             Point::new(1.0, HEADER),
             Size::new(WIDTH - 2.0, 1.0),
-            tint(color!(0x354254)),
+            tint(palette::RULE.get()),
         );
+        if selected {
+            for &column in &self.marked {
+                let top = HEADER + column as f32 * ROW;
+                frame.fill_rectangle(
+                    Point::new(1.0, top + 1.0),
+                    Size::new(WIDTH - 2.0, ROW - 1.0),
+                    ui::ACCENT.scale_alpha(0.22),
+                );
+                frame.fill_rectangle(
+                    Point::new(1.0, top + 1.0),
+                    Size::new(4.0, ROW - 1.0),
+                    ui::ACCENT.get(),
+                );
+            }
+        }
         if scale < TITLE_SCALE {
             return;
         }
@@ -427,7 +451,7 @@ impl Scene {
             p.move_to(Point::new(17.0, 20.0));
             p.line_to(Point::new(17.0, 28.0));
         });
-        frame.stroke(&icon, Stroke::default().with_color(tint(color!(0x78b8ff))));
+        frame.stroke(&icon, Stroke::default().with_color(tint(palette::GLYPH.get())));
         let mut text = |content: String, x, y, size, color, font, align_x| {
             frame.fill_text(Text {
                 content,
@@ -446,7 +470,7 @@ impl Scene {
             35.0,
             HEADER / 2.0,
             15.0,
-            color!(0xedf4ff),
+            palette::TITLE.get(),
             ui::BOLD,
             Left,
         );
@@ -469,7 +493,11 @@ impl Scene {
                     12.0,
                     y,
                     10.0,
-                    if col.primary_key { ui::ORANGE } else { ui::ACCENT },
+                    if col.primary_key {
+                        ui::ORANGE.get()
+                    } else {
+                        ui::ACCENT.get()
+                    },
                     ui::BOLD,
                     Left,
                 );
@@ -479,7 +507,7 @@ impl Scene {
                 38.0,
                 y,
                 13.0,
-                color!(0xdbe4f3),
+                palette::NAME.get(),
                 Font::DEFAULT,
                 Left,
             );
@@ -488,7 +516,7 @@ impl Scene {
                 255.0,
                 y,
                 11.0,
-                color!(0x9baec8),
+                palette::KIND.get(),
                 Font::DEFAULT,
                 Right,
             );

@@ -5,7 +5,7 @@ use crate::{
 };
 use duckdb::arrow::{
     array::{
-        Array, BinaryArray, BooleanArray, Decimal128Array, Float32Array, Float64Array, Int16Array,
+        Array, AsArray, BinaryArray, BooleanArray, Decimal128Array, Float32Array, Float64Array, Int16Array,
         Int32Array, Int64Array, Int8Array, LargeBinaryArray, StringArray, UInt16Array, UInt32Array,
         UInt64Array, UInt8Array,
     },
@@ -214,6 +214,11 @@ fn cell(
         DataType::Decimal128(_, _) if matches!(logical, Some(LogicalTypeId::UHugeint)) => {
             Value::Text((read!(Decimal128Array) as u128).to_string())
         }
+        DataType::List(_) | DataType::FixedSizeList(..) | DataType::Struct(_) | DataType::Map(..) => {
+            let mut text = String::new();
+            nested(array, row, &mut text)?;
+            Value::Text(text)
+        }
         _ => {
             let mut text = String::new();
             formatter
@@ -223,4 +228,78 @@ fn cell(
             Value::Text(text)
         }
     })
+}
+
+/// Writes a list, struct or map as DuckDB's own text, which it can read back:
+/// `['a,b', NULL]`. Arrow leaves the quotes out, so one text became two.
+fn nested(array: &dyn Array, row: usize, out: &mut String) -> Result<(), DbError> {
+    if matches!(array.data_type(), DataType::Null) || array.is_null(row) {
+        out.push_str("NULL");
+        return Ok(());
+    }
+    let list = match array.data_type() {
+        DataType::List(_) => array.as_list::<i32>().value(row),
+        DataType::FixedSizeList(..) => array.as_fixed_size_list().value(row),
+        DataType::Struct(_) => {
+            let fields = array.as_struct();
+            out.push('{');
+            for (index, (name, column)) in fields.column_names().iter().zip(fields.columns()).enumerate() {
+                out.push_str(if index > 0 { ", " } else { "" });
+                quote(name, out);
+                out.push_str(": ");
+                nested(column, row, out)?;
+            }
+            out.push('}');
+            return Ok(());
+        }
+        DataType::Map(..) => {
+            let entries = array.as_map().value(row);
+            out.push('{');
+            for index in 0..entries.len() {
+                out.push_str(if index > 0 { ", " } else { "" });
+                nested(entries.column(0), index, out)?;
+                out.push('=');
+                nested(entries.column(1), index, out)?;
+            }
+            out.push('}');
+            return Ok(());
+        }
+        DataType::Binary | DataType::LargeBinary => {
+            let bytes = match array.data_type() {
+                DataType::Binary => array.as_binary::<i32>().value(row),
+                _ => array.as_binary::<i64>().value(row),
+            };
+            let text: String = bytes.iter().map(|byte| format!("\\x{byte:02X}")).collect();
+            quote(&text, out);
+            return Ok(());
+        }
+        _ => {
+            let formatter = ArrayFormatter::try_new(array, &FormatOptions::default())
+                .map_err(|e| DbError::Internal(e.to_string()))?;
+            quote(&formatter.value(row).to_string(), out);
+            return Ok(());
+        }
+    };
+    out.push('[');
+    for index in 0..list.len() {
+        out.push_str(if index > 0 { ", " } else { "" });
+        nested(&list, index, out)?;
+    }
+    out.push(']');
+    Ok(())
+}
+
+/// Quotes text that DuckDB would not read back as it is.
+fn quote(text: &str, out: &mut String) {
+    if text.is_empty()
+        || text.eq_ignore_ascii_case("null")
+        || text.trim() != text
+        || text.contains(|c| "[]{}(),:=\"'\\".contains(c))
+    {
+        out.push('\'');
+        out.push_str(&text.replace('\\', "\\\\").replace('\'', "\\'"));
+        out.push('\'');
+    } else {
+        out.push_str(text);
+    }
 }

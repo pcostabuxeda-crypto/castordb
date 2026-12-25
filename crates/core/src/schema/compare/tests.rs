@@ -44,6 +44,20 @@ fn directional_changes_are_stable_across_order_and_sqlite_case() {
         [Kind::Added, Kind::Removed, Kind::Removed, Kind::Added]
     );
     assert_eq!(changes[0].table, "New");
+    // The whole tables do not add their columns; `things` counts once for two columns.
+    let one = Counts {
+        added: 1,
+        removed: 1,
+        changed: 0,
+    };
+    assert_eq!(
+        summarize(&changes),
+        Summary {
+            tables: Counts { changed: 1, ..one },
+            columns: one,
+        }
+    );
+    assert_eq!(summarize(&[]), Summary::default());
     assert_eq!(changes[2].column.as_deref(), Some("color"));
     for (x, y) in changes.iter().zip(diff(&b, &a)) {
         assert_eq!(x.before, y.after);
@@ -58,7 +72,7 @@ fn changes_to_type_nullability_and_key_membership_are_independent() {
             table: table("orders"),
             columns: cols,
         }],
-        links: vec![],
+        ..Schema::default()
     };
     let a = schema(vec![field("id"), field("count"), field("number")]);
     let b = schema(vec![
@@ -96,8 +110,15 @@ fn reference_pairs_are_resolved_by_name_across_snapshots() {
             b.column(table(name), field("id"));
             b.column(table(name), field("region"));
         }
-        b.link(table("orders"), "id".into(), table(target), "id".into());
         b.link(
+            "id".into(),
+            table("orders"),
+            "id".into(),
+            table(target),
+            "id".into(),
+        );
+        b.link(
+            "region".into(),
             table("orders"),
             "region".into(),
             table("customers"),

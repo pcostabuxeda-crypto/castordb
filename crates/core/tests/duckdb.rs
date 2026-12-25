@@ -67,7 +67,7 @@ async fn memory_catalog_plans_and_edits() -> Result<(), DbError> {
     let schema = db.schema().await?;
     assert_eq!(schema.tables.len(), 2);
     assert_eq!(schema.links.len(), 1);
-    Ok(())
+    common::exercise_references(db, Some("main".into()), Some("main".into())).await
 }
 
 #[tokio::test]
@@ -296,5 +296,47 @@ async fn parquet_export_reads_back_in_duckdb() -> Result<(), DbError> {
         rows[1][1..5],
         [Value::Null, Value::Int(7), Value::Null, Value::Bool(false)]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn query_parameters_keep_their_values() -> Result<(), DbError> {
+    common::parameters_keep_values(connect(&config(":memory:")).await?.as_ref()).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn structure_can_be_run_again() -> Result<(), DbError> {
+    let config = ConnectionConfig::DuckDb {
+        path: ":memory:".into(),
+    };
+    let driver = connect(&config).await?;
+    let structure = common::exercise_structure(driver.as_ref(), Some("main".into()), "", None).await?;
+    assert!(!structure.rebuilt);
+    Ok(())
+}
+
+#[tokio::test]
+async fn insert_export_rebuilds_the_table() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    let columns = "(id HUGEINT, \"na\"\"me\" TEXT, score DOUBLE, price DECIMAL(18,3), raw BLOB, day DATE, stamp TIMESTAMP, \
+                   flag BOOLEAN, tags TEXT[], pair STRUCT(a INT, \"b c\" TEXT), who UUID, never DATE, \
+                   pairs MAP(TEXT, TIMESTAMP), deep STRUCT(n DOUBLE[], raw BLOB)[], fixed INT[2])";
+    common::inserts_rebuild_a_table(
+        db.as_ref(),
+        &format!(
+            "CREATE TABLE source {columns}; CREATE TABLE copy {columns};
+             INSERT INTO source VALUES
+               (1, 'O''Neil \\ ☕', 0.1, 12345.678, '\\x00\\xFF'::BLOB, '2026-01-02', '2026-01-02 03:04:05.678901', true,
+                ['a,b', NULL, '', 'null', ' x', 'it''s \\\"', 'plain'], {{'a': 1, 'b c': 'x: y'}},
+                '00000000-0000-0000-0000-000000000001', NULL, MAP {{'k=1': '2026-01-02 03:04:05', 'z': NULL}},
+                [{{'n': [0.1, NULL], 'raw': '\\x00a'::BLOB}}, NULL], [1, 2]),
+               (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+               (170141183460469231731687303715884105727, '', '-inf', -1, ''::BLOB, '1970-01-01', '1970-01-01', false, [],
+                NULL, NULL, NULL, MAP {{}}, [], NULL);"
+        ),
+        TableRef { schema: None, name: "copy".into() },
+    )
+    .await;
     Ok(())
 }

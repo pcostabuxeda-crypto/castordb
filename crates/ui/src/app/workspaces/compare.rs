@@ -1,18 +1,29 @@
 //! Comparing workspaces never changes their active tabs or result cursors.
 use super::{run_io, Action, ConnectionState, Desktop, Id, QueryId, Request, Task};
+use crate::grid::markdown_text;
 use castordb_core::schema::{
-    compare::{compare, Difference, Kind},
+    compare::{compare, summarize, Counts, Difference, Kind},
     Schema,
 };
 use castordb_core::DriverKind;
 use std::fmt;
+use std::io::{self, Write};
 use std::sync::Arc;
 
+pub mod data;
 #[cfg(test)]
 mod tests;
 mod view;
 
 type Report = Arc<[Difference]>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Export {
+    Json,
+    Markdown,
+    /// Markdown with only the differences that match the filters.
+    Filtered,
+}
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -25,8 +36,15 @@ pub enum Command {
     Filter(Option<Kind>),
     Search(String),
     More,
-    Export,
+    Export(Export),
     Saved(QueryId, Result<Option<String>, String>),
+    Data(data::Event),
+}
+
+impl Command {
+    pub fn tick() -> Self {
+        Self::Data(data::Event::Tick)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +71,8 @@ pub(super) struct Comparison {
     pair: [Source; 2],
     request: QueryId,
     state: State,
+    schemas: Option<[Arc<Schema>; 2]>,
+    data: data::Data,
     search: String,
     filter: Option<Kind>,
     limit: usize,
@@ -144,7 +164,22 @@ impl Desktop {
                     }
                     _ => {}
                 }
+                let data = self.comparison.take().map(|c| {
+                    let swapped = pair[0] == c.pair[1] && pair[1] == c.pair[0];
+                    c.data.carry(swapped)
+                });
                 self.request_comparison(pair);
+                if let Some((c, data)) = self.comparison.as_mut().zip(data) {
+                    c.data = data;
+                }
+            }
+            Command::Data(event) => {
+                let engine = |source: &Source| {
+                    let found = self.workspaces.iter().find(|w| w.id == source.id)?;
+                    Some((found.app.engine.clone()?, source.kind))
+                };
+                let sources = engine(&c.pair[0]).zip(engine(&c.pair[1])).map(<[_; 2]>::from);
+                return c.data_action(event, sources);
             }
             Command::Computed(id, result) if id == c.request && matches!(c.state, State::Computing) => {
                 c.state = match result {
@@ -161,14 +196,20 @@ impl Desktop {
                 c.limit = PAGE;
             }
             Command::More => c.limit += PAGE,
-            Command::Export if !c.saving => {
+            Command::Export(export) if !c.saving => {
                 if let State::Ready(report) = &c.state {
                     let request = c.request;
+                    let saved = move |result| Action::Compare(Command::Saved(request, result));
+                    let task = if export == Export::Json {
+                        let (pair, report) = (c.pair.clone(), report.clone());
+                        Task::perform(save(export, move |out| write_report(out, &pair, &report)), saved)
+                    } else {
+                        let text = c.markdown(report, export == Export::Filtered);
+                        Task::perform(save(export, move |out| out.write_all(text.as_bytes())), saved)
+                    };
                     c.saving = true;
                     c.notice = None;
-                    return Task::perform(save(c.pair.clone(), report.clone()), move |result| {
-                        Action::Compare(Command::Saved(request, result))
-                    });
+                    return task;
                 }
             }
             Command::Saved(id, result) if id == c.request => {
@@ -191,6 +232,8 @@ impl Comparison {
             pair,
             request,
             state: State::Loading([None, None]),
+            schemas: None,
+            data: data::Data::default(),
             search: String::new(),
             filter: None,
             limit: PAGE,
@@ -229,6 +272,9 @@ impl Comparison {
             return Some(Task::none());
         };
         let (a, b) = (a.clone(), b.clone());
+        let schemas = [a.clone(), b.clone()];
+        self.data.match_columns(&schemas);
+        self.schemas = Some(schemas);
         let [left, right] = self.pair.each_ref().map(|s| s.kind);
         let token = self.request;
         self.state = State::Computing;
@@ -236,6 +282,78 @@ impl Comparison {
             run_io(move || Ok(Arc::from(compare((&a, left), (&b, right))))),
             move |result| Action::Compare(Command::Computed(token, result)),
         ))
+    }
+
+    /// Rows are being compared, so the count on screen moves.
+    pub(super) fn running(&self) -> bool {
+        self.data.running()
+    }
+
+    fn is_filtered(&self) -> bool {
+        self.filter.is_some() || !self.search.trim().is_empty()
+    }
+
+    /// `filtered` keeps only the differences that match the filters, on every page.
+    fn markdown(&self, report: &[Difference], filtered: bool) -> String {
+        let included: Vec<_> = if filtered {
+            self.matches(report).collect()
+        } else {
+            report.iter().collect()
+        };
+        let source = |s: &Source| {
+            let name = database(s).map_or("Unknown database".into(), markdown_text);
+            format!("{name} ({}, workspace {})", s.kind, s.id)
+        };
+        let mut scope = if filtered {
+            format!("{} of {} differences", included.len(), report.len())
+        } else {
+            format!("all differences ({})", report.len())
+        };
+        if filtered {
+            if let Some(kind) = self.filter {
+                scope.push_str(&format!(", change: {}", label(kind)));
+            }
+            if !self.search.trim().is_empty() {
+                scope.push_str(&format!(", search: {}", markdown_text(self.search.trim())));
+            }
+        }
+        let summary = summarize(included.iter().copied());
+        let counts = |c: Counts| format!("{} | {} | {}", c.added, c.removed, c.changed);
+        let mut out = format!(
+            "# Schema comparison\n\n\
+             - **Baseline:** {}\n\
+             - **Target:** {}\n\
+             - **Included:** {scope}\n\n\
+             ## Summary\n\n\
+             | | Added | Removed | Changed |\n\
+             | --- | ---: | ---: | ---: |\n\
+             | Tables | {} |\n\
+             | Columns | {} |\n\n\
+             A changed table has column differences. Columns inside added or removed tables are not counted.\n\n\
+             ## Differences\n\n",
+            source(&self.pair[0]),
+            source(&self.pair[1]),
+            counts(summary.tables),
+            counts(summary.columns),
+        );
+        if included.is_empty() {
+            out.push_str("No differences.\n");
+            return out;
+        }
+        out.push_str("| Change | Table | Column | Baseline | Target |\n| --- | --- | --- | --- | --- |\n");
+        let cell =
+            |value: &Option<String>, missing: &str| value.as_deref().map_or(missing.into(), markdown_text);
+        for d in included {
+            out.push_str(&format!(
+                "| {} | {} | {} | {} | {} |\n",
+                label(d.kind()),
+                markdown_text(&d.table),
+                cell(&d.column, "*Entire table*"),
+                cell(&d.before, "—"),
+                cell(&d.after, "—"),
+            ));
+        }
+        out
     }
 }
 
@@ -247,22 +365,21 @@ fn label(kind: Kind) -> &'static str {
     }
 }
 
-fn write_report(
-    writer: impl std::io::Write,
-    pair: &[Source; 2],
-    report: &[Difference],
-) -> std::io::Result<()> {
+/// Keeps the account and server address out of shared reports.
+fn database(s: &Source) -> Option<&str> {
+    match s.kind {
+        DriverKind::Postgres
+        | DriverKind::MySql
+        | DriverKind::SqlServer
+        | DriverKind::ClickHouse
+        | DriverKind::Oracle => s.label.rsplit_once('/').map(|(_, database)| database),
+        DriverKind::Sqlite | DriverKind::DuckDb | DriverKind::LibSql => Some(s.label.as_str()),
+    }
+}
+
+fn write_report(writer: impl Write, pair: &[Source; 2], report: &[Difference]) -> io::Result<()> {
     use serde_json::json;
-    let source = |s: &Source| {
-        // Keep the PostgreSQL account and server address out of shared reports.
-        let database = match s.kind {
-            DriverKind::Postgres | DriverKind::MySql | DriverKind::SqlServer => {
-                s.label.rsplit_once('/').map(|(_, database)| database)
-            }
-            DriverKind::Sqlite | DriverKind::DuckDb => Some(s.label.as_str()),
-        };
-        json!({"workspace":s.id,"database":database,"engine":s.kind.to_string()})
-    };
+    let source = |s: &Source| json!({"workspace":s.id,"database":database(s),"engine":s.kind.to_string()});
     let differences = report
         .iter()
         .map(|d| {
@@ -281,11 +398,34 @@ fn write_report(
     Ok(())
 }
 
-async fn save(pair: [Source; 2], report: Report) -> Result<Option<String>, String> {
+async fn save(
+    export: Export,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
+) -> Result<Option<String>, String> {
+    let (title, name, format, extension) = match export {
+        Export::Json => (
+            "Export all schema differences",
+            "schema-comparison.json",
+            "JSON",
+            "json",
+        ),
+        Export::Markdown => (
+            "Export all schema differences",
+            "schema-comparison.md",
+            "Markdown",
+            "md",
+        ),
+        Export::Filtered => (
+            "Export filtered schema differences",
+            "schema-comparison-filtered.md",
+            "Markdown",
+            "md",
+        ),
+    };
     let Some(file) = rfd::AsyncFileDialog::new()
-        .set_title("Export all schema differences")
-        .set_file_name("schema-comparison.json")
-        .add_filter("JSON", &["json"])
+        .set_title(title)
+        .set_file_name(name)
+        .add_filter(format, &[extension])
         .save_file()
         .await
     else {
@@ -293,9 +433,8 @@ async fn save(pair: [Source; 2], report: Report) -> Result<Option<String>, Strin
     };
     let path = file.path().to_owned();
     run_io(move || {
-        use std::io::Write;
-        let mut out = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        write_report(&mut out, &pair, &report)?;
+        let mut out = io::BufWriter::new(std::fs::File::create(&path)?);
+        write(&mut out)?;
         out.flush()?;
         Ok(Some(path.display().to_string()))
     })
