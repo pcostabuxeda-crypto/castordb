@@ -134,3 +134,61 @@ fn stale_results_and_hidden_shortcuts_do_not_touch_workspaces() {
     let _ = d.update(Action::Scoped(1, Message::Engine(Event::Disconnected)));
     assert!(d.comparison.is_none());
 }
+
+#[test]
+fn rows_match_by_the_primary_key_and_late_results_are_dropped() {
+    use castordb_core::schema::Entity;
+    use castordb_core::{ColumnInfo, TableRef};
+    use data::{Choice, Event as Rows};
+    let schema = |table: &str, columns: &[&str]| {
+        Arc::new(Schema {
+            tables: vec![Entity {
+                table: TableRef {
+                    schema: None,
+                    name: table.into(),
+                },
+                columns: columns
+                    .iter()
+                    .map(|name| ColumnInfo {
+                        name: (*name).into(),
+                        data_type: String::new(),
+                        nullable: true,
+                        primary_key: name.eq_ignore_ascii_case("id"),
+                    })
+                    .collect(),
+            }],
+            ..Schema::default()
+        })
+    };
+    let schemas = [
+        schema("orders", &["id", "total", "old"]),
+        schema("Orders", &["new", "Total", "ID"]),
+    ];
+    let mut c = Comparison::new([source(1), source(2)], 12);
+    let _ = c.receive(1, 12, Ok(schemas[0].clone()));
+    let _ = c.receive(2, 13, Ok(schemas[1].clone()));
+    let orders = Choice(schemas[0].tables[0].table.clone());
+    let _ = c.data_action(Rows::Table(0, orders), None);
+    // The table with the same name is chosen too, and the columns pair by name.
+    assert_eq!(c.data.pairs(), [([0, 2], true), ([1, 1], false)]);
+
+    let (a, _a) = tokio::runtime::Runtime::new()
+        .map(|runtime| runtime.block_on(async { castordb_core::engine::spawn(1) }))
+        .unwrap();
+    let sources = || Some([(a.clone(), DriverKind::Sqlite), (a.clone(), DriverKind::Sqlite)]);
+    let done = |run| Rows::Done(run, Ok(Arc::default()));
+    let _ = c.data_action(Rows::Run, sources());
+    assert!(c.running());
+    let _ = c.data_action(Rows::Stop, None);
+    let _ = c.data_action(done(1), None);
+    let _ = c.data_action(Rows::Run, sources());
+    let _ = c.data_action(done(1), None);
+    assert!(c.running());
+    let _ = c.data_action(done(2), None);
+    assert!(!c.running());
+
+    // Swapping keeps the tables and starts again without a result.
+    let mut data = c.data.carry(true);
+    data.match_columns(&[schemas[1].clone(), schemas[0].clone()]);
+    assert_eq!(data.pairs(), [([1, 1], false), ([2, 0], true)]);
+}

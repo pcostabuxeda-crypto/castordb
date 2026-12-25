@@ -769,3 +769,10 @@ async fn a_running_query_is_listed_and_stopped() {
     let refused = castordb_core::activity::stop(reader.as_ref(), &query).await;
     assert!(matches!(refused, Err(DbError::Edit(_))), "{refused:?}");
 }
+
+#[tokio::test]
+async fn rows_match_another_engine() {
+    let config = PostgresConfig::from_url(&require_pg!()).expect("url");
+    let types = ["BOOLEAN", "NUMERIC", "TIMESTAMP", "DATE", "UUID", "FLOAT8"];
+    common::rows_match_another_engine(ConnectionConfig::Postgres(config), Some("public"), types, "").await;
+}

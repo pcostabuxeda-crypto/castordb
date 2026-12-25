@@ -3,7 +3,7 @@ use super::*;
 use iced::futures::StreamExt;
 use iced::widget::column;
 
-mod compare;
+pub(super) mod compare;
 mod session;
 pub(super) use compare::Command;
 
@@ -126,6 +126,12 @@ impl Desktop {
             self.current().app.subscription().map(Action::Current),
             self.session.subscription(),
             iced::system::theme_changes().map(Action::System),
+            if self.comparison.as_ref().is_some_and(|c| c.running()) {
+                iced::time::every(std::time::Duration::from_millis(250))
+                    .map(|_| Action::Compare(Command::tick()))
+            } else {
+                Subscription::none()
+            },
         ]))
     }
 
@@ -368,12 +374,9 @@ impl Desktop {
         .padding([6, 10])
         .on_press_maybe(enabled.then_some(Action::New));
         let compare = button(
-            row![
-                Icon::Columns.draw(15.0, ui::SOFT),
-                text("Compare schemas").size(13)
-            ]
-            .spacing(6)
-            .align_y(iced::Center),
+            row![Icon::Columns.draw(15.0, ui::SOFT), text("Compare").size(13)]
+                .spacing(6)
+                .align_y(iced::Center),
         )
         .style(ui::secondary)
         .padding([6, 10])

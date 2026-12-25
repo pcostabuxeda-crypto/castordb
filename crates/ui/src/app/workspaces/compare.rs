@@ -10,6 +10,7 @@ use std::fmt;
 use std::io::{self, Write};
 use std::sync::Arc;
 
+pub mod data;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -37,6 +38,13 @@ pub enum Command {
     More,
     Export(Export),
     Saved(QueryId, Result<Option<String>, String>),
+    Data(data::Event),
+}
+
+impl Command {
+    pub fn tick() -> Self {
+        Self::Data(data::Event::Tick)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +71,8 @@ pub(super) struct Comparison {
     pair: [Source; 2],
     request: QueryId,
     state: State,
+    schemas: Option<[Arc<Schema>; 2]>,
+    data: data::Data,
     search: String,
     filter: Option<Kind>,
     limit: usize,
@@ -154,7 +164,22 @@ impl Desktop {
                     }
                     _ => {}
                 }
+                let data = self.comparison.take().map(|c| {
+                    let swapped = pair[0] == c.pair[1] && pair[1] == c.pair[0];
+                    c.data.carry(swapped)
+                });
                 self.request_comparison(pair);
+                if let Some((c, data)) = self.comparison.as_mut().zip(data) {
+                    c.data = data;
+                }
+            }
+            Command::Data(event) => {
+                let engine = |source: &Source| {
+                    let found = self.workspaces.iter().find(|w| w.id == source.id)?;
+                    Some((found.app.engine.clone()?, source.kind))
+                };
+                let sources = engine(&c.pair[0]).zip(engine(&c.pair[1])).map(<[_; 2]>::from);
+                return c.data_action(event, sources);
             }
             Command::Computed(id, result) if id == c.request && matches!(c.state, State::Computing) => {
                 c.state = match result {
@@ -207,6 +232,8 @@ impl Comparison {
             pair,
             request,
             state: State::Loading([None, None]),
+            schemas: None,
+            data: data::Data::default(),
             search: String::new(),
             filter: None,
             limit: PAGE,
@@ -245,6 +272,9 @@ impl Comparison {
             return Some(Task::none());
         };
         let (a, b) = (a.clone(), b.clone());
+        let schemas = [a.clone(), b.clone()];
+        self.data.match_columns(&schemas);
+        self.schemas = Some(schemas);
         let [left, right] = self.pair.each_ref().map(|s| s.kind);
         let token = self.request;
         self.state = State::Computing;
@@ -252,6 +282,11 @@ impl Comparison {
             run_io(move || Ok(Arc::from(compare((&a, left), (&b, right))))),
             move |result| Action::Compare(Command::Computed(token, result)),
         ))
+    }
+
+    /// Rows are being compared, so the count on screen moves.
+    pub(super) fn running(&self) -> bool {
+        self.data.running()
     }
 
     fn is_filtered(&self) -> bool {

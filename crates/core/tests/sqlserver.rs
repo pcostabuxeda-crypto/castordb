@@ -604,3 +604,17 @@ async fn a_running_query_is_listed_and_stopped() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn rows_match_another_engine() {
+    let config = SqlServerConfig::from_url(&require_mssql!()).expect("url");
+    let types = [
+        "BIT",
+        "DECIMAL(9, 2)",
+        "DATETIME2",
+        "DATE",
+        "UNIQUEIDENTIFIER",
+        "FLOAT",
+    ];
+    common::rows_match_another_engine(ConnectionConfig::SqlServer(config), Some("dbo"), types, "").await;
+}

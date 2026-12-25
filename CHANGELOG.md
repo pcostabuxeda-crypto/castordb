@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Compare the rows of two tables from different connections, even in different
+  engines. Choose **Compare**, then **Rows**, to count the equal, added, removed and
+  changed rows and see the old and new values. The **Compare schemas** button is now
+  called **Compare**.
+- The core API adds the `diff` module and `Request::Stream`.
 - See the **Active queries** of a PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse
   or Oracle server: user, program, time, SQL and what blocks each one. **Stop** cancels one after
   asking. Read-only connections cannot stop queries.

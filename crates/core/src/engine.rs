@@ -49,6 +49,13 @@ pub enum Request {
     LoadSchema {
         id: QueryId,
     },
+    /// Runs `sql` and sends its pages of rows to `pages` instead of the
+    /// events, for work that does not belong to a tab. Closing `pages`
+    /// cancels the query.
+    Stream {
+        sql: String,
+        pages: mpsc::Sender<Result<Vec<Row>, DbError>>,
+    },
     /// Reports the queries running on the server with [`Event::QueriesListed`].
     ListQueries {
         id: QueryId,
@@ -249,6 +256,9 @@ pub fn spawn(page_size: usize) -> (EngineHandle, mpsc::UnboundedReceiver<Event>)
     (EngineHandle { requests: request_tx }, event_rx)
 }
 
+/// Rows per page of [`Request::Stream`].
+const STREAM_ROWS: usize = 1_000;
+
 type SharedCursor = Arc<Mutex<QueryCursor>>;
 
 struct ActiveQuery {
@@ -345,6 +355,30 @@ impl Engine {
                         id,
                         result: result.map_err(|error| error.to_string()),
                     });
+                });
+            }
+            Request::Stream { sql, pages } => {
+                let driver = self.driver.clone();
+                tokio::spawn(async move {
+                    let Some(driver) = driver else {
+                        let _ = pages.send(Err(DbError::NotConnected)).await;
+                        return;
+                    };
+                    // Dropping the cursor cancels the query.
+                    let mut cursor = driver.execute(sql, QueryOptions::new(STREAM_ROWS));
+                    loop {
+                        let page = tokio::select! {
+                            _ = pages.closed() => return,
+                            page = cursor.next_page() => page,
+                        };
+                        let Some(page) = page.transpose() else {
+                            return;
+                        };
+                        let failed = page.is_err();
+                        if pages.send(page.map(|page| page.rows)).await.is_err() || failed {
+                            return;
+                        }
+                    }
                 });
             }
             Request::ListQueries { id } => {

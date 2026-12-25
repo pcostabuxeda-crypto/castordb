@@ -773,3 +773,19 @@ async fn a_running_query_is_listed_and_stopped() -> Result<(), DbError> {
     .await;
     Ok(())
 }
+
+#[tokio::test]
+async fn rows_match_another_engine() -> Result<(), DbError> {
+    let url = require_oracle!();
+    schema(&url, "CASTOR_DIFF").await?;
+    let types = [
+        "NUMBER(1)",
+        "NUMBER(9, 2)",
+        "TIMESTAMP",
+        "DATE",
+        "CHAR(36)",
+        "BINARY_DOUBLE",
+    ];
+    common::rows_match_another_engine(user(&url, "CASTOR_DIFF"), Some("CASTOR_DIFF"), types, "").await;
+    Ok(())
+}

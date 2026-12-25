@@ -484,3 +484,17 @@ async fn a_running_query_is_listed_and_stopped() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn rows_match_another_engine() {
+    let config = MySqlConfig::from_url(&require_mysql!()).expect("url");
+    let types = [
+        "BOOLEAN",
+        "DECIMAL(9, 2)",
+        "DATETIME(6)",
+        "DATE",
+        "CHAR(36)",
+        "DOUBLE",
+    ];
+    common::rows_match_another_engine(ConnectionConfig::MySql(config), None, types, "").await;
+}

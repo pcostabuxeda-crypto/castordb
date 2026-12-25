@@ -601,3 +601,116 @@ pub async fn a_running_query_is_listed_and_stopped(driver: &dyn DatabaseDriver, 
         Err(DbError::Finished)
     ));
 }
+
+/// Compares the rows of `castor_diff`, which `setup` creates on the server,
+/// with a DuckDB table that holds the same values except for four rows.
+/// `types` are the server's types for a boolean, a decimal, a timestamp, a
+/// date, a UUID and a double.
+#[allow(dead_code)] // SQLite and DuckDB compare their own files.
+pub async fn rows_match_another_engine(
+    config: castordb_core::ConnectionConfig,
+    schema: Option<&str>,
+    types: [&str; 6],
+    suffix: &str,
+) {
+    use castordb_core::engine::{self, EngineHandle, Event, Request};
+    use castordb_core::{diff, ConnectionConfig};
+    use std::sync::atomic::AtomicU64;
+
+    async fn side(config: ConnectionConfig, table: TableRef, setup: String) -> diff::Side {
+        let kind = config.kind();
+        let (engine, mut events) = engine::spawn(100);
+        engine.send(Request::Connect(config)).expect("engine");
+        loop {
+            match events.recv().await.expect("event") {
+                Event::Connected { .. } => break,
+                Event::ConnectFailed(error) => panic!("{error}"),
+                _ => {}
+            }
+        }
+        async fn run(engine: &EngineHandle, sql: String) {
+            let (pages, mut rows) = tokio::sync::mpsc::channel(1);
+            let request = Request::Stream {
+                sql: sql.clone(),
+                pages,
+            };
+            engine.send(request).expect("engine");
+            while let Some(page) = rows.recv().await {
+                page.unwrap_or_else(|error| panic!("{error}\n{sql}"));
+            }
+        }
+        for statement in setup.split(";;") {
+            run(&engine, statement.into()).await;
+        }
+        engine.send(Request::LoadColumns(table.clone())).expect("engine");
+        let columns = loop {
+            if let Event::Columns { columns, .. } = events.recv().await.expect("event") {
+                break columns;
+            }
+        };
+        diff::Side {
+            engine,
+            kind,
+            table,
+            columns,
+        }
+    }
+    let setup = |name: &str, types: [&str; 6], suffix: &str, rows: &str| {
+        let [flag, price, at, day, who, score] = types;
+        format!(
+            "DROP TABLE IF EXISTS {name};;
+             CREATE TABLE {name} (id INT NOT NULL PRIMARY KEY, name VARCHAR(40) NULL, flag {flag}, price {price}, \
+               happened {at}, day {day}, who {who}, score {score}) {suffix};;
+             INSERT INTO {name} VALUES {rows}"
+        )
+    };
+    let row = |id: u32, name: &str, price: &str| {
+        format!(
+            "({id}, '{name}', '{}', {price}, '2026-01-02 03:04:05.250', '2026-01-02', \
+             '0a000000-0000-0000-0000-00000000000b', 0.1)",
+            id % 2
+        )
+    };
+    let nulls = "(6, NULL, NULL, NULL, NULL, NULL, NULL, NULL)".to_owned();
+    // Not empty text, which Oracle turns into NULL.
+    let common = [row(1, "O''Neil", "1.50"), row(2, " ", "-7"), nulls];
+    let rows = |extra: [String; 3]| [common.as_slice(), &extra].concat().join(", ");
+
+    let table = TableRef {
+        schema: schema.map(Into::into),
+        name: "castor_diff".into(),
+    };
+    let name = table.sql_name_for(config.kind());
+    let theirs = [row(3, "old", "2"), row(4, "same", "3"), row(5, "gone", "1")];
+    let ours = [row(3, "new", "2"), row(4, "same", "3.01"), row(7, "added", "1")];
+    let sides = [
+        side(config, table, setup(&name, types, suffix, &rows(theirs))).await,
+        side(
+            ConnectionConfig::DuckDb {
+                path: ":memory:".into(),
+            },
+            TableRef {
+                schema: None,
+                name: "castor_diff".into(),
+            },
+            setup(
+                "castor_diff",
+                ["BOOLEAN", "DECIMAL(18, 6)", "TIMESTAMP", "DATE", "UUID", "DOUBLE"],
+                "",
+                &rows(ours),
+            ),
+        )
+        .await,
+    ];
+    let report = diff::compare(&sides, &[0], &AtomicU64::new(0))
+        .await
+        .expect("compare");
+    assert_eq!(
+        (report.equal, report.changed, report.only),
+        (3, 2, [1, 1]),
+        "{report:#?}"
+    );
+    let mut changed: Vec<_> = report.differences.iter().map(|d| d.changed.clone()).collect();
+    changed.sort();
+    assert_eq!(changed, [vec![], vec![], vec![1], vec![3]], "{report:#?}");
+}
