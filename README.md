@@ -540,6 +540,8 @@ encrypts the connection but does not verify the certificate.
 
 CastorDB is tested with Oracle Database 23.26 Free.
 
+![A PL/SQL function and a query that uses it in an Oracle schema](docs/assets/workspace-oracle.png)
+
 ### SSH tunnels
 
 For a database that only accepts connections from inside its network, open **SSH Tunnel** below

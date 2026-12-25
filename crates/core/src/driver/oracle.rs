@@ -615,24 +615,24 @@ fn decode(row: &oracledb::Row, index: usize, column: &Metadata) -> Result<Value,
             row.get::<Option<$type>>(index)?.map_or(Value::Null, $value)
         };
     }
-    Ok(if is(&[&db::DB_TYPE_NUMBER]) {
+    Ok(if is(&[db::DB_TYPE_NUMBER]) {
         read!(String, |digits| match digits.parse() {
             Ok(integer) => Value::Int(integer),
             Err(_) => Value::Text(digits),
         })
-    } else if is(&[&db::DB_TYPE_BINARY_DOUBLE]) {
+    } else if is(&[db::DB_TYPE_BINARY_DOUBLE]) {
         read!(f64, Value::Float)
-    } else if is(&[&db::DB_TYPE_BINARY_FLOAT]) {
+    } else if is(&[db::DB_TYPE_BINARY_FLOAT]) {
         read!(f32, |v| Value::Float(v.into()))
-    } else if is(&[&db::DB_TYPE_BOOLEAN]) {
+    } else if is(&[db::DB_TYPE_BOOLEAN]) {
         read!(bool, Value::Bool)
-    } else if is(&[&db::DB_TYPE_RAW, &db::DB_TYPE_LONG_RAW, &db::DB_TYPE_BLOB]) {
+    } else if is(&[db::DB_TYPE_RAW, db::DB_TYPE_LONG_RAW, db::DB_TYPE_BLOB]) {
         read!(Vec<u8>, Value::Bytes)
-    } else if is(&[&db::DB_TYPE_DATE, &db::DB_TYPE_TIMESTAMP]) {
+    } else if is(&[db::DB_TYPE_DATE, db::DB_TYPE_TIMESTAMP]) {
         read!(db::OracleTimestamp, |v| Value::Text(moment(&v)))
-    } else if is(&[&db::DB_TYPE_TIMESTAMP_TZ, &db::DB_TYPE_TIMESTAMP_LTZ]) {
+    } else if is(&[db::DB_TYPE_TIMESTAMP_TZ, db::DB_TYPE_TIMESTAMP_LTZ]) {
         read!(db::OracleTimestamp, |v| Value::Text(moment(&v) + " +00:00"))
-    } else if is(&[&db::DB_TYPE_INTERVAL_DS]) {
+    } else if is(&[db::DB_TYPE_INTERVAL_DS]) {
         read!(db::OracleIntervalDS, |v| {
             let negative = v.days() < 0 || v.hours() < 0 || v.minutes() < 0 || v.seconds() < 0;
             Value::Text(format!(
@@ -645,7 +645,7 @@ fn decode(row: &oracledb::Row, index: usize, column: &Metadata) -> Result<Value,
                 fraction(v.nanoseconds().unsigned_abs())
             ))
         })
-    } else if is(&[&db::DB_TYPE_INTERVAL_YM]) {
+    } else if is(&[db::DB_TYPE_INTERVAL_YM]) {
         read!(db::OracleIntervalYM, |v| {
             let sign = if v.years() < 0 || v.months() < 0 { "-" } else { "" };
             Value::Text(format!(
@@ -654,11 +654,11 @@ fn decode(row: &oracledb::Row, index: usize, column: &Metadata) -> Result<Value,
                 v.months().unsigned_abs()
             ))
         })
-    } else if is(&[&db::DB_TYPE_JSON]) {
+    } else if is(&[db::DB_TYPE_JSON]) {
         read!(JsonValue, |v| Value::Text(json(&v)))
-    } else if is(&[&db::DB_TYPE_VECTOR]) {
+    } else if is(&[db::DB_TYPE_VECTOR]) {
         read!(db::Vector, |v| Value::Text(vector(&v)))
-    } else if is(&[&db::DB_TYPE_OBJECT]) {
+    } else if is(&[db::DB_TYPE_OBJECT]) {
         read!(db::DbObject, |_| Value::Text(format!("({})", column.data_type())))
     } else {
         read!(String, Value::Text)
