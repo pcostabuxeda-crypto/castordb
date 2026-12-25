@@ -352,6 +352,28 @@
     </figure>
 
     <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-active-queries.png" width="1920" height="1230" loading="lazy"
+           alt="示例 PostgreSQL 服务器上正在运行的查询，其中一个被另一个阻塞"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">活动查询 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">查看 PostgreSQL、MySQL、MariaDB、SQL Server 或 ClickHouse 服务器正在运行什么：每个查询由谁发出、来自哪个程序、已运行多久以及被什么阻塞。</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><strong>Stop</strong> 会在确认后取消一个查询。只读连接只能查看，不能停止。</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-compare-rows.png" width="1920" height="1230" loading="lazy"
+           alt="两个示例商店之间已更改、已删除和新增的产品"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">比较行数据 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">在两个连接中各选一个表，找出缺少、多出或已更改的行，并显示每处更改的旧值和新值。两个表可以位于不同的数据库引擎中。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">行按主键或你选择的列配对。不会向任何一个数据库写入内容。</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="/assets/workspace-charts.png" width="1920" height="1230" loading="lazy"
            alt="示例数据库中按类别统计的库存数量"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
@@ -408,6 +430,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
         <h3 class="mt-4 font-semibold">凭据保存在系统密钥库中</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">保存的密码会存入 Windows 凭据管理器、macOS 钥匙串或 Linux 上的 Secret Service，绝不会写入连接文件。</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 选择 <strong>verify-full</strong>，可拒绝证书已过期、主机名不符或颁发机构未知的服务器。如有需要，可添加你自己的 CA 文件。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -425,6 +448,7 @@
         <h3 class="mt-4 font-semibold">流式导出</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80"><strong>Export</strong> 将剩余的页以 CSV、JSON 或 JSON Lines 格式流式写入磁盘。复制的行会以制表符分隔的形式粘贴到电子表格中。</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">导出 Excel 工作簿，带有冻结且可筛选的表头，超过一百万行时自动新建工作表；还可导出带类型的 Parquet 文件。可随时取消导出，原有文件保持不变。</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 将行复制为 <code>INSERT</code> 语句，或将整个结果导出为 <code>.sql</code> 文件，适用于你选择的引擎，也可以是另一种引擎。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
