@@ -855,7 +855,7 @@ checksum = "37b2a672a2cb129a2e41c10b1224bb368f9f37a2b16b612598138befd7b37eb5"
 
 [[package]]
 name = "castordb-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -889,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "castordb-ui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "castordb-core",
  "directories",

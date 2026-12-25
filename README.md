@@ -25,26 +25,24 @@
   &nbsp;
   <a href="https://castordb.dev">castordb.dev</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.5.0">v0.5.0 release notes</a>
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.6.0">v0.6.0 release notes</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">MIT license</a>
 </p>
 
 ## Download
 
-**CastorDB v0.5.0** is an early desktop release. Try the sample database first. SQL runs
+**CastorDB v0.6.0** is an early desktop release. Try the sample database first. SQL runs
 against the connected database and can change or delete data.
 
 | Download | Start CastorDB |
 | --- | --- |
-| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
-| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
-| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
+| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
+| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
+| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
-On Windows, if the app reports a missing `MSVCP140.dll` or `VCRUNTIME140.dll`, install the
-[Microsoft Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe).
 On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/SHA256SUMS).
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
 See the [code signing policy](CODE_SIGNING.md).
@@ -117,9 +115,9 @@ memory on the same machine.
 | --- | --- | --- | --- | --- | --- |
 | License | MIT, open source | Apache 2.0, open source | Community Edition GPLv3, paid editions | Proprietary, limited free tier | Proprietary, free for non-commercial use |
 | Built with | Rust, Iced | Java, Eclipse | Electron | Native | Java, IntelliJ Platform |
-| Startup | 0.11 s¹ | 4.44 s | 0.61 s | Not measured | Not measured |
+| Startup | 0.12 s¹ | 4.44 s | 0.61 s | Not measured | Not measured |
 | Private memory | 12 MiB¹ | 501 MiB | 1,068 MiB | Not measured | Not measured |
-| Size on disk | 76 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
+| Size on disk | 80 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
 | Linux | Yes | Yes | Yes | Yes | Yes |
 
 Measured as in the cards above with DBeaver 26.3.0 CE and Beekeeper Studio 6.3.5. TablePlus
@@ -133,11 +131,10 @@ median startup time of 0.76 s and used 211 MiB of private memory.
 ## Features
 
 - **Connect.** Drop a SQLite or DuckDB file onto the window or use the file picker. For PostgreSQL,
-  MySQL, MariaDB or SQL Server, paste a URL or enter the host, port, database, user, password and SSL mode.
+  MySQL, MariaDB, SQL Server, [ClickHouse](#clickhouse), [Oracle Database](#oracle-database) and
+  [Turso or libSQL](#turso-and-libsql), paste a URL or enter the host, port, database, user, password and SSL mode.
   SQL Server connections use a SQL Server login; Windows authentication and named
   instances (`host\instance`) are not supported, so give the instance's port.
-  The next release also connects to [ClickHouse](#clickhouse), [Oracle Database](#oracle-database)
-  and [Turso or libSQL](#turso-and-libsql).
 - **[Query files with DuckDB](docs/assets/workspace-duckdb.png)**. Choose **Start DuckDB in memory** on Home.
   Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
   You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
@@ -164,13 +161,13 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   takes too long or blocks others.
 - **[Check the server's certificate](#encryption-and-certificates)**. Refuse a server that is not
   the one you asked for, with the system's certificates or your own CA.
-- **[Connect through SSH](#ssh-tunnels)**. Reach PostgreSQL, MySQL, MariaDB or SQL Server behind
-  a bastion host with a password or a private key.
+- **[Connect through SSH](#ssh-tunnels)**. Reach a database server behind a bastion
+  host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
 - **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
   triggers and SQL definition.
-- **[Compare rows](#compare-rows)**. In the next release, find the rows that are missing, extra or
+- **[Compare rows](#compare-rows)**. Find the rows that are missing, extra or
   changed between two tables, even in different engines.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
@@ -190,7 +187,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   - **Parquet** gives each column one type (integer, float, boolean, text or binary) from the first rows
     that have values, compressed with Snappy. Dates and decimals stay text, as in the grid. A column
     that changes type later stops the export with a message: export it as CSV or JSON instead.
-  - **INSERT**, in the next release, writes a `.sql` file for the engine you pick, even another
+  - **INSERT** writes a `.sql` file for the engine you pick, even another
     one. See [Rows as INSERT statements](#rows-as-insert-statements).
 - **Import CSV.** Choose **Import CSV** in the tab bar or drop a `.csv` or `.tsv` file on the window.
   CastorDB detects the separator, the header row and each column's type, which you can change,
@@ -200,7 +197,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   **Import CSV**. A first line such as `sep=;` sets the separator and stays out of the data.
   Quoted values can contain separators, quotes and line breaks.
 
-Version 0.5.0 does not support SSH agents or jump chains, advanced SSL certificate settings, a light theme or plugins.
+Version 0.6.0 does not support SSH agents or jump chains, client certificates or plugins.
 
 ### Explore data files with DuckDB
 
@@ -317,8 +314,8 @@ copies and stops the entire import if a name in the same folder has different co
 
 ### Query parameters
 
-In the next release, write `:name` where a value goes and CastorDB asks for it when you
-choose **Run**, **Run all** or **Explain**. To try it now, build the `develop` branch.
+Write `:name` where a value goes and CastorDB asks for it when you
+choose **Run**, **Run all** or **Explain**.
 
 ```sql
 SELECT * FROM orders
@@ -388,11 +385,11 @@ tab-separated rows in the displayed column order, ready to paste into Excel,
 LibreOffice or Google Sheets. Cells between separate ranges stay empty so
 values keep their positions. Right-click and choose **Copy with headers** to
 include column names. **Copy selection as** copies one rectangular range as
-CSV, JSON, Markdown or, in the next release, INSERT, with the visible rows and columns in their displayed
+CSV, JSON, Markdown or INSERT, with the visible rows and columns in their displayed
 order; separate ranges are refused so no unselected cell is copied. The same
 menu offers **Copy row as**, **Inspect** and **Profile column**.
 
-In the next release, select two or more cells to see the
+Select two or more cells to see the
 [selection bar](docs/assets/workspace-selection-stats.png). **Count** shows
 non-NULL values and **NULL** shows missing values. **Sum**, **Average**, **Min**
 and **Max** use finite numbers only. For mixed selections, **Numbers** tells
@@ -404,8 +401,7 @@ in their displayed order, counts overlaps once and runs no extra query.
 
 ### Rows as INSERT statements
 
-In the next release, copy or export rows as SQL that puts them into another database. To try it
-now, build the `develop` branch.
+Copy or export rows as SQL that puts them into another database.
 
 - **Copy.** Right-click the grid and choose **INSERT** next to **Copy selection as** or **Copy
   row as**. The SQL is for the engine you are connected to.
@@ -428,9 +424,8 @@ with the same columns; [Table structure](#table-structure) shows the SQL that cr
 
 ### Table structure
 
-In the next release, right-click a table or view in the explorer, or expand it and choose
-**Structure**, to see its keys, indexes and triggers beside the SQL that creates it. To try it
-now, build the `develop` branch. The command palette offers **Show table structure** for the
+Right-click a table or view in the explorer, or expand it and choose
+**Structure**, to see its keys, indexes and triggers beside the SQL that creates it. The command palette offers **Show table structure** for the
 table you are previewing. Select part of the SQL or choose **Copy SQL** to take all of it.
 
 SQLite, libSQL, DuckDB, MySQL and ClickHouse return the definition they keep. PostgreSQL and SQL Server do not keep
@@ -442,10 +437,10 @@ tools for backups. Unique keys are listed with the keys. The other indexes have 
 
 ### Active queries
 
-In the next release, click **Active queries** in the explorer to see what a PostgreSQL, MySQL,
+Click **Active queries** in the explorer to see what a PostgreSQL, MySQL,
 MariaDB, SQL Server, ClickHouse or Oracle server is running now: who runs each query, from which program,
 for how long and, where the server says so, what blocks it. The longest come first and the list
-updates every two seconds. To try it now, build the `develop` branch.
+updates every two seconds.
 
 **Stop** asks first, then tells the server to cancel that query. CastorDB checks that the same
 query is still running, because servers reuse their ids. In SQL Server this ends the whole session
@@ -466,7 +461,7 @@ What you see depends on your user:
 
 ### Follow a foreign key
 
-In the next release, open a table from the explorer, right-click a value in a
+Open a table from the explorer, right-click a value in a
 foreign key column and choose **Open referenced row**. The row it points to
 opens in a new tab with its own filter; **Clear** shows the whole table. To try
 it with the sample database, open `order_items` and right-click a `product_id`.
@@ -538,8 +533,8 @@ unsaved SQL. CastorDB asks about those tabs before closing a workspace or the wi
 
 ### ClickHouse
 
-In the next release, choose **ClickHouse** in the connection form or paste a
-`clickhouse://user@host/database` URL. To try it now, build the `develop` branch.
+Choose **ClickHouse** in the connection form or paste a
+`clickhouse://user@host/database` URL.
 CastorDB uses the HTTP interface: port 8123, or 8443 with TLS as on ClickHouse Cloud. With
 **prefer** it tries TLS first and uses plain HTTP if the port does not offer it; choose
 **verify-full** when the server is not on your own network ([Encryption and
@@ -564,8 +559,8 @@ that are already read-only can connect too. CastorDB is tested with ClickHouse 2
 
 ### Oracle Database
 
-In the next release, choose **Oracle** in the connection form or paste an
-`oracle://user@host:1521/service` URL. To try it now, build the `develop` branch. No Oracle
+Choose **Oracle** in the connection form or paste an
+`oracle://user@host:1521/service` URL. No Oracle
 client is needed. Enter the service name, such as `FREEPDB1`; SIDs, `tnsnames.ora` aliases and
 wallets are not supported. **prefer** tries TLS first and goes on without it if the port does not
 offer it. Oracle usually has a separate port for TLS, often 2484. Choose **verify-full** when the
@@ -591,8 +586,8 @@ CastorDB is tested with Oracle Database 23.26 Free.
 
 ### Turso and libSQL
 
-In the next release, choose **Turso / libSQL** in the connection form or paste a
-`libsql://name-org.turso.io` URL. To try it now, build the `develop` branch. Get the URL and a
+Choose **Turso / libSQL** in the connection form or paste a
+`libsql://name-org.turso.io` URL. Get the URL and a
 token from the Turso dashboard, or with `turso db show NAME --url` and
 `turso db tokens create NAME`, and enter the token as **Auth token**. A URL with
 `?authToken=TOKEN` fills in both. CastorDB keeps the token like a password, only in the OS
@@ -629,9 +624,8 @@ CastorDB is tested with libSQL server 0.24.
 | `verify-full` (default for libSQL) | Always | Yes |
 
 Without a check, someone who controls the network can pretend to be your server and read your
-password. In the next release, choose **verify-full** to refuse a certificate that has expired,
-was issued for another host or comes from an unknown authority. To try it now, build the
-`develop` branch.
+password. Choose **verify-full** to refuse a certificate that has expired,
+was issued for another host or comes from an unknown authority.
 
 CastorDB trusts the authorities your operating system trusts, which covers most hosted
 databases. If your provider or company signs its own certificates, also choose its CA
@@ -690,9 +684,7 @@ reuse its protections.
 
 ### Compare schemas
 
-Connect two workspaces and choose **Compare schemas** in the top bar (**Compare** in
-the next release). Pick a
-**Baseline** and a **Target**. Green additions exist only in the target. Red
+Connect two workspaces and choose **Compare** in the top bar. Pick a **Baseline** and a **Target**. Green additions exist only in the target. Red
 removals exist only in the baseline. Orange changes show both definitions.
 Use **Swap** to reverse the comparison and **Refresh** to read both schemas again.
 
@@ -700,8 +692,7 @@ Search by table or column name, or select a change category. **Export JSON**
 saves all differences, including those hidden by filters. The report includes
 database names and schema metadata. Review it before sharing.
 
-The next release adds a summary and Markdown reports; to try them now, build the
-`develop` branch. The summary counts added, removed and changed tables and columns.
+The summary counts added, removed and changed tables and columns.
 A changed table has column differences. Columns inside added or removed tables are
 not counted. **Export Markdown** saves all differences. Search or pick a category to
 show **Export filtered**, which saves only the matches, also as Markdown.
@@ -717,8 +708,7 @@ database and SQL Server `dbo` map to PostgreSQL `public` and types keep their na
 
 ### Compare rows
 
-In the next release, the comparison also finds the rows that differ between two
-tables. To try it now, build the `develop` branch.
+Find the rows that differ between two tables.
 
 Connect two workspaces, choose **Compare** and open **Rows**. Pick a table on each side;
 the one with the same name is chosen for you. Rows pair up by the primary key. Select
@@ -745,12 +735,12 @@ Open **Schema diagram** in Explorer with any connection.
 Click a card to highlight its foreign keys. Drag cards to
 rearrange them, drag the background to pan, and scroll to zoom. The minimap in
 the bottom-right corner shows every table and the visible area: click or drag
-it to move around, or fold it away. In the next release it starts folded with up to
+it to move around, or fold it away. It starts folded with up to
 nine tables, so it does not cover them. **Export SVG** saves the full layout,
 including tables outside the viewport, without the minimap or search highlights. The diagram
 contains schema names and column metadata, so review it before sharing.
 
-The search box finds tables by name. In the next release, it also finds columns, in
+The search box finds tables by name. It also finds columns, in
 upper or lower case. Each matching table is listed once with the column that matches,
 and `+2` means two more columns do. Choose a result, or press **Enter** for the first
 one, to center its table and highlight the matching columns. Clearing the search
@@ -762,10 +752,9 @@ removes the highlight and leaves the view as it is.
 
 ## Light and dark themes
 
-In the next release, choose **Dark**, **Light** or **System** at the bottom of the home page, or
+Choose **Dark**, **Light** or **System** at the bottom of the home page, or
 search for `theme` in the command palette. The change applies at once and CastorDB remembers it.
-**System** follows the operating system while the app is open. To try it now, build the `develop`
-branch. Charts and diagrams are exported with the colors you see.
+**System** follows the operating system while the app is open. Charts and diagrams are exported with the colors you see.
 
 ![Query results in the light theme](docs/assets/workspace-light.png)
 
@@ -786,8 +775,7 @@ Press **Ctrl+Space** to request suggestions, use **↑** and **↓** to navigate
 **Tab** or **Enter** to insert, and **Esc** to dismiss. Suggestions use schema
 metadata without executing the SQL in the editor.
 
-The next release also completes CTEs; to try it now, build the `develop` branch.
-In a `WITH` query, try typing `i.` after `SELECT` in the last line below to see
+CastorDB also completes CTEs. In a `WITH` query, try typing `i.` after `SELECT` in the last line below to see
 [the columns of a common table expression](docs/assets/workspace-cte-completion.png).
 The editor suggests CTE names after `FROM` and `JOIN`. It reads declared column
 lists, simple column references and `AS` aliases. Give expressions an alias to
@@ -866,7 +854,7 @@ instead of the release tag below.
 | Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
 ```sh
-git clone --branch v0.5.0 https://github.com/pcostabuxeda-crypto/castordb.git
+git clone --branch v0.6.0 https://github.com/pcostabuxeda-crypto/castordb.git
 cd castordb
 cargo run --release --locked -p castordb-ui
 ```
