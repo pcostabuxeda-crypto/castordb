@@ -1,22 +1,22 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:03.800
-Cansei de apps de banco de dados pesados, então criei o meu.
+00:00:00.000 --> 00:00:06.500
+O CastorDB é um app de banco de dados que abre num piscar de olhos. Aqui estão 800.000 linhas, a um clique.
 
-00:00:04.200 --> 00:00:09.300
-O CastorDB abre um banco de dados de exemplo com mais de 800.000 linhas em um clique.
+00:00:06.700 --> 00:00:14.200
+Ele fala SQLite, DuckDB, Postgres, MySQL, SQL Server, ClickHouse, Oracle e Turso.
 
-00:00:09.900 --> 00:00:14.000
-É escrito em Rust puro. Sem Electron. Por isso a rolagem continua fluida.
+00:00:14.400 --> 00:00:17.600
+Escreva uma consulta, execute e escolha o tema de que você gosta.
 
-00:00:14.900 --> 00:00:17.800
-Cole um SQL bagunçado, clique em Format e ele fica limpo.
+00:00:20.500 --> 00:00:24.000
+Uma consulta travou? Veja o que a bloqueia e pare.
 
-00:00:18.600 --> 00:00:22.000
-Consultas perigosas pedem confirmação antes de rodar. Chega de acidentes.
+00:00:25.700 --> 00:00:30.300
+Compare duas tabelas, mesmo em bancos de dados diferentes, e veja cada linha alterada.
 
-00:00:22.800 --> 00:00:25.000
-Diagramas de esquema e gráficos já vêm incluídos.
+00:00:30.900 --> 00:00:33.500
+Depois copie as linhas como instruções INSERT.
 
-00:00:25.900 --> 00:00:29.900
-O CastorDB é gratuito e de código aberto. Link na minha bio.
+00:00:35.400 --> 00:00:40.400
+Gratuito, de código aberto e feito em Rust. Baixe em castordb.dev.

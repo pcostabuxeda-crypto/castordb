@@ -1,22 +1,22 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:03.800
-J’en avais assez des applications de bases de données trop lourdes, alors j’ai créé la mienne.
+00:00:00.000 --> 00:00:06.500
+CastorDB est une application de bases de données qui s’ouvre en un clin d’œil. Voici 800 000 lignes, en un clic.
 
-00:00:04.200 --> 00:00:09.300
-CastorDB ouvre une base d’exemple de plus de 800 000 lignes en un clic.
+00:00:06.700 --> 00:00:14.200
+Il parle SQLite, DuckDB, Postgres, MySQL, SQL Server, ClickHouse, Oracle et Turso.
 
-00:00:09.900 --> 00:00:14.000
-Il est écrit en pur Rust. Pas d’Electron. Le défilement reste donc fluide.
+00:00:14.400 --> 00:00:17.600
+Écrivez une requête, exécutez-la et choisissez le thème qui vous plaît.
 
-00:00:14.900 --> 00:00:17.800
-Collez du SQL en désordre, appuyez sur Format, et tout est propre.
+00:00:20.500 --> 00:00:24.000
+Une requête est bloquée ? Voyez ce qui la bloque et arrêtez-le.
 
-00:00:18.600 --> 00:00:22.000
-Les requêtes dangereuses demandent confirmation avant de s’exécuter. Fini les accidents.
+00:00:25.700 --> 00:00:30.300
+Comparez deux tables, même dans des bases différentes, et voyez chaque ligne modifiée.
 
-00:00:22.800 --> 00:00:25.000
-Les diagrammes de schéma et les graphiques sont inclus.
+00:00:30.900 --> 00:00:33.500
+Copiez ensuite les lignes sous forme d’instructions INSERT.
 
-00:00:25.900 --> 00:00:29.900
-CastorDB est gratuit et open source. Lien dans ma bio.
+00:00:35.400 --> 00:00:40.400
+Gratuit, open source et écrit en Rust. À télécharger sur castordb.dev.
