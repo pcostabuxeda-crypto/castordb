@@ -142,6 +142,10 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
+- **[Active queries](#active-queries)**. See what the server is running and stop a query that
+  takes too long or blocks others.
+- **[Check the server's certificate](#encryption-and-certificates)**. Refuse a server that is not
+  the one you asked for, with the system's certificates or your own CA.
 - **[Connect through SSH](#ssh-tunnels)**. Reach PostgreSQL, MySQL, MariaDB or SQL Server behind
   a bastion host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
@@ -417,6 +421,29 @@ tools for backups. Unique keys are listed with the keys. The other indexes have 
 
 ![The keys, indexes and SQL definition of order_items in the sample database](docs/assets/workspace-structure.png)
 
+### Active queries
+
+In the next release, click **Active queries** in the explorer to see what a PostgreSQL, MySQL,
+MariaDB, SQL Server or ClickHouse server is running now: who runs each query, from which program,
+for how long and, where the server says so, what blocks it. The longest come first and the list
+updates every two seconds. To try it now, build the `develop` branch.
+
+**Stop** asks first, then tells the server to cancel that query. CastorDB checks that the same
+query is still running, because servers reuse their ids. In SQL Server this ends the whole session
+and rolls back its transaction; the others keep the connection open. Read-only connections can look
+but not stop anything.
+
+What you see depends on your user:
+
+| Server | To see everyone's queries |
+|---|---|
+| PostgreSQL 10 or later | the `pg_monitor` role; otherwise only yours |
+| MySQL and MariaDB | the `PROCESS` privilege; otherwise only yours |
+| SQL Server | `VIEW SERVER STATE`; without it you see an error |
+| ClickHouse | access to `system.processes`; only the server you are connected to |
+
+![Four active queries on a PostgreSQL server, two of them blocked](docs/assets/workspace-active-queries.png)
+
 ### Follow a foreign key
 
 In the next release, open a table from the explorer, right-click a value in a
@@ -495,9 +522,8 @@ In the next release, choose **ClickHouse** in the connection form or paste a
 `clickhouse://user@host/database` URL. To try it now, build the `develop` branch.
 CastorDB uses the HTTP interface: port 8123, or 8443 with TLS as on ClickHouse Cloud. With
 **prefer** it tries TLS first and uses plain HTTP if the port does not offer it; choose
-**require** when the server is not on your own network. As with the other engines, TLS
-encrypts the connection but does not verify the certificate. The native ports 9000 and 9440
-do not work here.
+**verify-full** when the server is not on your own network ([Encryption and
+certificates](#encryption-and-certificates)). The native ports 9000 and 9440 do not work here.
 
 Some things differ from the other engines, because ClickHouse has no transactions and
 several rows can share a primary key:
@@ -516,6 +542,30 @@ that are already read-only can connect too. CastorDB is tested with ClickHouse 2
 
 ![Page views per hour from a ClickHouse table with a million rows](docs/assets/workspace-clickhouse.png)
 
+### Encryption and certificates
+
+**SSL** in the connection form decides how CastorDB protects the connection to a server:
+
+| Mode | Encrypts | Checks the server |
+|---|---|---|
+| `disable` | No | No |
+| `prefer` (default) | If the server offers it | No |
+| `require` | Always | No |
+| `verify-full` | Always | Yes |
+
+Without a check, someone who controls the network can pretend to be your server and read your
+password. In the next release, choose **verify-full** to refuse a certificate that has expired,
+was issued for another host or comes from an unknown authority. To try it now, build the
+`develop` branch.
+
+CastorDB trusts the authorities your operating system trusts, which covers most hosted
+databases. If your provider or company signs its own certificates, also choose its CA
+certificate, a file in PEM format. In a URL, write `?sslmode=verify-full&sslrootcert=/path/ca.pem`.
+`verify-ca`, and `require` with `sslrootcert`, also become `verify-full`. Client certificates are
+not supported.
+
+![A PostgreSQL connection that checks the certificate against a company CA](docs/assets/workspace-certificates.png)
+
 ### SSH tunnels
 
 For a database that only accepts connections from inside its network, open **SSH Tunnel** below
@@ -523,7 +573,8 @@ the PostgreSQL, MySQL, SQL Server or ClickHouse fields and check **Connect throu
 SSH host, port (22 by default) and user, then choose **Password** or **Private key**. Keys can be
 OpenSSH, PEM or PKCS#8 files, such as `~/.ssh/id_ed25519`; enter a passphrase only for encrypted
 keys. SSH agents and jump chains are not supported. **Host** and **Port** above stay the database
-address as the SSH server sees it, for example `localhost` or `db.internal`.
+address as the SSH server sees it, for example `localhost` or `db.internal`. With **verify-full**,
+the certificate must name that host.
 
 CastorDB checks the server's host key against `~/.ssh/known_hosts`. When the host is not listed,
 the first connection stops and shows the key's `SHA256:` fingerprint. Compare it with the one
@@ -787,12 +838,14 @@ crates/
       driver/sqlserver.rs  SQL Server driver (TDS via tiberius)
       driver/clickhouse.rs ClickHouse driver (HTTP interface via hyper)
       driver/ssh.rs        SSH tunnels (russh) and the driver that closes them
+      driver/tls.rs        CA files and rejected certificates
       query.rs             QueryCursor (paged, cancellable) + generic row pump
       export.rs            streaming CSV, JSON, JSON Lines, Excel, Parquet and INSERT export
       diff.rs              rows that differ between two tables
       insert.rs            rows as INSERT statements for each engine
       import.rs            CSV sniffing, preview and transactional import
       sample.rs            generated sample SQLite database
+      activity.rs          queries running on the server
       structure.rs         keys, indexes, triggers and SQL definition of a table
       sql.rs               dependency-free SQL lexer and statement splitter
       params.rs            `:name` query parameters, quoted for each engine
@@ -804,6 +857,7 @@ crates/
     tests/sqlserver.rs     end-to-end tests (SQL Server, opt-in)
     tests/clickhouse.rs    end-to-end tests (ClickHouse, opt-in)
     tests/ssh.rs           SSH tunnels against an in-process SSH server
+    tests/tls.rs           certificate checks against in-process servers
     tests/sample.rs        sample database content and integrity
   ui/                      castordb-ui: Iced front-end, binary `castordb`
     src/

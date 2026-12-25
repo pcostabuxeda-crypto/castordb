@@ -745,6 +745,32 @@ async fn insert_export_rebuilds_the_table() {
 }
 
 #[tokio::test]
+async fn a_running_query_is_listed_and_stopped() {
+    let url = require_pg!();
+    let driver = driver(&url).await;
+    common::a_running_query_is_listed_and_stopped(
+        driver.as_ref(),
+        "SELECT 1 /* castor_slow */ FROM pg_sleep(30)",
+    )
+    .await;
+    let config = ConnectionConfig::Postgres(PostgresConfig::from_url(&url).expect("url"));
+    let reader = castordb_core::driver::connect_with_access(&config, true)
+        .await
+        .expect("read-only");
+    let query = castordb_core::activity::Running {
+        id: "1".into(),
+        user: String::new(),
+        database: String::new(),
+        client: String::new(),
+        seconds: 0.0,
+        state: String::new(),
+        sql: String::new(),
+    };
+    let refused = castordb_core::activity::stop(reader.as_ref(), &query).await;
+    assert!(matches!(refused, Err(DbError::Edit(_))), "{refused:?}");
+}
+
+#[tokio::test]
 async fn rows_match_another_engine() {
     let config = PostgresConfig::from_url(&require_pg!()).expect("url");
     let types = ["BOOLEAN", "NUMERIC", "TIMESTAMP", "DATE", "UUID", "FLOAT8"];

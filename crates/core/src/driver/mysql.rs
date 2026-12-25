@@ -17,7 +17,8 @@ use sqlx::{AssertSqlSafe, Connection as _, Row as _, TypeInfo, ValueRef};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::DatabaseDriver;
+use super::{tls, DatabaseDriver};
+use crate::activity::{Running, MAX_SQL};
 use crate::config::{DriverKind, MySqlConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
@@ -44,10 +45,14 @@ pub struct MySqlDriver {
 
 impl MySqlDriver {
     pub async fn connect(config: &MySqlConfig) -> Result<Self, DbError> {
-        Self::connect_with_access(config, false).await
+        Self::connect_with_access(config, false, None).await
     }
 
-    pub(super) async fn connect_with_access(config: &MySqlConfig, read_only: bool) -> Result<Self, DbError> {
+    pub(super) async fn connect_with_access(
+        config: &MySqlConfig,
+        read_only: bool,
+        tunnel: Option<u16>,
+    ) -> Result<Self, DbError> {
         let mut options = MySqlConnectOptions::new()
             .host(&config.host)
             .port(config.port)
@@ -58,7 +63,17 @@ impl MySqlDriver {
                 SslMode::Disable => MySqlSslMode::Disabled,
                 SslMode::Prefer => MySqlSslMode::Preferred,
                 SslMode::Require => MySqlSslMode::Required,
+                SslMode::VerifyFull => MySqlSslMode::VerifyIdentity,
             });
+        if let Some(port) = tunnel {
+            options = options
+                .host("127.0.0.1")
+                .port(port)
+                .tls_sni_servername(&config.host);
+        }
+        if let Some(pem) = tls::ca_bundle(config.ssl_mode, config.ca_file.as_deref()).await? {
+            options = options.ssl_ca_from_pem(pem);
+        }
         if let Some(password) = &config.password {
             options = options.password(password);
         }
@@ -104,6 +119,40 @@ impl DatabaseDriver for MySqlDriver {
 
     fn label(&self) -> &str {
         &self.label
+    }
+
+    async fn running_queries(&self) -> Result<Vec<Running>, DbError> {
+        let rows = sqlx::query(AssertSqlSafe(format!(
+            "SELECT CAST(ID AS CHAR), CAST(COALESCE(USER, '') AS CHAR), CAST(COALESCE(DB, '') AS CHAR), \
+               CAST(COALESCE(HOST, '') AS CHAR), CAST(TIME AS CHAR), CAST(COALESCE(STATE, '') AS CHAR), \
+               CAST(LEFT(INFO, {MAX_SQL}) AS CHAR) \
+             FROM information_schema.PROCESSLIST \
+             WHERE INFO IS NOT NULL AND COMMAND <> 'Sleep' AND ID <> CONNECTION_ID() \
+             ORDER BY TIME DESC, ID"
+        )))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Running {
+                    id: row.try_get(0)?,
+                    user: row.try_get(1)?,
+                    database: row.try_get(2)?,
+                    client: row.try_get(3)?,
+                    seconds: row.try_get::<String, _>(4)?.parse().unwrap_or_default(),
+                    state: row.try_get(5)?,
+                    sql: row.try_get(6)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn stop_query(&self, id: &str) -> Result<(), DbError> {
+        let id: u64 = id.parse().map_err(|_| DbError::Finished)?;
+        sqlx::query(AssertSqlSafe(format!("KILL QUERY {id}")))
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {

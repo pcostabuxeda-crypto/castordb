@@ -657,6 +657,18 @@ async fn insert_export_rebuilds_the_table() -> Result<(), DbError> {
 }
 
 #[tokio::test]
+async fn a_running_query_is_listed_and_stopped() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = connect(&config(&url, "default")).await?;
+    common::a_running_query_is_listed_and_stopped(
+        driver.as_ref(),
+        "SELECT sum(sleepEachRow(1)) /* castor_slow */ FROM numbers(30) SETTINGS max_block_size = 1",
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn rows_match_another_engine() {
     let Some(url) = url() else { return };
     let types = [

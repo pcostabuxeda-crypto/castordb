@@ -35,6 +35,7 @@ use iced::widget::text_editor;
 use iced::widget::{button, column, container, hover, opaque, row, scrollable, space, stack, text, Row};
 use iced::{event, window, Element, Fill, Subscription, Task, Theme};
 
+use crate::activity;
 use crate::completion::{Action as Completion, Menu};
 use crate::connection_form::{ConnectionForm, FormMessage};
 use crate::design::{self as ui, Icon};
@@ -64,6 +65,7 @@ pub enum Message {
     Palette(palette::Action),
     Diagram(diagram::Action),
     Structure(structure::Action),
+    Activity(activity::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
     EngineReady(EngineHandle),
@@ -91,6 +93,8 @@ pub enum Message {
     FileDropped(PathBuf),
     /// The stored database password and SSH secret.
     StoredPasswordLoaded(Result<(Option<String>, Option<String>), String>),
+    BrowseCaFile,
+    CaFilePicked(Option<PathBuf>),
     BrowseSshKey,
     SshKeyPicked(Option<PathBuf>),
     /// Trust the SSH host key the server offered, then connect again.
@@ -211,6 +215,7 @@ pub struct App {
     snippets: Option<snippets::Library>,
     diagram: Option<Diagram>,
     structure: Option<structure::View>,
+    activity: Option<activity::View>,
     files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
@@ -357,6 +362,7 @@ impl App {
             snippets: None,
             diagram: None,
             structure: None,
+            activity: None,
             files: Default::default(),
             editing: None,
             pending_edit: None,
@@ -427,6 +433,11 @@ impl App {
                 keyboard::listen().filter_map(global_shortcut)
             },
             event::listen_with(dropped_file),
+            if self.activity.is_some() {
+                iced::time::every(activity::EVERY).map(|_| Message::Activity(activity::Action::Refresh))
+            } else {
+                Subscription::none()
+            },
         ])
     }
 
@@ -601,22 +612,26 @@ impl App {
                 _ => return Task::none(),
             }
         }
-        if self.diagram.is_some() || self.structure.is_some() {
+        if self.diagram.is_some() || self.structure.is_some() || self.activity.is_some() {
             match message {
                 Message::Cancel
                 | Message::Diagram(diagram::Action::Close)
-                | Message::Structure(structure::Action::Close) => {
+                | Message::Structure(structure::Action::Close)
+                | Message::Activity(activity::Action::Close) => {
                     self.diagram = None;
                     self.structure = None;
+                    self.activity = None;
                     return self.tab().grid.restore_scroll();
                 }
                 Message::CloseWindow(id) => {
                     self.diagram = None;
                     self.structure = None;
+                    self.activity = None;
                     return self.request_close_all(CloseTarget::Window(id));
                 }
                 Message::Diagram(_)
                 | Message::Structure(_)
+                | Message::Activity(_)
                 | Message::ChartSaved(_)
                 | Message::Engine(_)
                 | Message::FileSaved { .. }
@@ -690,6 +705,10 @@ impl App {
                         self.diagram = Some(Diagram::loading(id));
                     }
                 }
+                Task::none()
+            }
+            Message::Activity(action) => {
+                self.activity_action(action);
                 Task::none()
             }
             Message::Structure(structure::Action::Open(table)) => {
@@ -968,6 +987,13 @@ impl App {
                 Task::none()
             }
             Message::LocalFilePicked(None) => Task::none(),
+            Message::BrowseCaFile => Task::perform(pick_ca_file(), Message::CaFilePicked),
+            Message::CaFilePicked(path) => {
+                if let Some(path) = path {
+                    self.form.ca_file = path.display().to_string();
+                }
+                Task::none()
+            }
             Message::BrowseSshKey => Task::perform(pick_ssh_key(), Message::SshKeyPicked),
             Message::SshKeyPicked(path) => {
                 if let Some(path) = path {
@@ -1513,6 +1539,40 @@ impl App {
         Task::none()
     }
 
+    fn activity_action(&mut self, action: activity::Action) {
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            return;
+        };
+        if matches!(action, activity::Action::Open) {
+            if self.import.is_none() && activity::available(kind) {
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                if self.send(Request::ListQueries { id }) {
+                    self.pending_edit = None;
+                    self.activity = Some(activity::View::loading(id, kind, self.safety.read_only));
+                }
+            }
+            return;
+        }
+        let Some(view) = &mut self.activity else {
+            return;
+        };
+        let id = view.id;
+        match action {
+            activity::Action::Refresh if !view.loading => {
+                view.loading = true;
+                self.send(Request::ListQueries { id });
+            }
+            activity::Action::Ask(query) => view.ask(Some(query)),
+            activity::Action::Keep => view.ask(None),
+            activity::Action::Stop(query) => {
+                view.ask(None);
+                self.send(Request::StopQuery { id, query });
+            }
+            _ => {}
+        }
+    }
+
     fn on_engine_event(&mut self, event: Event) -> Task<Message> {
         if matches!(
             event,
@@ -1521,6 +1581,7 @@ impl App {
             self.files = Default::default();
             self.diagram = None;
             self.structure = None;
+            self.activity = None;
             self.keys = Keys::default();
             for tab in &mut self.tabs {
                 tab.plan = None;
@@ -1553,6 +1614,17 @@ impl App {
                 }
                 if let Some(diagram) = self.diagram.as_mut().filter(|d| d.id == id) {
                     diagram.loaded(result);
+                }
+            }
+            Event::QueriesListed { id, result } => {
+                if let Some(view) = self.activity.as_mut().filter(|view| view.id == id) {
+                    view.loaded(result);
+                }
+            }
+            Event::QueryStopped { id, result } => {
+                if let Some(view) = self.activity.as_mut().filter(|view| view.id == id) {
+                    view.stopped(result);
+                    self.activity_action(activity::Action::Refresh);
                 }
             }
             Event::StructureLoaded { id, result } => {
@@ -2865,6 +2937,9 @@ impl App {
         if let Some(structure) = &self.structure {
             return structure.view();
         }
+        if let Some(activity) = &self.activity {
+            return activity.view();
+        }
         if let Some(editing) = &self.editing {
             return editing.view(&self.tab().grid);
         }
@@ -3310,6 +3385,16 @@ async fn pick_local_file() -> Option<PathBuf> {
         )
         .add_filter("DuckDB database", &["duckdb", "ddb"])
         .add_filter("SQLite database", &["db", "sqlite", "sqlite3", "db3"])
+        .add_filter("All files", &["*"])
+        .pick_file()
+        .await
+        .map(|file| file.path().to_path_buf())
+}
+
+async fn pick_ca_file() -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_title("Choose a CA certificate in PEM format")
+        .add_filter("Certificates", &["pem", "crt", "cer"])
         .add_filter("All files", &["*"])
         .pick_file()
         .await

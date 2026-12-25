@@ -6,6 +6,7 @@
 //! (`DECLARE ... CURSOR` + `FETCH n`) so that the server, not the TCP buffer,
 //! holds back the rows of huge results.
 
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,7 +17,8 @@ use sqlx::{AssertSqlSafe, Connection as _, Postgres, Row as _, TypeInfo, ValueRe
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::DatabaseDriver;
+use super::{tls, DatabaseDriver};
+use crate::activity::{Running, MAX_SQL};
 use crate::config::{DriverKind, PostgresConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
@@ -44,12 +46,13 @@ pub struct PostgresDriver {
 
 impl PostgresDriver {
     pub async fn connect(config: &PostgresConfig) -> Result<Self, DbError> {
-        Self::connect_with_access(config, false).await
+        Self::connect_with_access(config, false, None).await
     }
 
     pub(super) async fn connect_with_access(
         config: &PostgresConfig,
         read_only: bool,
+        tunnel: Option<u16>,
     ) -> Result<Self, DbError> {
         // `new()` also honours PGPASSWORD / .pgpass when no password is given.
         let mut options = PgConnectOptions::new()
@@ -61,8 +64,15 @@ impl PostgresDriver {
                 SslMode::Disable => PgSslMode::Disable,
                 SslMode::Prefer => PgSslMode::Prefer,
                 SslMode::Require => PgSslMode::Require,
+                SslMode::VerifyFull => PgSslMode::VerifyFull,
             })
             .application_name(APPLICATION_NAME);
+        if let Some(port) = tunnel {
+            options = options.hostaddr(Ipv4Addr::LOCALHOST).port(port);
+        }
+        if let Some(pem) = tls::ca_bundle(config.ssl_mode, config.ca_file.as_deref()).await? {
+            options = options.ssl_root_cert_from_pem(pem);
+        }
         if read_only {
             options = options.options([("default_transaction_read_only", "on")]);
         }
@@ -121,6 +131,48 @@ impl DatabaseDriver for PostgresDriver {
 
     fn label(&self) -> &str {
         &self.label
+    }
+
+    async fn running_queries(&self) -> Result<Vec<Running>, DbError> {
+        let rows = sqlx::query(AssertSqlSafe(format!(
+            "SELECT pid::text, coalesce(usename::text, ''), coalesce(datname::text, ''), \
+               concat_ws(' · ', nullif(application_name, ''), host(client_addr)), \
+               extract(epoch FROM clock_timestamp() - query_start)::float8, \
+               CASE WHEN wait_event_type = 'Lock' \
+                 THEN 'Blocked by ' || array_to_string(pg_blocking_pids(pid), ', ') \
+                 ELSE coalesce(wait_event_type || ' ' || wait_event, '') END, \
+               left(query, {MAX_SQL}) \
+             FROM pg_stat_activity \
+             WHERE state = 'active' AND backend_type = 'client backend' AND pid <> pg_backend_pid() \
+             ORDER BY query_start"
+        )))
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Running {
+                    id: row.try_get(0)?,
+                    user: row.try_get(1)?,
+                    database: row.try_get(2)?,
+                    client: row.try_get(3)?,
+                    seconds: row.try_get(4)?,
+                    state: row.try_get(5)?,
+                    sql: row.try_get(6)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn stop_query(&self, id: &str) -> Result<(), DbError> {
+        let found: bool = sqlx::query_scalar("SELECT pg_cancel_backend($1::int)")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+        if found {
+            Ok(())
+        } else {
+            Err(DbError::Finished)
+        }
     }
 
     async fn list_tables(&self) -> Result<Vec<TableInfo>, DbError> {

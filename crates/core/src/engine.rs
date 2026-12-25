@@ -13,6 +13,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
 
+use crate::activity::{self, Running};
 use crate::config::{ConnectionConfig, DriverKind};
 use crate::driver::{self, DatabaseDriver};
 use crate::error::DbError;
@@ -54,6 +55,16 @@ pub enum Request {
     Stream {
         sql: String,
         pages: mpsc::Sender<Result<Vec<Row>, DbError>>,
+    },
+    /// Reports the queries running on the server with [`Event::QueriesListed`].
+    ListQueries {
+        id: QueryId,
+    },
+    /// Stops a query from that list, whoever started it, unless it has
+    /// finished. Refused on read-only connections.
+    StopQuery {
+        id: QueryId,
+        query: Running,
     },
     LoadStructure {
         id: QueryId,
@@ -110,6 +121,14 @@ pub enum Event {
     SchemaLoaded {
         id: QueryId,
         result: Result<Arc<crate::schema::Schema>, String>,
+    },
+    QueriesListed {
+        id: QueryId,
+        result: Result<Vec<Running>, String>,
+    },
+    QueryStopped {
+        id: QueryId,
+        result: Result<(), String>,
     },
     StructureLoaded {
         id: QueryId,
@@ -360,6 +379,34 @@ impl Engine {
                             return;
                         }
                     }
+                });
+            }
+            Request::ListQueries { id } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => driver.running_queries().await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::QueriesListed {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
+            Request::StopQuery { id, query } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => activity::stop(driver.as_ref(), &query).await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::QueryStopped {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
                 });
             }
             Request::LoadStructure { id, table } => {
