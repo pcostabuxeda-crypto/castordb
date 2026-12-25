@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CastorDB — 用 Rust 打造的桌面 SQL 客户端</title>
-  <meta name="description" content="在 Windows、macOS 和 Linux 上浏览 SQLite、DuckDB、PostgreSQL、MySQL 和 SQL Server，运行查询并导出结果，无需 JVM、Electron 或 WebView。">
+  <meta name="description" content="在 Windows、macOS 和 Linux 上浏览 SQLite、DuckDB、PostgreSQL、MySQL、SQL Server、ClickHouse、Oracle 和 Turso，运行查询并导出结果，无需 JVM、Electron 或 WebView。">
   <link rel="canonical" href="https://www.castordb.dev/zh/">
   <link rel="alternate" hreflang="en" href="https://www.castordb.dev/">
   <link rel="alternate" hreflang="es" href="https://www.castordb.dev/es/">
@@ -19,11 +19,11 @@
   <meta property="og:site_name" content="CastorDB">
   <meta property="og:url" content="https://www.castordb.dev/zh/">
   <meta property="og:title" content="CastorDB — 用 Rust 打造的桌面 SQL 客户端">
-  <meta property="og:description" content="在 Windows、macOS 和 Linux 上浏览 SQLite、DuckDB、PostgreSQL、MySQL 和 SQL Server，运行查询并导出结果，无需 JVM、Electron 或 WebView。">
+  <meta property="og:description" content="在 Windows、macOS 和 Linux 上浏览 SQLite、DuckDB、PostgreSQL、MySQL、SQL Server、ClickHouse、Oracle 和 Turso，运行查询并导出结果，无需 JVM、Electron 或 WebView。">
   <meta property="og:image" content="https://www.castordb.dev/assets/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="CastorDB，用 Rust 打造的桌面 SQL 客户端，支持 SQLite、DuckDB、PostgreSQL、MySQL 和 SQL Server，适用于 Windows、macOS 和 Linux">
+  <meta property="og:image:alt" content="CastorDB，用 Rust 打造的桌面 SQL 客户端，支持 SQLite、DuckDB、PostgreSQL、MySQL、SQL Server、ClickHouse、Oracle 和 Turso，适用于 Windows、macOS 和 Linux">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -113,13 +113,13 @@
   <img src="/zh/readme-banner.svg" width="1200" height="320" alt="CastorDB — 用 Rust 打造的桌面 SQL 客户端"
        class="mx-auto w-full rounded-3xl shadow-xl shadow-brand/10">
   <p class="mx-auto mt-8 max-w-2xl text-lg leading-relaxed sm:text-xl">
-    在 Windows、macOS 和 Linux 上浏览 SQLite、DuckDB、PostgreSQL、MySQL 和 SQL Server，运行查询并导出结果，无需 JVM、Electron 或 WebView。
+    在 Windows、macOS 和 Linux 上浏览 SQLite、DuckDB、PostgreSQL、MySQL、SQL Server、ClickHouse、Oracle 和 Turso，运行查询并导出结果，无需 JVM、Electron 或 WebView。
   </p>
   <div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-    <a id="hero-download" href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.5.0"
+    <a id="hero-download" href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.6.0"
        class="inline-flex items-center gap-2 rounded-xl bg-brand px-6 py-3.5 text-lg font-semibold text-white shadow-lg shadow-brand/20 hover:bg-brand-dark">
       <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
-      <span id="hero-label">下载 CastorDB v0.5.0</span>
+      <span id="hero-label">下载 CastorDB v0.6.0</span>
     </a>
     <a href="https://github.com/pcostabuxeda-crypto/castordb"
        class="inline-flex items-center gap-2 rounded-xl border border-line bg-white px-6 py-3.5 text-lg font-semibold hover:border-brand">
@@ -127,7 +127,7 @@
     </a>
   </div>
   <p class="mt-4 text-sm text-ink/70">
-    <span id="hero-note">免费开源（MIT）。</span> <a href="#download" class="font-medium text-brand underline-offset-2 hover:underline">所有平台</a> · <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.5.0" class="font-medium text-brand underline-offset-2 hover:underline">版本说明</a>
+    <span id="hero-note">免费开源（MIT）。</span> <a href="#download" class="font-medium text-brand underline-offset-2 hover:underline">所有平台</a> · <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.6.0" class="font-medium text-brand underline-offset-2 hover:underline">版本说明</a>
   </p>
 </section>
 
@@ -151,8 +151,8 @@
 
 <!-- 2c. Engines -->
 <section id="engines" class="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
-  <h2 class="text-center text-3xl font-bold tracking-tight text-brand">五种数据库，一个小巧的应用</h2>
-  <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">在每种数据库上，查询、执行计划、编辑、导入、比较和关系图的用法都一样。v0.5.0 新增：DuckDB。</p>
+  <h2 class="text-center text-3xl font-bold tracking-tight text-brand">八种数据库，一个小巧的应用</h2>
+  <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">在每种数据库上，查询、执行计划、编辑、导入、比较和关系图的用法都一样。v0.6.0 新增：ClickHouse、Oracle 和 Turso。</p>
   <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
     <div class="rounded-2xl border border-line bg-white p-5">
       <h3 class="font-semibold">SQLite</h3>
@@ -171,19 +171,19 @@
       <p class="mt-2 text-sm leading-relaxed text-ink/80">SQL Server 2008 或更高版本以及 Azure SQL Database，使用 SQL Server 登录名连接。</p>
     </div>
     <div class="rounded-2xl border border-line bg-white p-5">
-      <h3 class="font-semibold">DuckDB <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
+      <h3 class="font-semibold">DuckDB</h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">打开 <code>.duckdb</code> 文件或内存会话，直接查询本地的 Parquet、CSV 和 JSON 文件。</p>
     </div>
     <div class="rounded-2xl border border-line bg-white p-5">
-      <h3 class="font-semibold">ClickHouse <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+      <h3 class="font-semibold">ClickHouse <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">通过 HTTP 或 HTTPS 连接。表预览为只读：请在编辑器中用 SQL 修改数据。</p>
     </div>
     <div class="rounded-2xl border border-line bg-white p-5">
-      <h3 class="font-semibold">Oracle <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+      <h3 class="font-semibold">Oracle <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">按服务名连接，无需安装 Oracle 客户端。可运行 SQL 和 PL/SQL 脚本。</p>
     </div>
     <div class="rounded-2xl border border-line bg-white p-5">
-      <h3 class="font-semibold">Turso / libSQL <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+      <h3 class="font-semibold">Turso / libSQL <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
       <p class="mt-2 text-sm leading-relaxed text-ink/80">支持 Turso 数据库和自建的 libSQL 服务器。粘贴 URL，填入令牌，即可像使用 SQLite 一样操作。</p>
     </div>
   </div>
@@ -194,7 +194,7 @@
   <h2 class="text-center text-3xl font-bold tracking-tight text-brand">占用资源少</h2>
   <p class="mx-auto mt-3 max-w-2xl text-center text-ink/80">在同一台 Windows 11 电脑上，与 DBeaver 和其他数据库客户端比较启动时间、内存和磁盘占用。</p>
   <img src="/zh/benchmarks.svg" width="880" height="956" loading="lazy"
-       alt="CastorDB 启动需 0.11 s，专用内存 12 MiB，磁盘占用 76 MiB；DBeaver 分别为 4.44 s、501 MiB 和 197 MiB；图中还包括 Beekeeper Studio、DB Browser for SQLite 和 HeidiSQL"
+       alt="CastorDB 启动需 0.12 s，专用内存 12 MiB，磁盘占用 80 MiB；DBeaver 分别为 4.44 s、501 MiB 和 197 MiB；图中还包括 Beekeeper Studio、DB Browser for SQLite 和 HeidiSQL"
        class="mx-auto mt-8 w-full max-w-3xl">
   <p class="mx-auto mt-4 max-w-2xl text-center text-sm text-ink/70">CastorDB 默认使用软件渲染。如需在 4K 屏幕上更流畅地滚动，请在命令面板中选择 <strong>Use GPU rendering</strong> 并重启应用。此时约占用 210 MiB。 <a href="https://github.com/pcostabuxeda-crypto/castordb/blob/develop/docs/benchmarks.md" class="font-medium text-brand underline-offset-2 hover:underline">测量方法</a></p>
   <div class="mx-auto mt-10 max-w-5xl overflow-x-auto rounded-2xl border border-line bg-white">
@@ -213,9 +213,9 @@
       <tbody class="divide-y divide-line">
           <tr><th scope="row" class="px-4 py-3 font-semibold">许可证</th><td class="px-4 py-3 font-semibold text-brand">MIT，开源</td><td class="px-4 py-3">Apache 2.0，开源</td><td class="px-4 py-3">Community Edition GPLv3，另有付费版</td><td class="px-4 py-3">专有软件，免费版功能受限</td><td class="px-4 py-3">专有软件，非商业用途免费</td></tr>
           <tr><th scope="row" class="px-4 py-3 font-semibold">技术</th><td class="px-4 py-3 font-semibold text-brand">Rust, Iced</td><td class="px-4 py-3">Java, Eclipse</td><td class="px-4 py-3">Electron</td><td class="px-4 py-3">原生</td><td class="px-4 py-3">Java、IntelliJ 平台</td></tr>
-          <tr><th scope="row" class="px-4 py-3 font-semibold">启动时间</th><td class="px-4 py-3 font-semibold text-brand">0.11 s</td><td class="px-4 py-3">4.44 s</td><td class="px-4 py-3">0.61 s</td><td class="px-4 py-3 text-ink/60">未测量</td><td class="px-4 py-3 text-ink/60">未测量</td></tr>
+          <tr><th scope="row" class="px-4 py-3 font-semibold">启动时间</th><td class="px-4 py-3 font-semibold text-brand">0.12 s</td><td class="px-4 py-3">4.44 s</td><td class="px-4 py-3">0.61 s</td><td class="px-4 py-3 text-ink/60">未测量</td><td class="px-4 py-3 text-ink/60">未测量</td></tr>
           <tr><th scope="row" class="px-4 py-3 font-semibold">专用内存</th><td class="px-4 py-3 font-semibold text-brand">12 MiB</td><td class="px-4 py-3">501 MiB</td><td class="px-4 py-3">1,068 MiB</td><td class="px-4 py-3 text-ink/60">未测量</td><td class="px-4 py-3 text-ink/60">未测量</td></tr>
-          <tr><th scope="row" class="px-4 py-3 font-semibold">磁盘占用</th><td class="px-4 py-3 font-semibold text-brand">76 MiB</td><td class="px-4 py-3">197 MiB</td><td class="px-4 py-3">1,193 MiB</td><td class="px-4 py-3 text-ink/60">未测量</td><td class="px-4 py-3 text-ink/60">未测量</td></tr>
+          <tr><th scope="row" class="px-4 py-3 font-semibold">磁盘占用</th><td class="px-4 py-3 font-semibold text-brand">80 MiB</td><td class="px-4 py-3">197 MiB</td><td class="px-4 py-3">1,193 MiB</td><td class="px-4 py-3 text-ink/60">未测量</td><td class="px-4 py-3 text-ink/60">未测量</td></tr>
           <tr><th scope="row" class="px-4 py-3 font-semibold">Linux</th><td class="px-4 py-3 font-semibold text-brand">支持</td><td class="px-4 py-3">支持</td><td class="px-4 py-3">支持</td><td class="px-4 py-3">支持</td><td class="px-4 py-3">支持</td></tr>
       </tbody>
     </table>
@@ -228,38 +228,38 @@
   <div class="mx-auto max-w-6xl px-4 sm:px-6">
     <h2 class="text-3xl font-bold tracking-tight text-brand">下载并在 30 秒内试用</h2>
     <p class="mt-3 max-w-3xl text-ink/80">
-      <strong>CastorDB v0.5.0</strong> 是早期版本，请先用示例数据库试用。SQL 会在所连接的数据库上运行，可能会更改或删除数据。
+      <strong>CastorDB v0.6.0</strong> 是早期版本，请先用示例数据库试用。SQL 会在所连接的数据库上运行，可能会更改或删除数据。
     </p>
 
     <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">Windows x64</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">解压 ZIP，然后打开 <code class="rounded bg-page px-1">castordb.exe</code>。</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-windows-x86_64.zip"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-windows-x86_64.zip"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">下载 .zip</a>
       </div>
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">macOS Apple Silicon</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">解压 ZIP，然后将 <code class="rounded bg-page px-1">CastorDB.app</code> 移到“应用程序”。</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-arm64.zip"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-macos-arm64.zip"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">下载 .zip</a>
       </div>
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">macOS Intel</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">解压 ZIP，然后将 <code class="rounded bg-page px-1">CastorDB.app</code> 移到“应用程序”。</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-macos-x86_64.zip"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-macos-x86_64.zip"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">下载 .zip</a>
       </div>
       <div class="flex flex-col rounded-2xl border border-line bg-white p-5">
         <h3 class="font-semibold">Linux x64</h3>
         <p class="mt-2 flex-1 text-sm text-ink/80">解压压缩包，然后在文件夹中运行 <code class="rounded bg-page px-1">./castordb</code>。在 Ubuntu 22.04 上构建。</p>
-        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/castordb-v0.5.0-linux-x86_64.tar.gz"
+        <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-linux-x86_64.tar.gz"
            class="mt-4 rounded-lg bg-brand px-4 py-2 text-center text-sm font-semibold text-white hover:bg-brand-dark">下载 .tar.gz</a>
       </div>
     </div>
 
     <div class="mt-6 rounded-2xl border border-line bg-page p-5 text-sm leading-relaxed text-ink/80">
-      <p><span class="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-white">校验</span> 将压缩包的 SHA-256 与 <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/SHA256SUMS">SHA256SUMS</a> 进行比对。Windows 版本未签名，macOS 版本仅有临时（ad hoc）签名，未经公证。如果系统阻止运行该应用，请<a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb#build">从源代码构建</a>。在 X11 上，如果桌面环境缺少 <code class="rounded bg-white px-1">libxkbcommon-x11-0</code>，请在 Ubuntu 或 Debian 上安装它。</p>
+      <p><span class="mr-2 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-white">校验</span> 将压缩包的 SHA-256 与 <a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/SHA256SUMS">SHA256SUMS</a> 进行比对。Windows 版本未签名，macOS 版本仅有临时（ad hoc）签名，未经公证。如果系统阻止运行该应用，请<a class="font-medium text-brand underline" href="https://github.com/pcostabuxeda-crypto/castordb#build">从源代码构建</a>。在 X11 上，如果桌面环境缺少 <code class="rounded bg-white px-1">libxkbcommon-x11-0</code>，请在 Ubuntu 或 Debian 上安装它。</p>
     </div>
 
     <div id="try-it" class="mt-10 grid items-start gap-8 rounded-3xl border border-line bg-white p-6 sm:p-8 lg:grid-cols-2">
@@ -299,7 +299,7 @@
         <p class="mt-3 leading-relaxed text-ink/80">每个标签页都有独立的编辑器，支持语法高亮和基于数据库结构的自动补全（<kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl+Space</kbd>）。虚拟化表格在滚动时按每页 500 行加载，只绘制可见的单元格。拖动表头可调整列的顺序，也可固定或隐藏列；用 Shift+点击选择区域，即可粘贴到电子表格中。编辑表预览后，选择 <strong>Review SQL</strong> 检查语句，再在一个事务中提交。</p>
         <p class="mt-3 leading-relaxed text-ink/80">右键点击选中的区域，选择 <strong>Copy selection as</strong>，即可复制为 CSV、JSON 或 Markdown。复制时会保留筛选、排序、列顺序和隐藏列的设置，NULL 也不会变成空文本。</p>
         <p class="mt-3 leading-relaxed text-ink/80">查找和替换可以只匹配<strong>整个单词</strong>，因此 <code>id</code> 不会匹配 <code>customer_id</code>；也可以<strong>仅限所选内容</strong>。此时 <strong>Replace all</strong> 只更改该部分，按一次 Ctrl+Z 即可撤销。</p>
-        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 自动补全也支持公用表表达式（CTE）。在 <code>FROM</code> 或 <code>JOIN</code> 后输入 CTE 名称，或输入其别名和一个点，即可选择它的列，无需执行查询。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">自动补全也支持公用表表达式（CTE）。在 <code>FROM</code> 或 <code>JOIN</code> 后输入 CTE 名称，或输入其别名和一个点，即可选择它的列，无需执行查询。</p>
       </figcaption>
     </figure>
 
@@ -311,7 +311,7 @@
         <h3 class="text-xl font-bold">交互式数据库关系图</h3>
         <p class="mt-3 leading-relaxed text-ink/80">在可搜索的关系图中查看任意连接的外键。点击表可突出显示其关联，还可以拖动卡片、平移和缩放，并用 <strong>Export SVG</strong> 保存完整的关系图。</p>
         <p class="mt-3 leading-relaxed text-ink/80">可折叠的小地图显示所有表和当前可见区域。点击或拖动它，即可在大型结构中移动。</p>
-        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 搜索框也能查找列。选择一个匹配项，即可将其所在的表居中并高亮显示该列。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">搜索框也能查找列。选择一个匹配项，即可将其所在的表居中并高亮显示该列。</p>
       </figcaption>
     </figure>
 
@@ -320,7 +320,7 @@
            alt="示例数据库中的查询参数对话框，包含文本、数字和 NULL 值"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
       <figcaption class="lg:col-span-2">
-        <h3 class="text-xl font-bold">查询参数 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <h3 class="text-xl font-bold">查询参数 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">在需要填值的位置写上 <code>:name</code>，CastorDB 会在 <strong>Run</strong>、<strong>Run all</strong> 或 <strong>Explain</strong> 之前询问该值。选择文本、数字或 NULL，无需加引号：CastorDB 会根据所连接的数据库自动添加，因此填入的值不会改变查询的其余部分。</p>
         <p class="mt-3 leading-relaxed text-ink/80">填写的值会一直保留到关闭工作区为止。编辑器和历史记录会保留您所写的原始查询。</p>
       </figcaption>
@@ -331,7 +331,7 @@
            alt="order_items 表的右键菜单，其中 Open referenced row 指向 products"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
       <figcaption class="lg:order-1 lg:col-span-2">
-        <h3 class="text-xl font-bold">跟随外键 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <h3 class="text-xl font-bold">跟随外键 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">打开一个表，右键点击外键值并选择 <strong>Open referenced row</strong>。它所指向的行会在新标签页中打开，并带有自己的筛选条件。</p>
         <p class="mt-3 leading-relaxed text-ink/80">复合键会按所有列筛选，PostgreSQL 和 SQL Server 的外键还可以指向另一个 schema。</p>
       </figcaption>
@@ -342,7 +342,7 @@
            alt="示例数据库中 order_items 的键、索引和 CREATE TABLE 语句"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
       <figcaption class="lg:col-span-2">
-        <h3 class="text-xl font-bold">表结构 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <h3 class="text-xl font-bold">表结构 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">右键点击表或视图并选择 <strong>Structure</strong>，即可查看它的键、索引和触发器，旁边是创建它的 SQL。<strong>Copy SQL</strong> 可复制全部内容。</p>
         <p class="mt-3 leading-relaxed text-ink/80">PostgreSQL 和 SQL Server 不保存表的这段 SQL，因此 CastorDB 会根据系统目录生成，并给出提示。</p>
       </figcaption>
@@ -353,7 +353,7 @@
            alt="浅色主题下示例数据库的查询结果"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
       <figcaption class="lg:order-1 lg:col-span-2">
-        <h3 class="text-xl font-bold">浅色和深色主题 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <h3 class="text-xl font-bold">浅色和深色主题 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">在主页或命令面板中选择 <strong>Dark</strong>、<strong>Light</strong> 或 <strong>System</strong>。更改立即生效，选择 <strong>System</strong> 时，应用打开期间会跟随操作系统。</p>
         <p class="mt-3 leading-relaxed text-ink/80">图表和关系图会按你看到的颜色导出。</p>
       </figcaption>
@@ -364,7 +364,7 @@
            alt="示例 PostgreSQL 服务器上正在运行的查询，其中一个被另一个阻塞"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
       <figcaption class="lg:col-span-2">
-        <h3 class="text-xl font-bold">活动查询 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <h3 class="text-xl font-bold">活动查询 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">查看 PostgreSQL、MySQL、MariaDB、SQL Server、ClickHouse 或 Oracle 服务器正在运行什么：每个查询由谁发出、来自哪个程序、已运行多久以及被什么阻塞。</p>
         <p class="mt-3 leading-relaxed text-ink/80"><strong>Stop</strong> 会在确认后取消一个查询。只读连接只能查看，不能停止。</p>
       </figcaption>
@@ -375,7 +375,7 @@
            alt="两个示例商店之间已更改、已删除和新增的产品"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
       <figcaption class="lg:order-1 lg:col-span-2">
-        <h3 class="text-xl font-bold">比较行数据 <span class="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <h3 class="text-xl font-bold">比较行数据 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">在两个连接中各选一个表，找出缺少、多出或已更改的行，并显示每处更改的旧值和新值。两个表可以位于不同的数据库引擎中。</p>
         <p class="mt-3 leading-relaxed text-ink/80">行按主键或你选择的列配对。不会向任何一个数据库写入内容。</p>
       </figcaption>
@@ -388,7 +388,7 @@
       <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">即时生成图表</h3>
         <p class="mt-3 leading-relaxed text-ink/80">在结果工具栏中选择 <strong>Chart</strong>，即可将已加载的行绘制为柱状图、折线图、饼图或散点图，无需重新运行 SQL。悬停可查看数值，用 <strong>Export PNG</strong> 可保存 1440 × 810 的图片。</p>
-        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 选中两个或更多单元格，即可查看计数、NULL 数量、总和、平均值、最小值和最大值，无需再次执行查询。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">选中两个或更多单元格，即可查看计数、NULL 数量、总和、平均值、最小值和最大值，无需再次执行查询。</p>
       </figcaption>
     </figure>
 
@@ -432,13 +432,13 @@
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
         <h3 class="mt-4 font-semibold">五种数据库引擎</h3>
-        <p class="mt-2 text-sm leading-relaxed text-ink/80">将 SQLite 或 DuckDB 文件拖到窗口中，粘贴 PostgreSQL、MySQL、MariaDB 或 SQL Server 的 URL，或输入主机、端口、数据库、用户、密码和 SSL 模式。</p>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">将 SQLite 或 DuckDB 文件拖到窗口中，粘贴服务器的 URL，或输入主机、端口、数据库、用户、密码和 SSL 模式。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
         <h3 class="mt-4 font-semibold">凭据保存在系统密钥库中</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">保存的密码会存入 Windows 凭据管理器、macOS 钥匙串或 Linux 上的 Secret Service，绝不会写入连接文件。</p>
-        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 选择 <strong>verify-full</strong>，可拒绝证书已过期、主机名不符或颁发机构未知的服务器。如有需要，可添加你自己的 CA 文件。</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80">选择 <strong>verify-full</strong>，可拒绝证书已过期、主机名不符或颁发机构未知的服务器。如有需要，可添加你自己的 CA 文件。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -456,12 +456,12 @@
         <h3 class="mt-4 font-semibold">流式导出</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80"><strong>Export</strong> 将剩余的页以 CSV、JSON 或 JSON Lines 格式流式写入磁盘。复制的行会以制表符分隔的形式粘贴到电子表格中。</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">导出 Excel 工作簿，带有冻结且可筛选的表头，超过一百万行时自动新建工作表；还可导出带类型的 Parquet 文件。可随时取消导出，原有文件保持不变。</p>
-        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 将行复制为 <code>INSERT</code> 语句，或将整个结果导出为 <code>.sql</code> 文件，适用于你选择的引擎，也可以是另一种引擎。</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80">将行复制为 <code>INSERT</code> 语句，或将整个结果导出为 <code>.sql</code> 文件，适用于你选择的引擎，也可以是另一种引擎。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9h6v6H9z"/></svg>
         <h3 class="mt-4 font-semibold">可取消的查询</h3>
-        <p class="mt-2 text-sm leading-relaxed text-ink/80">取消时会停止读取行，并在 PostgreSQL、MySQL 和 SQL Server 上请求服务器端取消。状态栏显示已用时间和行数。</p>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">取消时会停止读取行，并在 PostgreSQL、MySQL、SQL Server、ClickHouse 和 Oracle 上请求服务器端取消。状态栏显示已用时间和行数。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><path d="M17 14v6M14 17h6"/></svg>
@@ -473,7 +473,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
         <h3 class="mt-4 font-semibold">比较数据库结构</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">比较两个连接之间的表、列、类型、可空性、主键和外键，甚至可以比较 SQLite 与 PostgreSQL，并将差异导出为 JSON。</p>
-        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 查看新增、删除和更改了多少个表和列，并将全部差异或仅筛选出的差异保存为易读的 Markdown 报告。</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80">查看新增、删除和更改了多少个表和列，并将全部差异或仅筛选出的差异保存为易读的 Markdown 报告。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
@@ -482,19 +482,19 @@
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>
-        <h3 class="mt-4 font-semibold">SSH 隧道 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
-        <p class="mt-2 text-sm leading-relaxed text-ink/80">使用密码或私钥，通过 SSH 服务器连接 PostgreSQL、MySQL、MariaDB 和 SQL Server。主机密钥会与 <code>known_hosts</code> 核对，或在首次连接时确认。</p>
+        <h3 class="mt-4 font-semibold">SSH 隧道</h3>
+        <p class="mt-2 text-sm leading-relaxed text-ink/80">使用密码或私钥，通过 SSH 服务器连接数据库服务器。主机密钥会与 <code>known_hosts</code> 核对，或在首次连接时确认。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H7a2 2 0 00-2 2v4l-2 2 2 2v4a2 2 0 002 2h1M16 4h1a2 2 0 012 2v4l2 2-2 2v4a2 2 0 01-2 2h-1"/></svg>
-        <h3 class="mt-4 font-semibold">SQL 代码片段 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
+        <h3 class="mt-4 font-semibold">SQL 代码片段</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">将可复用的 SQL 保存到文件夹中，用 <kbd>Ctrl+Shift+K</kbd> 搜索，填写变量并预览结果，然后插入编辑器。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg>
-        <h3 class="mt-4 font-semibold">查询本地文件 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
+        <h3 class="mt-4 font-semibold">查询本地文件</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">拖入 Parquet、CSV 或 JSON 文件，即可预览行、分析列统计信息，并在 DuckDB 工作区中查询所选的列，无需导入数据。</p>
-        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 勾选多个相同格式的文件并选择 <strong>Combine</strong>，即可按名称对齐各列，还可以添加一列显示来源文件。</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80">勾选多个相同格式的文件并选择 <strong>Combine</strong>，即可按名称对齐各列，还可以添加一列显示来源文件。</p>
       </div>
     </div>
 
@@ -566,12 +566,12 @@
 </footer>
 
 <script>
-  const RELEASE = 'https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.5.0/';
+  const RELEASE = 'https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/';
   const BUILDS = {
-    windows: ['Windows x64', 'castordb-v0.5.0-windows-x86_64.zip'],
-    macArm: ['macOS (Apple Silicon)', 'castordb-v0.5.0-macos-arm64.zip'],
-    macIntel: ['macOS (Intel)', 'castordb-v0.5.0-macos-x86_64.zip'],
-    linux: ['Linux x64', 'castordb-v0.5.0-linux-x86_64.tar.gz'],
+    windows: ['Windows x64', 'castordb-v0.6.0-windows-x86_64.zip'],
+    macArm: ['macOS (Apple Silicon)', 'castordb-v0.6.0-macos-arm64.zip'],
+    macIntel: ['macOS (Intel)', 'castordb-v0.6.0-macos-x86_64.zip'],
+    linux: ['Linux x64', 'castordb-v0.6.0-linux-x86_64.tar.gz'],
   };
 
   // Pure so it can be checked from the console: pickBuild('Win32', navigator.userAgent, '').
@@ -599,9 +599,9 @@
     if (key === 'macArm' || key === 'macIntel') {
       const other = key === 'macArm' ? 'macIntel' : 'macArm';
       document.getElementById('hero-note').innerHTML =
-        'v0.5.0 · 芯片不同？ <a class="font-medium text-brand hover:underline" href="' + RELEASE + BUILDS[other][1] + '">' + BUILDS[other][0] + '</a> ·';
+        'v0.6.0 · 芯片不同？ <a class="font-medium text-brand hover:underline" href="' + RELEASE + BUILDS[other][1] + '">' + BUILDS[other][0] + '</a> ·';
     } else {
-      document.getElementById('hero-note').textContent = 'v0.5.0 · 免费开源（MIT）。';
+      document.getElementById('hero-note').textContent = 'v0.6.0 · 免费开源（MIT）。';
     }
   }
   setupHero();
