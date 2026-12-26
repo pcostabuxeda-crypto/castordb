@@ -209,6 +209,12 @@ impl Palette {
                 "Explorer",
                 Message::ValueSearch(crate::value_search::Action::Open),
             );
+            command(
+                "Back up tables to a SQL file",
+                Icon::Download,
+                "Explorer",
+                Message::Backup(crate::backup::Action::Open),
+            );
         }
         if matches!(app.connection, ConnectionState::Connected { kind, .. } if crate::activity::available(kind))
         {

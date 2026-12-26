@@ -681,3 +681,24 @@ async fn rows_match_another_engine() {
     ];
     common::rows_match_another_engine(config(&url, "default"), None, types, "ENGINE = MergeTree").await;
 }
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_backup").await?;
+    let script = common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &[],
+        [
+            "CREATE TABLE `a table` (id UInt32, twice UInt32 MATERIALIZED id * 2, other UInt32 ALIAS id + 1, note String,
+               INDEX notes note TYPE set(10) GRANULARITY 1) ENGINE = MergeTree ORDER BY id;
+             INSERT INTO `a table` (id, note) SELECT number, 'it\\'s; ' || number FROM numbers(1500);
+             CREATE VIEW z_view AS SELECT note FROM `a table`; CREATE VIEW a_view AS SELECT * FROM z_view;",
+            "DROP TABLE by_tag; DROP TABLE top_people; DROP TABLE people; DROP TABLE a_view; DROP TABLE z_view; DROP TABLE `a table`",
+            "INSERT INTO `a table` (id) VALUES (1)",
+        ],
+    )
+    .await;
+    assert!(script.contains("CREATE TABLE `a table`"), "{script}");
+    Ok(())
+}

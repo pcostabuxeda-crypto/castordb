@@ -789,3 +789,41 @@ async fn transactions() {
     let config = PostgresConfig::from_url(&url).expect("url");
     transaction::exercise(ConnectionConfig::Postgres(config)).await;
 }
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() {
+    let driver = driver(&require_pg!()).await;
+    let drop = "DROP SCHEMA IF EXISTS castor_backup, \"castor 2\" CASCADE";
+    let mut cursor = driver.execute(drop.into(), QueryOptions::new(1));
+    while cursor.next_page().await.expect("drop").is_some() {}
+    common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &["castor_backup", "castor 2"],
+        [
+            "CREATE SCHEMA castor_backup; CREATE SCHEMA \"castor 2\"; SET search_path = castor_backup;
+             CREATE TYPE mood AS ENUM ('sad', 'it''s');
+             CREATE TABLE parent (id SERIAL PRIMARY KEY, next INT REFERENCES parent, feelings mood[], code INT);
+             CREATE UNIQUE INDEX codes ON parent (code);
+             CREATE TABLE \"castor 2\".\"a 'child\" (\"i'd\" INT GENERATED ALWAYS AS IDENTITY (START 5) PRIMARY KEY,
+               parent INT REFERENCES parent, code INT REFERENCES parent (code),
+               twice INT GENERATED ALWAYS AS (parent * 2) STORED, note TEXT CHECK (note <> ''));
+             ALTER TABLE parent ADD child INT REFERENCES \"castor 2\".\"a 'child\";
+             CREATE TABLE days (day DATE, id INT, PRIMARY KEY (day, id)) PARTITION BY RANGE (day);
+             CREATE TABLE days_2026 PARTITION OF days FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+             CREATE TABLE days_rest PARTITION OF days DEFAULT; CREATE INDEX ids ON days (id);
+             INSERT INTO days VALUES ('2026-05-01', 1), ('2020-01-01', 2);
+             INSERT INTO parent (feelings, code) SELECT ARRAY['it''s', 'sad']::mood[], n FROM generate_series(1, 1500) n;
+             INSERT INTO \"castor 2\".\"a 'child\" (parent, code, note) VALUES (2, 3, E'back\\\\slash; \\n:one'), (NULL, NULL, NULL);
+             UPDATE parent SET next = id + 1, child = 5 WHERE id < 1500;
+             CREATE FUNCTION wipe() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.feelings := NULL; RETURN NEW; END $$;
+             CREATE TRIGGER wipe BEFORE INSERT ON parent FOR EACH ROW EXECUTE FUNCTION wipe();
+             CREATE VIEW z_view AS SELECT note FROM \"castor 2\".\"a 'child\"; CREATE VIEW a_view AS SELECT * FROM z_view;
+             CREATE MATERIALIZED VIEW kept AS SELECT count(*) AS n FROM parent; CREATE UNIQUE INDEX kept_n ON kept (n);
+             RESET search_path",
+            drop,
+            "INSERT INTO castor_backup.parent (code) VALUES (NULL);
+             INSERT INTO \"castor 2\".\"a 'child\" (parent) VALUES (1);",
+        ],
+    )
+    .await;
+}

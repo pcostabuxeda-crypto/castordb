@@ -29,7 +29,7 @@ pub(crate) const LINKS: &str = r#"SELECT t.name, f."from", f."table", COALESCE(f
     ORDER BY t.name, f.id, f.seq"#;
 
 /// Objects, primary key, indexes and foreign keys, in the order [`structure`] wants them.
-pub(crate) const STRUCTURE: [&str; 4] = [
+pub(crate) const STRUCTURE: [&str; 5] = [
     "SELECT type, name, COALESCE(sql, '') FROM main.sqlite_master
      WHERE tbl_name = ?1 COLLATE NOCASE
      ORDER BY type NOT IN ('table', 'view'), type, name",
@@ -40,6 +40,10 @@ pub(crate) const STRUCTURE: [&str; 4] = [
        WHERE x.key = 1 AND l.origin != 'pk' ORDER BY l.name, x.seqno"#,
     r#"SELECT CAST(id AS TEXT), "from", "table", "to", on_update, on_delete
        FROM pragma_foreign_key_list(?1, 'main') ORDER BY id DESC, seq"#,
+    // Generated columns, then a row without a name if a virtual table owns this one.
+    "SELECT name FROM pragma_table_xinfo(?1, 'main') WHERE hidden IN (2, 3)
+     UNION ALL SELECT NULL FROM pragma_table_list
+     WHERE schema = 'main' AND name = ?1 COLLATE NOCASE AND type = 'shadow'",
 ];
 
 fn text(row: &Row, index: usize) -> String {
@@ -105,7 +109,7 @@ pub(crate) fn schema(kind: DriverKind, columns: &[Row], links: &[Row]) -> Schema
 
 /// `found` holds the rows of each query in [`STRUCTURE`].
 pub(crate) fn structure(table: &TableRef, found: &[Vec<Row>]) -> Result<Structure, DbError> {
-    let [objects, primary, indexes, links] = found else {
+    let [objects, primary, indexes, links, computed] = found else {
         return Err(DbError::Internal("incomplete table structure".into()));
     };
     if objects.is_empty() {
@@ -114,13 +118,25 @@ pub(crate) fn structure(table: &TableRef, found: &[Vec<Row>]) -> Result<Structur
     let mut out = Structure::default();
     for row in objects {
         let sql = text(row, 2);
-        out.push_sql(&sql);
-        if text(row, 0) == "trigger" {
-            let name = text(row, 1);
-            out.triggers.push(Item {
-                detail: structure::trigger_event(&sql, &name),
-                name,
-            });
+        match text(row, 0).as_str() {
+            "trigger" => {
+                out.push_trigger(&sql);
+                let name = text(row, 1);
+                out.triggers.push(Item {
+                    detail: structure::trigger_event(&sql, &name),
+                    name,
+                });
+            }
+            // Indexes that belong to a key have no SQL.
+            "index" if sql.is_empty() => {}
+            "index" => out.push_index(&sql),
+            _ => out.push_table(&sql),
+        }
+    }
+    for row in computed {
+        match row.first() {
+            Some(Value::Null) | None => out.parts.create.clear(),
+            Some(name) => out.parts.computed.push(name.to_text().into_owned()),
         }
     }
     let texts = |rows: &[&Row], index| rows.iter().map(|row| text(row, index)).collect::<Vec<_>>();

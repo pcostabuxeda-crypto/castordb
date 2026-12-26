@@ -20,23 +20,73 @@ pub struct Structure {
     /// The engine does not keep the original statement, so CastorDB wrote
     /// `sql` from the catalog and it can miss engine-specific options.
     pub rebuilt: bool,
+    pub parts: Parts,
+}
+
+/// The same definition as [`Structure::sql`], in the pieces that a backup runs
+/// at different moments. Every piece is one or more complete statements.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Parts {
+    /// Types and sequences that the table uses.
+    pub before: Vec<String>,
+    /// The table or view alone. Empty when another table creates it.
+    pub create: String,
+    /// Columns that take no values, because the server works them out.
+    pub computed: Vec<String>,
+    /// Indexes, counters and what else needs the rows.
+    pub after: Vec<String>,
+    /// Foreign keys, where they can be added later.
+    pub links: Vec<String>,
+    pub triggers: Vec<String>,
 }
 
 impl Structure {
     /// Adds a statement to `sql`, ending it when the engine left that out.
     pub(crate) fn push_sql(&mut self, statement: &str) {
-        let statement = statement.trim();
+        let statement = ended(statement);
         if statement.is_empty() {
             return;
         }
         if !self.sql.is_empty() {
             self.sql.push_str("\n\n");
         }
-        self.sql.push_str(statement);
-        if !statement.ends_with(';') {
-            self.sql.push(';');
-        }
+        self.sql.push_str(&statement);
     }
+
+    pub(crate) fn push_table(&mut self, statement: &str) {
+        self.push_sql(statement);
+        self.parts.create = ended(statement);
+    }
+
+    pub(crate) fn push_index(&mut self, statement: &str) {
+        self.push_sql(statement);
+        self.parts.after.push(ended(statement));
+    }
+
+    pub(crate) fn push_trigger(&mut self, statement: &str) {
+        self.push_sql(statement);
+        self.parts.triggers.push(ended(statement));
+    }
+
+    /// Something that this SQL leaves out.
+    pub(crate) fn push_note(&mut self, note: &str) {
+        let note = format!("-- {}", note.replace(['\n', '\r'], " "));
+        self.sql.push_str(&format!("\n\n{note}"));
+        self.parts.after.push(note);
+    }
+}
+
+fn ended(statement: &str) -> String {
+    let statement = statement.trim();
+    let last = statement.lines().last().unwrap_or_default();
+    let end = match last {
+        "" => "",
+        // Do not end a comment instead.
+        last if last.contains("--") => "\n;",
+        last if last.ends_with(';') => "",
+        _ => ";",
+    };
+    format!("{statement}{end}")
 }
 
 /// `CREATE TABLE name (...)` with one column or constraint per line.

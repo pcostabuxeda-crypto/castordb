@@ -340,7 +340,8 @@ impl DatabaseDriver for SqlServerDriver {
                          + COALESCE(' IDENTITY(' + CONVERT(varchar(40), ic.seed_value) + ', ' \
                              + CONVERT(varchar(40), ic.increment_value) + ')', '') \
                          + COALESCE(' CONSTRAINT ' + QUOTENAME(d.name) + ' DEFAULT ' + d.definition, '') \
-                         + CASE c.is_nullable WHEN 1 THEN ' NULL' ELSE ' NOT NULL' END END \
+                         + CASE c.is_nullable WHEN 1 THEN ' NULL' ELSE ' NOT NULL' END END, c.name, \
+                       CONVERT(int, CASE WHEN c.is_computed = 1 OR c.system_type_id = 189 THEN 1 ELSE 0 END) \
                      FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
                      LEFT JOIN sys.computed_columns cc \
                        ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
@@ -353,6 +354,10 @@ impl DatabaseDriver for SqlServerDriver {
                 .await?;
             for row in &columns {
                 parts.push(text(row, 0)?);
+                // Computed columns and row versions (type 189).
+                if row.try_get::<i32, _>(2)? == Some(1) {
+                    out.parts.computed.push(text(row, 1)?);
+                }
             }
         }
         let keys = self
@@ -380,7 +385,7 @@ impl DatabaseDriver for SqlServerDriver {
                 detail: format!("{key} {}", structure::list(&columns)),
             });
         }
-        let links = self
+        let found = self
             .rows(
                 "SELECT f.name, COL_NAME(k.parent_object_id, k.parent_column_id), \
                         OBJECT_SCHEMA_NAME(f.referenced_object_id), OBJECT_NAME(f.referenced_object_id), \
@@ -393,14 +398,15 @@ impl DatabaseDriver for SqlServerDriver {
                 id,
             )
             .await?;
-        for (name, rows) in by_name(&links)? {
+        let mut links = Vec::new();
+        for (name, rows) in by_name(&found)? {
             let (columns, references) = (texts(&rows, 1)?, texts(&rows, 4)?);
             let target = TableRef {
                 schema: Some(text(rows[0], 2)?),
                 name: text(rows[0], 3)?,
             };
             let (update, delete) = (text(rows[0], 5)?, text(rows[0], 6)?);
-            parts.push(format!(
+            links.push(format!(
                 "CONSTRAINT {} {}",
                 kind.quote(&name),
                 structure::foreign_key(
@@ -432,12 +438,18 @@ impl DatabaseDriver for SqlServerDriver {
             ));
         }
         if view {
-            out.push_sql(&source(object, 1)?);
+            let source = source(object, 1)?;
+            out.push_sql(&source);
+            out.parts.create = own_batch(&source);
         } else {
-            out.push_sql(&structure::create_table(
-                &format!("CREATE TABLE {target}"),
-                &parts,
-            ));
+            let head = format!("CREATE TABLE {target}");
+            out.parts.create = format!("{};", structure::create_table(&head, &parts));
+            out.parts.links = links
+                .iter()
+                .map(|link| format!("ALTER TABLE {target} ADD {link};"))
+                .collect();
+            parts.append(&mut links);
+            out.push_sql(&structure::create_table(&head, &parts));
             out.rebuilt = true;
         }
         self.structure_indexes(&target, &mut out).await?;
@@ -453,7 +465,9 @@ impl DatabaseDriver for SqlServerDriver {
         for (name, rows) in by_name(&triggers)? {
             // SQL Server only accepts CREATE TRIGGER as the first statement of a batch.
             out.sql.push_str("\nGO");
-            out.push_sql(&source(rows[0], 1)?);
+            let source = source(rows[0], 1)?;
+            out.push_sql(&source);
+            out.parts.triggers.push(own_batch(&source));
             out.triggers.push(Item {
                 name,
                 detail: format!("{}{}", text(rows[0], 2)?, texts(&rows, 3)?.join(", ")),
@@ -540,6 +554,13 @@ impl DatabaseDriver for SqlServerDriver {
     }
 }
 
+/// `CREATE VIEW` and `CREATE TRIGGER` must be alone in their batch. Unlike
+/// `GO`, which only some tools understand, this works in every script.
+fn own_batch(source: &str) -> String {
+    let source = source.trim().trim_end_matches(';');
+    format!("EXEC sys.sp_executesql N'{}';", source.replace('\'', "''"))
+}
+
 impl SqlServerDriver {
     async fn structure_indexes(&self, target: &str, out: &mut Structure) -> Result<(), DbError> {
         let kind = self.kind();
@@ -581,17 +602,14 @@ impl SqlServerDriver {
             let (unique, method) = (text(rows[0], 4)?, text(rows[0], 5)?);
             // Clustered and nonclustered B-trees. The rest have a syntax of their own.
             let detail = if matches!(rows[0].try_get::<i32, _>(7)?, Some(1 | 2)) {
-                out.push_sql(&format!(
+                out.push_index(&format!(
                     "CREATE {unique}{method} INDEX {} ON {target} {}",
                     kind.quote(&name),
                     body(true)?
                 ));
                 format!("{unique}{method} {}", body(false)?)
             } else {
-                out.sql.push_str(&format!(
-                    "\n\n-- {method} index {} is not included.",
-                    kind.quote(&name)
-                ));
+                out.push_note(&format!("{method} index {} is not included.", kind.quote(&name)));
                 method
             };
             out.indexes.push(Item { name, detail });

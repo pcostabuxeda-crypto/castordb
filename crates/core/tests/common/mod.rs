@@ -734,3 +734,73 @@ pub async fn rows_match_another_engine(
         }
     }
 }
+
+/// Runs `setup`, backs up its tables and views (those in `schemas`, or all),
+/// runs `drop` and then the backup, and expects the same rows and structure.
+/// Then `next` must work, which adds rows with the numbers that follow.
+pub async fn a_backup_can_be_run_again(
+    driver: &dyn DatabaseDriver,
+    schemas: &[&str],
+    [setup, drop, next]: [&str; 3],
+) -> String {
+    use castordb_core::{backup, TableInfo};
+
+    async fn run(driver: &dyn DatabaseDriver, sql: &str) -> Vec<Row> {
+        let mut cursor = driver.execute(sql.to_owned(), QueryOptions::new(100));
+        let mut rows = Vec::new();
+        while let Some(page) = cursor
+            .next_page()
+            .await
+            .unwrap_or_else(|error| panic!("{error}\n{sql}"))
+        {
+            rows.extend(page.rows);
+        }
+        rows
+    }
+    type Snapshot = Vec<(TableInfo, Vec<Row>, String)>;
+    async fn snapshot(driver: &dyn DatabaseDriver, schemas: &[&str]) -> Snapshot {
+        let mut found = Vec::new();
+        for info in driver.list_tables().await.expect("tables") {
+            let schema = info.table.schema.as_deref().unwrap_or_default();
+            if schemas.is_empty() || schemas.contains(&schema) {
+                let name = info.table.sql_name_for(driver.kind());
+                let mut rows = run(driver, &format!("SELECT * FROM {name}")).await;
+                rows.sort_by_cached_key(|row| format!("{row:?}"));
+                let structure = driver.structure(&info.table).await.expect("structure");
+                // Oracle remembers that its restored counter went on from there.
+                let sql = structure.sql.replace("START WITH 1101", "START WITH 1");
+                found.push((info, rows, sql));
+            }
+        }
+        found
+    }
+    run(driver, setup).await;
+    let before = snapshot(driver, schemas).await;
+    assert!(before.len() > 2);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("backup.sql");
+    let tables: Vec<_> = before.iter().map(|(info, ..)| info.clone()).collect();
+    let rows = backup::write(driver, path.clone(), tables.clone(), Default::default(), |_| {})
+        .await
+        .expect("backup");
+    assert!(rows > 0);
+    let script = std::fs::read_to_string(&path).expect("read backup");
+
+    let cancelled = tokio_util::sync::CancellationToken::new();
+    cancelled.cancel();
+    let result = backup::write(driver, path.clone(), tables, cancelled, |_| {}).await;
+    assert!(result.is_err_and(|error| error.is_cancelled()));
+    assert_eq!(std::fs::read_to_string(&path).expect("still there"), script);
+    assert_eq!(std::fs::read_dir(dir.path()).expect("folder").count(), 1);
+
+    run(driver, drop).await;
+    assert_eq!(snapshot(driver, schemas).await, []);
+    run(driver, &script).await;
+    let after = snapshot(driver, schemas).await;
+    for (before, after) in before.iter().zip(&after) {
+        assert_eq!(before, after, "\n{script}");
+    }
+    assert_eq!(before.len(), after.len());
+    run(driver, next).await;
+    script
+}

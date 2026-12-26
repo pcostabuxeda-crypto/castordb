@@ -15,7 +15,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   asks first.
 - **Find a value** looks for a text in every table and column of a database, counts the rows
   that have it and opens them with one click.
+- **Back up** saves the tables and views you choose, with their rows, in one SQL file that
+  creates them again on the same engine.
+- Scripts for MySQL can have `DELIMITER` lines, as in files made by `mysqldump`.
 - The core API adds the `search` module.
+- The core API adds the `backup` module, `Request::Backup`, `Event::Backup` and `Structure::parts`.
 - The core API adds the `transaction` module, `DatabaseDriver::begin`, `Request::Begin`,
   `Request::Commit`, `Request::Rollback` and `Event::Transaction`.
 - The Windows executable shows its product name, description and version under
@@ -28,6 +32,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The window closes even if the session recovery copy cannot be saved, unless there are
   unsaved drafts to keep. Saving now waits for a moment when an antivirus or another
   program is using the file.
+- `INSERT` statements for Oracle write line breaks as `CHR(10)`, because SQL*Plus stops at a line
+  that ends in `;` even inside a text.
 
 ## [0.6.0] - 2026-12-25
 

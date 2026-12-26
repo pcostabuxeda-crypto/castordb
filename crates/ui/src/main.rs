@@ -3,6 +3,7 @@
 
 mod activity;
 mod app;
+mod backup;
 mod chart;
 mod completion;
 mod connection_form;

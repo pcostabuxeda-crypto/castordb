@@ -224,7 +224,35 @@ impl DatabaseDriver for DuckDbDriver {
                  UNION ALL SELECT '', '', sql FROM duckdb_views()
                  WHERE database_name=current_database() AND schema_name=$1 AND view_name=$2",
             )? {
-                out.push_sql(&sql);
+                out.push_table(&sql);
+            }
+            // DuckDB writes the types into the table, but not the sequences of its defaults.
+            for (schema, name, sql) in items(
+                "SELECT schema_name, sequence_name, sql FROM duckdb_sequences() s
+                 WHERE database_name=current_database() AND EXISTS (
+                   SELECT 1 FROM duckdb_columns() c WHERE c.database_name=current_database()
+                   AND c.schema_name=$1 AND c.table_name=$2 AND contains(c.column_default, 'nextval(')
+                   AND contains(c.column_default, s.sequence_name))
+                 ORDER BY schema_name, sequence_name",
+            )? {
+                let sequence = TableRef {
+                    schema: Some(schema),
+                    name,
+                };
+                // Its options, which start where the next number does.
+                if let Some(at) = sql.find(" INCREMENT BY ") {
+                    let name = sequence.sql_name();
+                    out.parts
+                        .before
+                        .push(format!("CREATE SEQUENCE {name}{}", &sql[at..]));
+                }
+            }
+            for (name, _, _) in items(
+                "SELECT column_name, '', '' FROM information_schema.columns
+                 WHERE table_catalog=current_database() AND table_schema=$1 AND table_name=$2
+                 AND is_generated='ALWAYS'",
+            )? {
+                out.parts.computed.push(name);
             }
             if out.sql.is_empty() {
                 return Err(structure::missing(&table));
@@ -244,7 +272,7 @@ impl DatabaseDriver for DuckDbDriver {
                  WHERE database_name=current_database() AND schema_name=$1 AND table_name=$2
                  ORDER BY index_name",
             )? {
-                out.push_sql(&sql);
+                out.push_index(&sql);
                 out.indexes.push(Item { name, detail });
             }
             Ok(out)

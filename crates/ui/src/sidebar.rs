@@ -140,6 +140,15 @@ impl<'a> SidebarView<'a> {
                 .width(Fill)
                 .style(ui::secondary),
             );
+            content = content.push(
+                ui::action(
+                    Icon::Download,
+                    "Back up",
+                    Message::Backup(crate::backup::Action::Open),
+                )
+                .width(Fill)
+                .style(ui::secondary),
+            );
             if matches!(self.state, ConnectionState::Connected { kind, .. } if activity::available(*kind)) {
                 content = content.push(
                     ui::action(

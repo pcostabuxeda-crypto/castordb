@@ -347,3 +347,28 @@ async fn insert_export_rebuilds_the_table() -> Result<(), DbError> {
 async fn transactions() {
     transaction::exercise(config(":memory:")).await;
 }
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    common::a_backup_can_be_run_again(
+        db.as_ref(),
+        &[],
+        [
+            "CREATE SCHEMA other; CREATE SEQUENCE other.\"my ids\" START 5; CREATE TYPE mood AS ENUM ('sad', 'it''s');
+             CREATE TABLE parent (id INT DEFAULT nextval('other.\"my ids\"') PRIMARY KEY, feeling mood,
+               twice INT GENERATED ALWAYS AS (id * 2));
+             CREATE TABLE a_child (id INT, parent INT REFERENCES parent (id));
+             CREATE TABLE other.\"far away\" (day DATE);
+             CREATE UNIQUE INDEX one ON a_child (id);
+             CREATE VIEW z_view AS SELECT feeling FROM parent; CREATE VIEW a_view AS SELECT * FROM z_view;
+             INSERT INTO parent (feeling) SELECT 'it''s' FROM range(1500);
+             INSERT INTO a_child VALUES (1, 6); INSERT INTO other.\"far away\" VALUES ('2026-01-02');",
+            "DROP VIEW a_view; DROP VIEW z_view; DROP TABLE a_child; DROP TABLE parent; DROP SCHEMA other CASCADE;
+             DROP TYPE mood",
+            "INSERT INTO parent (feeling) VALUES ('sad')",
+        ],
+    )
+    .await;
+    Ok(())
+}

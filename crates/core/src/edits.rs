@@ -214,15 +214,20 @@ fn oracle_comparable(data_type: &str) -> bool {
 fn oracle_text(text: &str) -> Result<String, &'static str> {
     // A character takes up to four bytes.
     const PIECE: usize = 1000;
+    // SQL*Plus ends a statement at a line that ends in `;`, even inside a string.
+    let literal = |text: &str| {
+        let text = literal(DriverKind::Oracle, text)?;
+        Ok(text.replace('\n', "' || CHR(10) ||\n'"))
+    };
     if text.len() <= 4 * PIECE {
-        return literal(DriverKind::Oracle, text);
+        return literal(text);
     }
     let chars: Vec<char> = text.chars().collect();
     let pieces = chars
         .chunks(PIECE)
         .map(|piece| {
             let piece: String = piece.iter().collect();
-            Ok(format!("TO_CLOB({})", literal(DriverKind::Oracle, &piece)?))
+            Ok(format!("TO_CLOB({})", literal(&piece)?))
         })
         .collect::<Result<Vec<_>, &str>>()?;
     Ok(pieces.join(" || "))

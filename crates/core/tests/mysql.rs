@@ -507,3 +507,30 @@ async fn transactions() {
     fixture(&url, "castor_tx").await.close().await;
     transaction::exercise(ConnectionConfig::MySql(config(&url, "castor_tx"))).await;
 }
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() {
+    let driver = fixture(&require_mysql!(), "castor_backup").await;
+    let script = common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &[],
+        [
+            "CREATE TABLE parent (id INT AUTO_INCREMENT PRIMARY KEY, next INT, at TIMESTAMP NULL, raw BLOB,
+               CONSTRAINT `next, one` FOREIGN KEY (next) REFERENCES parent (id) ON DELETE SET NULL);
+             CREATE TABLE `a ch``ild` (id INT PRIMARY KEY, parent INT, twice INT GENERATED ALWAYS AS (id * 2) STORED,
+               note TEXT, made DATETIME DEFAULT CURRENT_TIMESTAMP, KEY notes (note(5)), FOREIGN KEY (parent) REFERENCES parent (id));
+             ALTER TABLE parent ADD child INT, ADD FOREIGN KEY (child) REFERENCES `a ch``ild` (id);
+             INSERT INTO parent (at, raw) WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 900)
+               SELECT '2026-01-02 03:04:05', X'00FF' FROM n;
+             INSERT INTO `a ch``ild` (id, parent, note) VALUES (0, 2, 'it''s \\\\ \n:one;'), (7, NULL, NULL);
+             UPDATE parent SET next = id + 1, child = 7 WHERE id < 900;
+             CREATE TRIGGER wipe BEFORE INSERT ON parent FOR EACH ROW BEGIN SET NEW.raw = NULL; SET NEW.at = NULL; END;
+             CREATE TRIGGER trimmed BEFORE INSERT ON `a ch``ild` FOR EACH ROW SET NEW.note = TRIM(NEW.note);
+             CREATE VIEW z_view AS SELECT note FROM `a ch``ild`; CREATE VIEW a_view AS SELECT * FROM z_view;",
+            "DROP VIEW a_view, z_view, top_people; SET foreign_key_checks = 0; DROP TABLE people, parent, `a ch``ild`; SET foreign_key_checks = 1",
+            "INSERT INTO parent (child) VALUES (0)",
+        ],
+    )
+    .await;
+    assert_eq!(script.matches("DELIMITER $$").count(), 1, "{script}");
+}
