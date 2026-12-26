@@ -483,7 +483,7 @@ async fn structure_can_be_run_again() -> Result<(), DbError> {
 
 #[tokio::test]
 async fn imports_create_tables_and_report_partial_writes() -> Result<(), DbError> {
-    use castordb_core::import::{import_csv, ColumnType, ImportColumn, ImportPlan};
+    use castordb_core::import::{import_file, ColumnType, ImportColumn, ImportPlan};
     let Some(url) = url() else { return Ok(()) };
     let driver = fixture(&url, "castor_import").await?;
     let dir = tempfile::tempdir()?;
@@ -493,8 +493,11 @@ async fn imports_create_tables_and_report_partial_writes() -> Result<(), DbError
     };
     let plan = |path, table: &str, create, columns: &[(&str, ColumnType)]| ImportPlan {
         path,
-        delimiter: b',',
-        has_header: true,
+        options: castordb_core::import::Options {
+            delimiter: b',',
+            has_header: true,
+            sheet: 0,
+        },
         table: TableRef {
             schema: None,
             name: table.into(),
@@ -510,7 +513,7 @@ async fn imports_create_tables_and_report_partial_writes() -> Result<(), DbError
             })
             .collect(),
     };
-    let import = |plan| import_csv(Arc::clone(&driver), plan, Default::default(), |_| {});
+    let import = |plan| import_file(Arc::clone(&driver), plan, Default::default(), |_| {});
 
     use ColumnType::{Boolean, Date, DateTime, Decimal, Integer, Text};
     let all = [
@@ -541,6 +544,13 @@ async fn imports_create_tables_and_report_partial_writes() -> Result<(), DbError
     );
     assert_eq!(rows[0].rows[1][1], text(""));
     assert_eq!(rows[0].rows[1].iter().filter(|v| v.is_null()).count(), 5);
+
+    // Unlike CSV, JSON has text that is missing.
+    let path = write("nulls.json", r#"[{"i": 1, "t": null}, {"i": 2, "t": ""}]"#)?;
+    let columns = [("i", Integer), ("t", Text)];
+    assert_eq!(import(plan(path, "nulls", true, &columns)).await?, 2);
+    let rows = run_all(&driver, "SELECT t FROM nulls ORDER BY i", 10).await?;
+    assert_eq!(rows[0].rows, [[Value::Null], [text("")]]);
 
     // A bad value removes the new table again, and a NULL does not become 0.
     let bad = write("bad.csv", "id,name\n1,a\nx,b\n")?;

@@ -66,7 +66,7 @@ impl App {
             | Message::FilePicked(Some(_)) => true,
             Message::FileDropped(path) => {
                 !super::is_sql_file(path)
-                    && !crate::import_wizard::is_csv_file(path)
+                    && !crate::import_wizard::is_import_file(path)
                     && super::data_reader(path).is_none()
             }
             _ => false,

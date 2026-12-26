@@ -138,7 +138,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
 - **[Query files with DuckDB](docs/assets/workspace-duckdb.png)**. Choose **Start DuckDB in memory** on Home.
   Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
   You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
-  `SELECT * FROM 'sales.parquet' LIMIT 100;`. Outside the file explorer, dropping a CSV opens the import wizard.
+  `SELECT * FROM 'sales.parquet' LIMIT 100;`. Outside the file explorer, dropping a CSV or Excel file opens the import wizard.
   Use absolute paths for files outside the working directory. Only run trusted SQL and open
   trusted files. [DuckDB can access local files](https://duckdb.org/docs/current/operations_manual/securing_duckdb/overview).
   The engine includes Parquet and JSON support and disables automatic extension downloads.
@@ -199,13 +199,20 @@ median startup time of 0.76 s and used 211 MiB of private memory.
     that changes type later stops the export with a message: export it as CSV or JSON instead.
   - **INSERT** writes a `.sql` file for the engine you pick, even another
     one. See [Rows as INSERT statements](#rows-as-insert-statements).
-- **Import CSV.** Choose **Import CSV** in the tab bar or drop a `.csv` or `.tsv` file on the window.
-  CastorDB detects the separator, the header row and each column's type, which you can change,
-  and previews the first 100 rows. Create a new table or match the CSV columns to an existing one.
+- **Import files.** Choose **Import file** in the tab bar to load a CSV, Excel, OpenDocument, JSON or Parquet
+  file into a table of any engine. You can also drop a `.csv`, `.tsv` or workbook on the window. A JSON or Parquet
+  file dropped on DuckDB opens as a query; on the other engines it opens the import.
+  CastorDB previews the first 100 rows and detects each column's type, which you can change.
+  Create a new table or match the file columns to an existing one.
   The whole file goes in one transaction: if a value does not fit, or you cancel, nothing is imported.
-  Use UTF-8 or UTF-16 with a byte order mark (Excel's **Unicode Text**). Pick `.txt` files through
-  **Import CSV**. A first line such as `sep=;` sets the separator and stays out of the data.
-  Quoted values can contain separators, quotes and line breaks.
+  - **CSV**: CastorDB detects the separator and the header row.
+    Use UTF-8 or UTF-16 with a byte order mark (Excel's **Unicode Text**). Pick `.txt` files through
+    **Import file**. A first line such as `sep=;` sets the separator and stays out of the data.
+    Quoted values can contain separators, quotes and line breaks.
+  - **Excel and OpenDocument** (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`): choose the sheet. Blank cells become
+    `NULL` and formulas give their last saved result. The sheet is read whole into memory.
+  - **JSON and Parquet**: column names and types come from the file. Lists and objects are stored as JSON text,
+    and times with a zone are converted to UTC. JSON can be one list of objects or one object per line.
 
 Version 0.6.0 does not support SSH agents or jump chains, client certificates or plugins.
 
@@ -545,7 +552,7 @@ the editor says so when it happens:
 | ClickHouse, Turso and libSQL | Not available |
 
 A transaction runs one query at a time, so a new run closes the previous result: the rows already loaded stay,
-but to see more you run it again. Grid edits and CSV imports have their own transaction
+but to see more you run it again. Grid edits and file imports have their own transaction
 and wait until you end yours. Read-only connections have nothing to commit. An open transaction
 can block other users, so do not leave one waiting.
 
@@ -636,7 +643,7 @@ Some things differ from the other engines, because ClickHouse has no transaction
 several rows can share a primary key:
 
 - Table previews are read-only. To change data, write the SQL in the editor.
-- A CSV import into a new table removes the table again if a value does not fit. In an
+- A file import into a new table removes the table again if a value does not fit. In an
   existing table, rows are added in steps of about 16 MB and the earlier steps stay. The
   error says how many rows were added.
 - A script runs in one session, so `SET`, `USE` and temporary tables work for the rest of
@@ -692,9 +699,9 @@ paste its `http://127.0.0.1:8080` address, which turns SSL off.
 - The SQL is SQLite's. A script runs statement by statement in one session, so a `BEGIN` lasts
   until `COMMIT` or the end of the script. As in a local file, what ran before an error stays
   unless you opened a transaction.
-- Grid edits and CSV imports run in one transaction. The server ends a transaction that keeps
+- Grid edits and file imports run in one transaction. The server ends a transaction that keeps
   other writers waiting for a few seconds; CastorDB then reports it and nothing is saved.
-- The protocol cannot carry infinite numbers. They show as `±Infinity`, and a CSV import refuses
+- The protocol cannot carry infinite numbers. They show as `±Infinity`, and a file import refuses
   them.
 - `ATTACH`, `VACUUM` and some `PRAGMA` statements are refused by the server.
 - Read-only connections ask the server whether a statement writes before running it. Use a
@@ -759,7 +766,7 @@ live environment and access mode even while you edit the form.
 In read-only mode, run one `SELECT`, `WITH` or `VALUES` statement at a time.
 DuckDB, PostgreSQL, MySQL and ClickHouse also accept `SHOW` and `TABLE`. Browsing and exports stay available.
 DuckDB requires an existing file in read-only mode and disables external file access.
-CastorDB disables grid edits and CSV imports, opens SQLite files read-only with
+CastorDB disables grid edits and file imports, opens SQLite files read-only with
 [`query_only`](https://www.sqlite.org/pragma.html#pragma_query_only) enabled and
 runs PostgreSQL and MySQL queries in [read-only transactions](https://www.postgresql.org/docs/17/sql-set-transaction.html).
 SQL Server has no read-only session, so CastorDB asks the server to compile the
@@ -879,6 +886,12 @@ search for `theme` in the command palette. The change applies at once and Castor
 
 ![Query results in the light theme](docs/assets/workspace-light.png)
 
+## Zoom
+
+Press **Ctrl/Cmd and +** or **Ctrl/Cmd and -** to make everything in the window larger or
+smaller, from 80% to 200%, and **Ctrl/Cmd+0** to go back to 100%. The home page has the same
+buttons. CastorDB remembers the size. Large sizes need a large window: text can be cut off in a small one.
+
 ## Shortcuts
 
 Use **Commands** in the tab bar or press **Ctrl+Shift+P** to
@@ -921,6 +934,7 @@ On macOS, use **Cmd** in place of **Ctrl** and **Option** in place of **Alt**.
 | Action | Keys |
 | --- | --- |
 | Search commands, tabs and database objects | **Ctrl+Shift+P** |
+| Zoom in / out / back to 100% | **Ctrl and +** / **Ctrl and -** / **Ctrl+0** |
 | Open SQL snippets | **Ctrl+Shift+K** |
 | Find a table or view | **Ctrl+P** |
 | Open or close a query tab | **Ctrl+T** / **Ctrl+W** |
@@ -1000,7 +1014,7 @@ See the [changelog](CHANGELOG.md) for release history. Everyone taking part foll
 [SECURITY.md](SECURITY.md), never in a public issue. [ACCESSIBILITY.md](ACCESSIBILITY.md) lists
 what works with assistive technology, known limitations and how to report a barrier.
 
-- [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON/Excel/Parquet/INSERT export and CSV import.
+- [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON/Excel/Parquet/INSERT export and file import.
 - [castordb-ui](crates/ui) provides the Iced desktop app and talks to the engine over channels.
 
 <details>
@@ -1032,7 +1046,7 @@ crates/
       export.rs            streaming CSV, JSON, JSON Lines, Excel, Parquet and INSERT export
       diff.rs              rows that differ between two tables
       insert.rs            rows as INSERT statements for each engine
-      import.rs            CSV sniffing, preview and transactional import
+      import.rs            preview and transactional import of CSV, Excel, JSON and Parquet
       sample.rs            generated sample SQLite database
       activity.rs          queries running on the server
       structure.rs         keys, indexes, triggers and SQL definition of a table
@@ -1040,7 +1054,7 @@ crates/
       params.rs            `:name` query parameters, quoted for each engine
       engine.rs            Request/Event channels used by front-ends
     tests/sqlite.rs        end-to-end tests (SQLite)
-    tests/import.rs        CSV import into SQLite: types, mapping, rollback
+    tests/import.rs        file import into SQLite: types, mapping, rollback
     tests/postgres.rs      end-to-end tests (PostgreSQL, opt-in)
     tests/mysql.rs         end-to-end tests (MySQL and MariaDB, opt-in)
     tests/sqlserver.rs     end-to-end tests (SQL Server, opt-in)
@@ -1061,7 +1075,7 @@ crates/
       editor.rs            what to run: selection, statement at cursor or script
       highlighter.rs       SQL syntax highlighting
       grid.rs              virtualised result grid
-      import_wizard.rs     CSV import wizard: preview, types, mapping, progress
+      import_wizard.rs     file import wizard: preview, types, mapping, progress
 ```
 
 </details>

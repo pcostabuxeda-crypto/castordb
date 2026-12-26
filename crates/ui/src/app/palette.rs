@@ -375,6 +375,14 @@ impl Palette {
                 command(title, Icon::Settings, detail, Message::SetTheme(appearance));
             }
         }
+        command("Zoom in", Icon::Settings, "Ctrl++", Message::Zoom(ui::Zoom::In));
+        command("Zoom out", Icon::Settings, "Ctrl+-", Message::Zoom(ui::Zoom::Out));
+        command(
+            "Reset zoom",
+            Icon::Settings,
+            "Ctrl+0",
+            Message::Zoom(ui::Zoom::Reset),
+        );
         match app.renderer {
             crate::rendering::Renderer::Software => command(
                 "Use GPU rendering",
@@ -399,7 +407,7 @@ impl Palette {
         }
         if connected && !app.safety.read_only {
             command(
-                "Import CSV file",
+                "Import file",
                 Icon::Upload,
                 "Database",
                 Message::Import(crate::import_wizard::ImportAction::Open),

@@ -9,6 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Zoom the whole window from 80% to 200% with **Ctrl/Cmd and +**, **Ctrl/Cmd and -** and
+  **Ctrl/Cmd+0**, or from the home page. CastorDB remembers the size.
+- Import Excel, OpenDocument, JSON and Parquet files into a table of any engine, with the same preview,
+  type choice and single transaction as CSV. **Import CSV** is now **Import file**.
+- The core API adds `import::Format`, `import::Options` and `import::local_literal`, and renames
+  `import_csv` to `import_file` and `CsvPreview` to `Preview`.
 - Transactions for SQLite, DuckDB, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle. Click
   **Begin transaction**, run your changes, look at the result and then **Commit** or **Roll back**.
   A run that fails undoes only itself where the engine allows it. Disconnecting or closing

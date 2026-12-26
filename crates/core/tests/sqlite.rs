@@ -31,8 +31,11 @@ async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError>
     // Permission takes precedence over CSV validation and opening the path.
     let plan = castordb_core::import::ImportPlan {
         path: fx.path.with_extension("missing.csv"),
-        delimiter: b',',
-        has_header: true,
+        options: castordb_core::import::Options {
+            delimiter: b',',
+            has_header: true,
+            sheet: 0,
+        },
         table: TableRef {
             name: "people".into(),
             schema: None,
@@ -41,7 +44,7 @@ async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError>
         columns: vec![],
     };
     assert!(matches!(
-        castordb_core::import::import_csv(driver.clone(), plan, Default::default(), |_| {}).await,
+        castordb_core::import::import_file(driver.clone(), plan, Default::default(), |_| {}).await,
         Err(DbError::ReadOnly)
     ));
     let mut cursor = driver.execute("SELECT * FROM pragma_query_only".into(), QueryOptions::new(10));
