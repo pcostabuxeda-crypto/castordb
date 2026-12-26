@@ -26,6 +26,7 @@ mod rendering;
 mod safety;
 mod sidebar;
 mod structure;
+mod value_search;
 mod welcome;
 
 use app::Desktop;

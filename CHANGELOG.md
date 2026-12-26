@@ -13,6 +13,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   **Begin transaction**, run your changes, look at the result and then **Commit** or **Roll back**.
   A run that fails undoes only itself where the engine allows it. Disconnecting or closing
   asks first.
+- **Find a value** looks for a text in every table and column of a database, counts the rows
+  that have it and opens them with one click.
+- The core API adds the `search` module.
 - The core API adds the `transaction` module, `DatabaseDriver::begin`, `Request::Begin`,
   `Request::Commit`, `Request::Rollback` and `Event::Transaction`.
 - The Windows executable shows its product name, description and version under
