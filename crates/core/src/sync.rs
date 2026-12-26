@@ -7,10 +7,10 @@ use tokio::sync::mpsc;
 
 use crate::convert::{fitting, Type};
 use crate::diff::{self, Difference, Side};
-use crate::engine::Request;
+use crate::engine::{EngineHandle, Request};
 use crate::insert::{encode, Writer};
 use crate::structure::Structure;
-use crate::{edits, ColumnInfo, ColumnMeta, DbError, DriverKind, InsertInto, Row, Value};
+use crate::{edits, ColumnInfo, ColumnMeta, DbError, DriverKind, InsertInto, Row, TableRef, Value};
 
 /// Most rows that one script changes.
 pub const MAX_ROWS: usize = 10_000;
@@ -40,13 +40,7 @@ pub async fn script(
     if target.kind == DriverKind::ClickHouse && (changes.update || changes.delete) {
         return Err(DbError::Edit(edits::NO_CLICKHOUSE_EDITS));
     }
-    let (reply, mut structure) = mpsc::channel(1);
-    let request = Request::ReadStructure {
-        table: target.table.clone(),
-        reply,
-    };
-    target.engine.send(request).map_err(|_| DbError::NotConnected)?;
-    let structure = structure.recv().await.ok_or(DbError::NotConnected)??;
+    let structure = structure(&target.engine, &target.table).await?;
     let mut report = diff::compare_all(sides, key, read, |report| {
         let rows = [
             (changes.insert, report.only[0]),
@@ -83,6 +77,14 @@ pub async fn script(
         )));
     }
     Ok(script)
+}
+
+pub(crate) async fn structure(engine: &EngineHandle, table: &TableRef) -> Result<Structure, DbError> {
+    let (reply, mut structure) = mpsc::channel(1);
+    let table = table.clone();
+    let request = Request::ReadStructure { table, reply };
+    engine.send(request).map_err(|_| DbError::NotConnected)?;
+    structure.recv().await.ok_or(DbError::NotConnected)?
 }
 
 fn write(
@@ -210,7 +212,7 @@ fn matches(kind: DriverKind, column: &ColumnInfo, value: &Value) -> Result<Strin
 }
 
 /// All or nothing, where the engine can.
-fn start(kind: DriverKind) -> &'static str {
+pub(crate) fn start(kind: DriverKind) -> &'static str {
     match kind {
         DriverKind::Sqlite | DriverKind::LibSql => "BEGIN;\nPRAGMA defer_foreign_keys = ON;\n",
         DriverKind::Postgres => "BEGIN;\n",
@@ -222,7 +224,7 @@ fn start(kind: DriverKind) -> &'static str {
     }
 }
 
-fn end(kind: DriverKind) -> &'static str {
+pub(crate) fn end(kind: DriverKind) -> &'static str {
     match kind {
         DriverKind::ClickHouse => "",
         _ => "\nCOMMIT;\n",
@@ -232,7 +234,7 @@ fn end(kind: DriverKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{engine, ConnectionConfig, TableRef};
+    use crate::{engine, ConnectionConfig};
 
     #[test]
     fn rows_are_found_exactly_or_not_at_all() {

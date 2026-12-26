@@ -283,7 +283,10 @@ fn end(kind: DriverKind) -> &'static str {
 }
 
 /// Statements that create the schemas of `objects`, except the ones every database has.
-fn schemas<'a>(kind: DriverKind, objects: impl Iterator<Item = &'a (TableRef, Parts)>) -> Vec<String> {
+pub(crate) fn schemas<'a>(
+    kind: DriverKind,
+    objects: impl Iterator<Item = &'a (TableRef, Parts)>,
+) -> Vec<String> {
     let statements = objects.filter_map(move |(table, _)| {
         let schema = table.schema.as_deref()?;
         let name = kind.quote(schema);

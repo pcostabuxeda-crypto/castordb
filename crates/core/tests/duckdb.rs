@@ -479,3 +479,8 @@ async fn imports_convert_text_and_keep_defaults_and_keys() -> Result<(), DbError
     assert_eq!(rows[1], expected);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() {
+    transfer::match_structures(config(":memory:"), config(":memory:")).await;
+}

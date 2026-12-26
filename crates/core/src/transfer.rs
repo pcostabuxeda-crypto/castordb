@@ -30,6 +30,14 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// The statements that create the tables, and the foreign keys to add later.
+    pub(crate) fn statements(&self) -> (Vec<String>, Vec<String>) {
+        (
+            self.steps.iter().filter_map(|step| step.create.clone()).collect(),
+            self.links.iter().map(|link| link.sql.clone()).collect(),
+        )
+    }
+
     pub fn tables(&self) -> usize {
         self.steps.len()
     }
@@ -320,7 +328,7 @@ pub fn plan(
 }
 
 /// Oracle writes plain names in capitals, and the others mostly do not.
-fn folded(name: &str, from: DriverKind, to: DriverKind) -> String {
+pub(crate) fn folded(name: &str, from: DriverKind, to: DriverKind) -> String {
     let oracle = DriverKind::Oracle;
     if to == oracle && from != oracle && !name.contains(char::is_uppercase) {
         name.to_uppercase()

@@ -750,3 +750,13 @@ async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
     .await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    for database in ["castor_sync", "castor_sync2"] {
+        fixture(&url, database).await?.close().await;
+    }
+    transfer::match_structures(config(&url, "castor_sync"), config(&url, "castor_sync2")).await;
+    Ok(())
+}

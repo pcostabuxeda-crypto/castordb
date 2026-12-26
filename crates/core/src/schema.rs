@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 pub mod compare;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Schema {
     pub tables: Vec<Entity>,
     pub links: Vec<Link>,
@@ -66,7 +66,7 @@ impl Schema {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Entity {
     pub table: TableRef,
     pub columns: Vec<ColumnInfo>,

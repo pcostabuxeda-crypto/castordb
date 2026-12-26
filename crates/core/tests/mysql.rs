@@ -576,3 +576,23 @@ async fn tables_go_to_another_engine_and_back() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() {
+    let url = require_mysql!();
+    for database in ["castor_sync", "castor_sync2"] {
+        fixture(&url, database).await.close().await;
+    }
+    let config = |database| ConnectionConfig::MySql(config(&url, database));
+    transfer::match_structures(config("castor_sync"), config("castor_sync2")).await;
+
+    let new = "CREATE TABLE castor_sync_many (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, price DECIMAL(9, 2) NOT NULL DEFAULT 0,
+          double_price DECIMAL(10, 2) AS (price * 2) STORED, kind ENUM('a', 'b') NOT NULL DEFAULT 'a' COMMENT 'it''s a, b',
+          at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);;
+        CREATE TRIGGER castor_sync_t BEFORE INSERT ON castor_sync_many FOR EACH ROW SET NEW.price = 1;;
+        CREATE TABLE castor_sync_noted (id INT PRIMARY KEY);;
+        CREATE TRIGGER castor_sync_u BEFORE INSERT ON castor_sync_noted FOR EACH ROW BEGIN SET NEW.id = 1; SET NEW.id = 2; END";
+    let there =
+        "CREATE TABLE castor_sync_many (price DECIMAL(5, 2));; INSERT INTO castor_sync_many VALUES (1)";
+    transfer::match_own(config("castor_sync"), config("castor_sync2"), [new, there], &[]).await;
+}

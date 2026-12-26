@@ -149,6 +149,19 @@ impl Design {
                 })
     }
 
+    /// Forgets the key that the table has, so that it can get another.
+    pub(crate) fn drop_primary_key(&mut self) {
+        for key in &mut self.keys {
+            key.dropped |= key.item.detail.starts_with("PRIMARY");
+        }
+        for column in &mut self.columns {
+            column.primary_key = false;
+            if let Some(original) = &mut column.original {
+                original.primary_key = false;
+            }
+        }
+    }
+
     /// Can this column get a foreign key?
     pub fn can_reference(&self, column: &Column) -> bool {
         match self.kind {
@@ -580,7 +593,7 @@ pub async fn run(engine: EngineHandle, script: String) -> Result<(), DbError> {
 }
 
 /// The type of a column in its `CREATE TABLE`, and what follows it.
-fn definition(kind: DriverKind, create: &str, column: &str) -> Option<(String, String)> {
+pub(crate) fn definition(kind: DriverKind, create: &str, column: &str) -> Option<(String, String)> {
     let body = create.split_once('(')?.1;
     let quoted = kind.quote(column);
     let part = top_level(body).into_iter().find_map(|part| {
@@ -649,7 +662,7 @@ fn top_level(sql: &str) -> Vec<&str> {
 }
 
 /// Splits at the spaces outside brackets and quotes.
-fn words(sql: &str) -> Vec<&str> {
+pub(crate) fn words(sql: &str) -> Vec<&str> {
     let (mut words, mut start) = (Vec::new(), 0);
     let end = scan(sql, |at, c, depth| {
         if c.is_whitespace() && depth == 0 {

@@ -855,3 +855,31 @@ async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
     .await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError> {
+    let dir = tempfile::tempdir()?;
+    let config = |name: &str| -> Result<ConnectionConfig, DbError> {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "")?;
+        Ok(ConnectionConfig::Sqlite { path })
+    };
+    transfer::match_structures(config("a.db")?, config("b.db")?).await;
+
+    let new = "CREATE TABLE \"the places\" (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE);;
+        CREATE TABLE many (id INTEGER PRIMARY KEY, price REAL, twice REAL AS (price * 2),
+          place INTEGER REFERENCES \"the places\" (id) ON DELETE CASCADE, other INTEGER, needed TEXT NOT NULL,
+          FOREIGN KEY (other) REFERENCES \"the places\" (id));;
+        CREATE TRIGGER made AFTER INSERT ON \"the places\" BEGIN UPDATE many SET price = 0; DELETE FROM many WHERE id = 7; END";
+    let there = "CREATE TABLE many (id INTEGER PRIMARY KEY, price TEXT);; INSERT INTO many VALUES (1, '2')";
+    let hand = [
+        "many.price: it should be REAL",
+        "many.needed: it is added without NOT NULL",
+        "ADD COLUMN \"twice\" REAL AS (price * 2);",
+        "\"place\" INTEGER REFERENCES \"the places\" (id) ON DELETE CASCADE;",
+        "\"other\" INTEGER REFERENCES \"the places\" (\"id\");",
+        "CREATE TRIGGER made",
+    ];
+    transfer::match_own(config("c.db")?, config("d.db")?, [new, there], &hand).await;
+    Ok(())
+}

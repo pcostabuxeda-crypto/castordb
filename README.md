@@ -802,6 +802,16 @@ primary key membership and visible foreign key column pairs. It skips data,
 views, indexes, defaults, constraint names and key order. A whole table added
 or removed counts once. When comparing engines, SQLite and DuckDB `main`, the MySQL or ClickHouse
 database and SQL Server `dbo` map to PostgreSQL `public` and types keep their native names.
+In the next release, the schema of an Oracle user does too.
+
+In the next release, **SQL to match baseline** writes a script that gives the target the tables, columns,
+types, primary keys and foreign keys of the baseline. It opens in a new tab of the target, so you can check it,
+and nothing changes until you run it. Between databases of the same engine, new tables also get
+their defaults, indexes, checks and triggers. Between different engines, types are converted and a wider type
+stays as it is. What would delete data, such as `DROP TABLE` and `DROP COLUMN`, is written as comments
+at the end, for you to decide. The script starts with a list of what it leaves to you. SQLite, for example,
+cannot change the type of a column. MySQL, Oracle and ClickHouse keep the changes made before an error, and the
+others undo them all.
 
 ![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
 

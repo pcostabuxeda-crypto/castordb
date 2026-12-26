@@ -870,3 +870,34 @@ async fn tables_go_to_another_engine_and_back() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() {
+    let url = require_pg!();
+    let driver = driver(&url).await;
+    for name in ["castor_sync", "castor_sync2"] {
+        for sql in [
+            format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
+            format!("CREATE DATABASE {name}"),
+        ] {
+            let mut cursor = driver.execute(sql, QueryOptions::new(1));
+            while cursor.next_page().await.expect("database").is_some() {}
+        }
+    }
+    let config = |database: &str| {
+        let mut config = PostgresConfig::from_url(&url).expect("url");
+        config.database = database.into();
+        ConnectionConfig::Postgres(config)
+    };
+    transfer::match_structures(config("castor_sync"), config("castor_sync2")).await;
+
+    let new = "CREATE SCHEMA \"Shop\";; CREATE TYPE castor_mood AS ENUM ('good', 'bad');;
+        CREATE TABLE \"Shop\".castor_sync_places (a INT, b INT, mood castor_mood, PRIMARY KEY (a, b));;
+        CREATE TABLE castor_sync_many (id SERIAL PRIMARY KEY, n INT GENERATED ALWAYS AS IDENTITY, a INT, b INT, price NUMERIC(9, 2) NOT NULL DEFAULT 0,
+          double NUMERIC GENERATED ALWAYS AS (price * 2) STORED, mood castor_mood DEFAULT 'good', tags TEXT[] DEFAULT '{}',
+          FOREIGN KEY (b, a) REFERENCES \"Shop\".castor_sync_places (b, a) ON UPDATE CASCADE ON DELETE SET NULL)";
+    // The key is the same with its columns in another order.
+    let new = new.replace("PRIMARY KEY (a, b)", "PRIMARY KEY (b, a)");
+    let there = "CREATE TABLE castor_sync_many (id INT NOT NULL, a INT, PRIMARY KEY (id));; INSERT INTO castor_sync_many VALUES (1, NULL)";
+    transfer::match_own(config("castor_sync"), config("castor_sync2"), [&new, there], &[]).await;
+}
