@@ -221,6 +221,15 @@ fn session_save_waits_for_a_file_in_use() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[test]
+fn zoom_works_while_another_screen_blocks_the_rest() {
+    let mut d = desktop();
+    d.session.loading = true;
+    let _ = d.update(Action::Current(Message::Zoom(ui::Zoom::In)));
+    assert_eq!(ui::zoom(), 110);
+    assert_eq!(d.active_app().notice.as_deref(), Some("Zoom 110%"));
+}
+
+#[test]
 fn session_is_opt_in_and_cli_launches_are_isolated() {
     let mut d = desktop();
     let _ = d.update(Action::Session(Command::Loaded(Ok(None))));
