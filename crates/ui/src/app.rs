@@ -124,6 +124,13 @@ pub enum Message {
     SaveProfile,
     /// Updated list, plus a warning if the password could not be stored.
     ProfilesSaved(Result<(Vec<Profile>, Option<String>), String>),
+    /// Opens or closes a folder of saved connections.
+    ToggleProfileFolder(String),
+    ImportProfiles,
+    /// The connections of the chosen file; `None` if the dialog was closed.
+    ProfilesPicked(Result<Option<Vec<Profile>>, String>),
+    ExportProfiles,
+    ProfilesExported(Result<Option<usize>, String>),
     DeleteProfile(String),
     ConfirmDeleteProfile(String),
     CancelDeleteProfile,
@@ -240,6 +247,7 @@ pub struct App {
     engine: Option<EngineHandle>,
     store: Option<ProfileStore>,
     profiles: Vec<Profile>,
+    closed_folders: std::collections::HashSet<String>,
     pending_delete: Option<String>,
     history: History,
     history_open: bool,
@@ -408,6 +416,7 @@ impl App {
             engine: None,
             store,
             profiles: Vec::new(),
+            closed_folders: Default::default(),
             pending_delete: None,
             history,
             history_open: false,
@@ -1195,6 +1204,59 @@ impl App {
             }
             Message::ProfilesSaved(Err(error)) => {
                 self.notice = Some(format!("Could not save connections: {error}"));
+                Task::none()
+            }
+            Message::ToggleProfileFolder(folder) => {
+                if !self.closed_folders.remove(&folder) {
+                    self.closed_folders.insert(folder);
+                }
+                Task::none()
+            }
+            Message::ImportProfiles => Task::perform(
+                async {
+                    let Some(file) = profile_dialog().pick_file().await else {
+                        return Ok(None);
+                    };
+                    let store = ProfileStore::at(file.path().to_owned());
+                    profiles::run_blocking(move || store.load().map(Some)).await
+                },
+                Message::ProfilesPicked,
+            ),
+            Message::ProfilesPicked(Ok(None)) | Message::ProfilesExported(Ok(None)) => Task::none(),
+            Message::ProfilesPicked(Ok(Some(imported))) => self.merge_profiles(&imported),
+            Message::ProfilesPicked(Err(error)) => {
+                self.notice = Some(format!("Could not import connections: {error}"));
+                Task::none()
+            }
+            Message::ExportProfiles => {
+                let profiles = self.profiles.clone();
+                let own = self.store.as_ref().map(|store| store.path().to_owned());
+                Task::perform(
+                    async move {
+                        let dialog = profile_dialog().set_file_name("castordb-connections.toml");
+                        let Some(file) = dialog.save_file().await else {
+                            return Ok(None);
+                        };
+                        let path = file.path().to_owned();
+                        if Some(&path) == own.as_ref() {
+                            return Err(
+                                "CastorDB keeps your connections in that file. Choose another name.".into(),
+                            );
+                        }
+                        let count = profiles.len();
+                        profiles::run_blocking(move || profiles::export(path, &profiles))
+                            .await
+                            .map(|()| Some(count))
+                    },
+                    Message::ProfilesExported,
+                )
+            }
+            Message::ProfilesExported(Ok(Some(count))) => {
+                self.notice = Some(format!("Exported {count} connections, without passwords"));
+                Task::none()
+            }
+            Message::ProfilesExported(Err(error)) => {
+                self.notice = Some(format!("Could not export connections: {error}"));
                 Task::none()
             }
             Message::DeleteProfile(id) => {
@@ -2551,6 +2613,28 @@ impl App {
         )
     }
 
+    /// Saves the connections of a shared file that are not here yet.
+    fn merge_profiles(&mut self, imported: &[Profile]) -> Task<Message> {
+        let Some(store) = self.store.clone() else {
+            self.notice = Some(String::from("Saved connections are unavailable on this system"));
+            return Task::none();
+        };
+        let mut updated = self.profiles.clone();
+        let added = profiles::merge(&mut updated, imported);
+        if added == 0 {
+            self.notice = Some(String::from("The file has no new connections"));
+            return Task::none();
+        }
+        let notice = format!("Imported {added} connections. Type their passwords when you connect");
+        Task::perform(
+            profiles::run_blocking(move || {
+                store.save(&updated)?;
+                Ok((updated, Some(notice)))
+            }),
+            Message::ProfilesSaved,
+        )
+    }
+
     fn delete_profile(&mut self, id: &str) -> Task<Message> {
         self.pending_delete = None;
         let Some(store) = self.store.clone() else {
@@ -3320,6 +3404,7 @@ impl App {
             let sidebar = SidebarView {
                 safety: &self.safety,
                 profiles: &self.profiles,
+                closed_folders: &self.closed_folders,
                 pending_delete: self.pending_delete.as_deref(),
                 form: &self.form,
                 form_open: self.form_open,
@@ -3625,6 +3710,10 @@ pub fn file_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<Messag
 fn is_sql_file(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
+}
+
+fn profile_dialog() -> rfd::AsyncFileDialog {
+    rfd::AsyncFileDialog::new().add_filter("CastorDB connections", &["toml"])
 }
 
 /// Runs file I/O on tokio's blocking pool; errors become display strings

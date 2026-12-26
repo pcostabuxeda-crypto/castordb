@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Folders for saved connections. **Import connections** and **Export connections** move them between
+  computers in a file that never has passwords.
 - Zoom the whole window from 80% to 200% with **Ctrl/Cmd and +**, **Ctrl/Cmd and -** and
   **Ctrl/Cmd+0**, or from the home page. CastorDB remembers the size.
 - Import Excel, OpenDocument, JSON and Parquet files into a table of any engine, with the same preview,
