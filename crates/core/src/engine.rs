@@ -106,7 +106,7 @@ pub enum Request {
         path: PathBuf,
         tables: Vec<TableInfo>,
     },
-    /// Imports a CSV file as planned, in one transaction. Reports
+    /// Imports a file as planned, in one transaction. Reports
     /// [`Event::ImportProgress`], then `ImportFinished`, `ImportFailed` or
     /// `ImportCancelled`. [`Request::Cancel`] with the same id stops it.
     Import {
@@ -819,7 +819,7 @@ impl Engine {
             let progress = move |progress| {
                 let _ = progress_events.send(Event::ImportProgress { id, progress });
             };
-            let event = match import::import_csv(driver, plan, cancel, progress).await {
+            let event = match import::import_file(driver, plan, cancel, progress).await {
                 Ok(rows) => Event::ImportFinished { id, table, rows },
                 Err(DbError::Cancelled) => Event::ImportCancelled { id },
                 Err(error) => Event::ImportFailed {

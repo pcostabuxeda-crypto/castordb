@@ -564,7 +564,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() -> Result<(), DbError
 
     let driver = fixture(&require_oracle!(), "CASTOR_CSV").await?;
     let run =
-        |plan: ImportPlan| import::import_csv(Arc::clone(&driver), plan, CancellationToken::new(), |_| {});
+        |plan: ImportPlan| import::import_file(Arc::clone(&driver), plan, CancellationToken::new(), |_| {});
     let dir = tempfile::tempdir().expect("temp dir");
     let csv = dir.path().join("people.csv");
     let mut body = String::from("id;name;score;active;born;seen;note\n");
@@ -579,8 +579,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() -> Result<(), DbError
     let preview = import::preview(&csv, None).expect("preview");
     let plan = ImportPlan {
         path: csv.clone(),
-        delimiter: preview.delimiter,
-        has_header: preview.has_header,
+        options: preview.options,
         table: table("CASTOR_CSV", "Imported"),
         create: true,
         columns: (0..preview.headers.len())

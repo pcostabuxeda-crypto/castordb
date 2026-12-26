@@ -6,6 +6,7 @@ mod tests;
 mod view;
 
 use super::{App, ConnectionState, Event, Message, QueryId, QueryTab, Request, Task};
+use castordb_core::import::local_literal as literal;
 use castordb_core::{types::quote_identifier, DriverKind, Page, Value};
 use combine::Combined;
 use iced::widget::text_editor;
@@ -60,20 +61,6 @@ fn reader(path: &Path) -> Option<&'static str> {
     } else {
         super::data_reader(path)
     }
-}
-
-// DuckDB expands glob patterns even inside SQL literals. Select only the
-// specific local file the user chose, never a set of matching paths.
-fn literal(path: &Path) -> Result<String, String> {
-    let path = path.to_str().ok_or("Choose a file with a UTF-8 path.")?;
-    if path.contains(['*', '?', '[', '\0'])
-        || path.contains("://")
-        || path.starts_with(r"\\")
-        || path.starts_with("//")
-    {
-        return Err("Choose a local file without wildcard characters in its path.".into());
-    }
-    Ok(format!("'{}'", path.replace('\'', "''")))
 }
 
 fn relation(path: &Path) -> Result<String, String> {

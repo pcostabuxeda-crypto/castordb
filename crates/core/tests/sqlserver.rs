@@ -413,8 +413,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
     let preview = import::preview(&csv, None).expect("preview");
     let plan = ImportPlan {
         path: csv.clone(),
-        delimiter: preview.delimiter,
-        has_header: preview.has_header,
+        options: preview.options,
         table: TableRef {
             schema: Some("dbo".into()),
             name: "Imported".into(),
@@ -428,7 +427,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
             })
             .collect(),
     };
-    let rows = import::import_csv(
+    let rows = import::import_file(
         Arc::clone(&driver),
         plan.clone(),
         CancellationToken::new(),
@@ -471,7 +470,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
         ],
         ..plan
     };
-    let error = import::import_csv(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
+    let error = import::import_file(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
         .await
         .expect_err("check violation");
     assert!(error.to_string().contains("points_check"), "{error}");
@@ -495,7 +494,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
         ..into_scores_plan(&csv)
     };
     assert!(
-        import::import_csv(Arc::clone(&driver), failed, CancellationToken::new(), |_| {})
+        import::import_file(Arc::clone(&driver), failed, CancellationToken::new(), |_| {})
             .await
             .is_err()
     );
@@ -506,8 +505,11 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
 fn into_scores_plan(csv: &std::path::Path) -> castordb_core::import::ImportPlan {
     castordb_core::import::ImportPlan {
         path: csv.to_path_buf(),
-        delimiter: b';',
-        has_header: true,
+        options: castordb_core::import::Options {
+            delimiter: b';',
+            has_header: true,
+            sheet: 0,
+        },
         table: people(),
         create: false,
         columns: Vec::new(),

@@ -1,11 +1,12 @@
-//! CSV import: separator and header detection, a preview with inferred
-//! column types, and a streaming import that runs in one transaction.
+//! File import (CSV, Excel, JSON and Parquet): a preview with detected
+//! separator, header and column types, and a streaming import that runs in one transaction.
 //!
 //! The file is read on a blocking thread and handed to the driver in small
 //! batches, so memory stays flat whatever the file size. The driver commits
 //! only after the reader reports the end of the file; any parse error,
 //! database error or cancellation rolls everything back.
 
+mod records;
 mod source;
 
 use std::fmt;
@@ -19,6 +20,8 @@ use crate::config::DriverKind;
 use crate::driver::DatabaseDriver;
 use crate::error::DbError;
 use crate::types::{base_type, Row, TableRef, Value};
+use records::Record;
+pub use records::{local_literal, Format};
 use source::Source;
 
 /// Rows shown in the preview (besides the header).
@@ -28,7 +31,7 @@ const BATCH_ROWS: usize = 500;
 /// Separators tried by the detection, most common first.
 pub const DELIMITERS: [u8; 4] = *b",;\t|";
 
-/// Type a CSV column is converted to.
+/// Type a column of the file is converted to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColumnType {
     Text,
@@ -70,7 +73,7 @@ impl ColumnType {
             (DriverKind::SqlServer, Self::Boolean) => "BIT",
             (DriverKind::SqlServer, Self::Date) => "DATE",
             (DriverKind::SqlServer, Self::DateTime) => "DATETIME2",
-            (DriverKind::ClickHouse, Self::Text) => "String",
+            (DriverKind::ClickHouse, Self::Text) => "Nullable(String)",
             (DriverKind::ClickHouse, Self::Integer) => "Nullable(Int64)",
             (DriverKind::ClickHouse, Self::Decimal) => "Nullable(Float64)",
             (DriverKind::ClickHouse, Self::Boolean) => "Nullable(Bool)",
@@ -93,7 +96,7 @@ impl ColumnType {
         }
     }
 
-    /// Converts one CSV field. Empty fields are NULL, except in text columns
+    /// Converts one field. Empty fields are NULL, except in text columns
     /// where they stay empty strings.
     pub fn parse(self, field: &str) -> Result<Value, String> {
         if self == Self::Text {
@@ -114,6 +117,8 @@ impl ColumnType {
                 .then(|| Value::Text(field.to_owned())),
             Self::Boolean => parse_bool(field).map(Value::Bool),
             Self::Date => is_date(field).then(|| Value::Text(field.to_owned())),
+            // A workbook shows a date with time 00:00 as a plain date.
+            Self::DateTime if is_date(field) => Some(Value::Text(format!("{field} 00:00:00"))),
             Self::DateTime => is_date_time(field).then(|| Value::Text(field.to_owned())),
         };
         parsed.ok_or_else(|| format!("{field:?} is not {}", self.described()))
@@ -245,11 +250,34 @@ fn is_date_time(field: &str) -> bool {
         && clock[..2].iter().chain(&clock[3..5]).all(u8::is_ascii_digit)
 }
 
+/// How to read the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    /// Separator of a CSV file.
+    pub delimiter: u8,
+    /// The first row of a CSV file or a sheet has the column names. Other
+    /// formats ignore it.
+    pub has_header: bool,
+    /// Index in [`Preview::sheets`].
+    pub sheet: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            delimiter: b',',
+            has_header: false,
+            sheet: 0,
+        }
+    }
+}
+
 /// What the user sees before importing.
 #[derive(Debug, Clone, PartialEq)]
-pub struct CsvPreview {
-    pub delimiter: u8,
-    pub has_header: bool,
+pub struct Preview {
+    pub options: Options,
+    /// Worksheets of a workbook.
+    pub sheets: Vec<String>,
     /// Column names: the header row, or `column_1`, `column_2`... without one.
     pub headers: Vec<String>,
     /// Up to [`PREVIEW_ROWS`] data rows, padded to the number of columns.
@@ -259,48 +287,67 @@ pub struct CsvPreview {
 }
 
 /// Reads the start of `path`. With `options` as `None` the separator and the
-/// header row are detected; otherwise `(delimiter, has_header)` is used.
-pub fn preview(path: &Path, options: Option<(u8, bool)>) -> Result<CsvPreview, DbError> {
+/// header row are detected.
+pub fn preview(path: &Path, options: Option<Options>) -> Result<Preview, DbError> {
     let file_size = std::fs::metadata(path)?.len();
-    let delimiter = match options {
-        Some((delimiter, _)) => delimiter,
-        None => detect_delimiter(path)?,
-    };
-    let mut records = Vec::with_capacity(PREVIEW_ROWS + 1);
-    let mut csv = reader(path, delimiter)?;
-    let offset = csv.get_ref().line_offset();
-    for record in csv.records().take(PREVIEW_ROWS + 1) {
-        let record = record.map_err(|error| read_error(error, offset))?;
-        records.push(record.iter().map(str::to_owned).collect::<Vec<_>>());
+    let format = Format::of(path);
+    let mut read_as = options.unwrap_or_default();
+    let mut sheets = Vec::new();
+    // The names and types that the file itself declares.
+    let mut declared = Vec::new();
+    match format {
+        Format::Csv if options.is_none() => read_as.delimiter = detect_delimiter(path)?,
+        Format::Csv => {}
+        Format::Workbook => sheets = records::sheets(path)?,
+        Format::Json | Format::Parquet => {
+            declared = records::data_columns(path)?;
+        }
     }
-    let has_header = match options {
-        Some((_, has_header)) => has_header,
-        None => detect_header(&records),
-    };
-    let width = records.iter().map(Vec::len).max().unwrap_or(0);
-    for record in &mut records {
-        record.resize(width, String::new());
+    let mut rows: Vec<Vec<String>> = Vec::with_capacity(PREVIEW_ROWS + 1);
+    records::read(path, read_as, |record| {
+        rows.push(
+            (0..record.len())
+                .map(|column| record.get(column).unwrap_or_default().to_owned())
+                .collect(),
+        );
+        Ok(rows.len() <= PREVIEW_ROWS)
+    })?;
+    if !format.has_header_row() {
+        read_as.has_header = false;
+    } else if options.is_none() {
+        read_as.has_header = detect_header(&rows);
     }
-    let headers = if has_header && !records.is_empty() {
-        column_names(&records.remove(0))
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0).max(declared.len());
+    for row in &mut rows {
+        row.resize(width, String::new());
+    }
+    let (names, kinds): (Vec<String>, Vec<ColumnType>) = declared.into_iter().unzip();
+    let headers = if !names.is_empty() {
+        column_names(&names)
+    } else if read_as.has_header && !rows.is_empty() {
+        column_names(&rows.remove(0))
     } else {
         (1..=width).map(|n| format!("column_{n}")).collect()
     };
-    records.truncate(PREVIEW_ROWS);
-    let types = (0..width)
-        .map(|column| ColumnType::infer(records.iter().map(|row| row[column].as_str())))
-        .collect();
-    Ok(CsvPreview {
-        delimiter,
-        has_header,
+    rows.truncate(PREVIEW_ROWS);
+    let types = if kinds.is_empty() {
+        (0..width)
+            .map(|column| ColumnType::infer(rows.iter().map(|row| row[column].as_str())))
+            .collect()
+    } else {
+        kinds
+    };
+    Ok(Preview {
+        options: read_as,
+        sheets,
         headers,
-        rows: records,
+        rows,
         types,
         file_size,
     })
 }
 
-fn reader(path: &Path, delimiter: u8) -> Result<csv::Reader<Source>, DbError> {
+fn csv_reader(path: &Path, delimiter: u8) -> Result<csv::Reader<Source>, DbError> {
     Ok(csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(false)
@@ -326,7 +373,7 @@ fn detect_delimiter(path: &Path) -> Result<u8, DbError> {
     let mut best = (0, 0, b',');
     for delimiter in DELIMITERS {
         let mut counts = Vec::new();
-        let mut csv = reader(path, delimiter)?;
+        let mut csv = csv_reader(path, delimiter)?;
         if let Some(declared) = csv.get_ref().delimiter {
             return Ok(declared);
         }
@@ -395,10 +442,10 @@ fn column_names(header: &[String]) -> Vec<String> {
     names
 }
 
-/// One column to import: which CSV field, into which table column, as what.
+/// One column to import: which field, into which table column, as what.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportColumn {
-    /// Index of the field in each CSV record.
+    /// Index of the field in each row of the file.
     pub source: usize,
     /// Column of the target table.
     pub name: String,
@@ -408,8 +455,7 @@ pub struct ImportColumn {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportPlan {
     pub path: PathBuf,
-    pub delimiter: u8,
-    pub has_header: bool,
+    pub options: Options,
     pub table: TableRef,
     /// Create `table` first (in the same transaction).
     pub create: bool,
@@ -442,10 +488,11 @@ impl ImportPlan {
 pub struct ImportProgress {
     pub rows: u64,
     pub bytes: u64,
+    /// 0 while the reader cannot tell how far it is.
     pub total_bytes: u64,
 }
 
-/// What the CSV reader hands to the driver. The driver commits only on
+/// What the file reader hands to the driver. The driver commits only on
 /// `Done`; a closed channel without it means the reader died.
 #[derive(Debug)]
 pub enum ImportBatch {
@@ -456,7 +503,7 @@ pub enum ImportBatch {
 
 /// Imports the whole file as planned in one transaction and returns the
 /// number of rows written. `progress` is called after each batch.
-pub async fn import_csv(
+pub async fn import_file(
     driver: Arc<dyn DatabaseDriver>,
     plan: ImportPlan,
     cancel: CancellationToken,
@@ -497,48 +544,37 @@ fn read_batches(
     progress: &impl Fn(ImportProgress),
 ) -> Result<(), DbError> {
     let total_bytes = std::fs::metadata(&plan.path)?.len();
-    let mut reader = reader(&plan.path, plan.delimiter)?;
-    let offset = reader.get_ref().line_offset();
-    let mut record = csv::StringRecord::new();
+    let format = Format::of(&plan.path);
     let mut batch = Vec::with_capacity(BATCH_ROWS);
     let mut rows: u64 = 0;
-    let mut first = true;
-    while reader
-        .read_record(&mut record)
-        .map_err(|error| read_error(error, offset))?
-    {
-        if std::mem::take(&mut first) && plan.has_header {
-            continue;
+    let mut skip = plan.options.has_header && format.has_header_row();
+    let mut stopped = false;
+    records::read(&plan.path, plan.options, |record| {
+        if std::mem::take(&mut skip) {
+            return Ok(true);
         }
-        let line = record.position().map_or(0, csv::Position::line) + offset;
-        let row = plan
-            .columns
-            .iter()
-            .map(|column| {
-                let field = record.get(column.source).unwrap_or_default();
-                column.kind.parse(field).map_err(|problem| {
-                    DbError::Import(format!("line {line}, column {:?}: {problem}", column.name))
-                })
-            })
-            .collect::<Result<Row, DbError>>()?;
-        batch.push(row);
+        batch.push(converted(plan, record, format)?);
         rows += 1;
-        if batch.len() == BATCH_ROWS {
-            if cancel.is_cancelled() {
-                return Err(DbError::Cancelled);
-            }
-            if tx
-                .blocking_send(ImportBatch::Rows(std::mem::take(&mut batch)))
-                .is_err()
-            {
-                return Ok(());
-            }
+        if batch.len() < BATCH_ROWS {
+            return Ok(true);
+        }
+        if cancel.is_cancelled() {
+            return Err(DbError::Cancelled);
+        }
+        stopped = tx
+            .blocking_send(ImportBatch::Rows(std::mem::take(&mut batch)))
+            .is_err();
+        if !stopped {
             progress(ImportProgress {
                 rows,
-                bytes: reader.get_ref().progress(reader.position().byte()),
-                total_bytes,
+                bytes: record.bytes.unwrap_or(0),
+                total_bytes: record.bytes.map_or(0, |_| total_bytes),
             });
         }
+        Ok(!stopped)
+    })?;
+    if stopped {
+        return Ok(());
     }
     if !batch.is_empty() && tx.blocking_send(ImportBatch::Rows(batch)).is_err() {
         return Ok(());
@@ -549,6 +585,22 @@ fn read_batches(
         total_bytes,
     });
     Ok(())
+}
+
+fn converted(plan: &ImportPlan, record: &Record<'_>, format: Format) -> Result<Row, DbError> {
+    plan.columns
+        .iter()
+        .map(|column| match record.get(column.source) {
+            None => Ok(Value::Null),
+            Some(field) => column.kind.parse(field).map_err(|problem| {
+                DbError::Import(format!(
+                    "{}, column {:?}: {problem}",
+                    record.place(format),
+                    column.name
+                ))
+            }),
+        })
+        .collect()
 }
 
 /// What a driver does with the next message from the reader.
@@ -573,7 +625,7 @@ pub(crate) async fn recv_batch(
         Some(ImportBatch::Done) => Ok(Next::Commit),
         Some(ImportBatch::Failed(error)) => Err(error),
         None => Err(DbError::Internal(String::from(
-            "the CSV reader stopped unexpectedly",
+            "the file reader stopped unexpectedly",
         ))),
     }
 }
@@ -625,6 +677,14 @@ mod tests {
         (dir, path)
     }
 
+    fn csv(delimiter: u8, has_header: bool) -> Options {
+        Options {
+            delimiter,
+            has_header,
+            sheet: 0,
+        }
+    }
+
     #[test]
     fn detects_separator_header_and_types() {
         let (_dir, path) = csv_file(
@@ -633,8 +693,8 @@ mod tests {
              2;\"Bo; Jr\";10;no;;00042\n",
         );
         let preview = preview(&path, None).expect("preview");
-        assert_eq!(preview.delimiter, b';');
-        assert!(preview.has_header);
+        assert_eq!(preview.options.delimiter, b';');
+        assert!(preview.options.has_header);
         assert_eq!(preview.headers, ["id", "name", "price", "active", "born", "zip"]);
         assert_eq!(preview.rows[1][1], "Bo; Jr");
         use ColumnType::*;
@@ -645,12 +705,12 @@ mod tests {
     fn headerless_files_get_generated_names() {
         let (_dir, path) = csv_file("1,2\n3,4\n5\n");
         let preview = preview(&path, None).expect("preview");
-        assert_eq!(preview.delimiter, b',');
-        assert!(!preview.has_header);
+        assert_eq!(preview.options.delimiter, b',');
+        assert!(!preview.options.has_header);
         assert_eq!(preview.headers, ["column_1", "column_2"]);
         assert_eq!(preview.rows, [["1", "2"], ["3", "4"], ["5", ""]]);
 
-        let forced = super::preview(&path, Some((b',', true))).expect("preview");
+        let forced = super::preview(&path, Some(csv(b',', true))).expect("preview");
         assert_eq!(forced.headers, ["1", "2"]);
         assert_eq!(forced.rows.len(), 2);
     }
@@ -659,20 +719,23 @@ mod tests {
     fn tab_and_pipe_separators_and_duplicate_names() {
         let (_dir, path) = csv_file("a\ta\t\n1\t2\t3\n");
         let preview = preview(&path, None).expect("preview");
-        assert_eq!(preview.delimiter, b'\t');
+        assert_eq!(preview.options.delimiter, b'\t');
         assert_eq!(preview.headers, ["a", "a_2", "column_3"]);
         let (_dir, path) = csv_file("x|y\nfoo|bar\nbaz|qux\n");
-        assert_eq!(super::preview(&path, None).expect("preview").delimiter, b'|');
+        assert_eq!(
+            super::preview(&path, None).expect("preview").options.delimiter,
+            b'|'
+        );
     }
 
     #[test]
     fn spreadsheet_separator_is_metadata_even_when_overriding_the_preview() {
         let (_dir, path) = csv_file("\u{feff}SEP=;\r\nid;note\r\n1;a,b,c,d\r\n2;e,f,g,h\r\n");
         let detected = preview(&path, None).expect("detect");
-        assert_eq!(detected.delimiter, b';');
+        assert_eq!(detected.options.delimiter, b';');
         assert_eq!(detected.headers, ["id", "note"]);
         assert_eq!(detected.rows[0], ["1", "a,b,c,d"]);
-        let forced = preview(&path, Some((b',', false))).expect("override");
+        let forced = preview(&path, Some(csv(b',', false))).expect("override");
         assert_eq!(forced.rows[0][0], "id;note");
         assert_eq!(forced.rows[1], ["1;a", "b", "c", "d"]);
     }
@@ -681,7 +744,7 @@ mod tests {
     fn leaves_ordinary_separator_data_intact() {
         for first in ["sep=;extra", "sep=@", "sep=", "\"sep=;\""] {
             let (_dir, path) = csv_file(&format!("{first}\nsep=;\n"));
-            let data = preview(&path, Some((b',', false))).expect("data");
+            let data = preview(&path, Some(csv(b',', false))).expect("data");
             assert_eq!(data.rows[0][0], first.trim_matches('"'));
             assert_eq!(data.rows[1][0], "sep=;");
         }
@@ -697,8 +760,8 @@ mod tests {
         )
         .expect("write");
         let data = preview(&path, None).expect("preview");
-        assert_eq!(data.delimiter, b'\t');
-        assert!(!data.has_header);
+        assert_eq!(data.options.delimiter, b'\t');
+        assert!(!data.options.has_header);
         assert_eq!(data.rows, [["1", "Júlia\t東京"], ["2", "🦫"]]);
     }
 
@@ -739,7 +802,11 @@ mod tests {
             DateTime.parse("2024-01-02T03:04:05Z"),
             Ok(Value::Text("2024-01-02T03:04:05Z".into()))
         );
-        assert!(DateTime.parse("2024-01-02").is_err());
+        assert_eq!(
+            DateTime.parse("2024-01-02"),
+            Ok(Value::Text("2024-01-02 00:00:00".into()))
+        );
+        assert!(DateTime.parse("2024-01").is_err());
         assert_eq!(Text.parse(""), Ok(Value::Text(String::new())));
         assert_eq!(
             Integer.parse("abc"),
@@ -791,8 +858,7 @@ mod tests {
     fn create_sql_quotes_names_per_driver() {
         let plan = ImportPlan {
             path: PathBuf::new(),
-            delimiter: b',',
-            has_header: true,
+            options: csv(b',', true),
             table: TableRef {
                 schema: None,
                 name: "my data".into(),

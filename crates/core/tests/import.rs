@@ -1,4 +1,4 @@
-//! End-to-end CSV import: new and existing tables, column mapping, rollback
+//! End-to-end file import: new and existing tables, column mapping, rollback
 //! on bad data, cancellation and the engine messages. The cases at the end
 //! run on SQLite and, when `CASTORDB_PG_URL` is set, on PostgreSQL too.
 
@@ -62,8 +62,7 @@ fn plan_from_preview(csv: &Path, target: &str) -> ImportPlan {
     let preview = import::preview(csv, None).expect("preview");
     ImportPlan {
         path: csv.to_path_buf(),
-        delimiter: preview.delimiter,
-        has_header: preview.has_header,
+        options: preview.options,
         table: table(target),
         create: true,
         columns: preview
@@ -89,6 +88,169 @@ async fn query(driver: &Arc<dyn DatabaseDriver>, sql: &str) -> Result<Vec<Vec<Va
     Ok(rows)
 }
 
+/// Rows of a new table with every column of `file`.
+async fn import_all(fx: &Fixture, file: &Path, target: &str) -> Result<Vec<Vec<Value>>, DbError> {
+    let plan = plan_from_preview(file, target);
+    import::import_file(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {}).await?;
+    query(&fx.driver, &format!("SELECT * FROM {target}")).await
+}
+
+fn words(text: &str) -> Value {
+    Value::Text(text.into())
+}
+
+#[tokio::test]
+async fn imports_the_chosen_sheet_of_a_workbook() {
+    use rust_xlsxwriter::{ExcelDateTime, Format, Workbook};
+    let fx = fixture().await;
+    let path = fx.db.with_file_name("book.xlsx");
+    let mut book = Workbook::new();
+    book.add_worksheet()
+        .set_name("Notes")
+        .and_then(|sheet| sheet.write(0, 0, "nothing here"))
+        .expect("first sheet");
+    let sheet = book.add_worksheet().set_name("Sales").expect("second sheet");
+    // The table does not start in A1 and has a blank row inside.
+    for (column, name) in ["id", "name", "price", "paid", "day", "at"]
+        .into_iter()
+        .enumerate()
+    {
+        sheet.write(1, column as u16 + 1, name).expect("header");
+    }
+    let day = Format::new().set_num_format("yyyy-mm-dd");
+    let minute = Format::new().set_num_format("yyyy-mm-dd hh:mm");
+    for (row, id) in [(2, 1), (4, 2)] {
+        let date = ExcelDateTime::from_ymd(2024, 2, 27 + id).expect("date");
+        sheet.write(row, 1, id).expect("id");
+        sheet.write(row, 2, format!("0{id}")).expect("name");
+        sheet.write(row, 3, f64::from(id) + 0.5).expect("price");
+        sheet.write(row, 4, id == 1).expect("paid");
+        sheet.write_with_format(row, 5, &date, &day).expect("day");
+        // The second moment is midnight, which looks like a plain date.
+        let at = date.and_hms(if id == 1 { 13 } else { 0 }, 0, 0).expect("time");
+        sheet.write_with_format(row, 6, &at, &minute).expect("at");
+    }
+    sheet.write(5, 1, 3).expect("a row with one value");
+    book.save(&path).expect("save");
+
+    let first = import::preview(&path, None).expect("preview");
+    assert_eq!(first.sheets, ["Notes", "Sales"]);
+    let options = import::Options {
+        has_header: true,
+        sheet: 1,
+        ..first.options
+    };
+    let preview = import::preview(&path, Some(options)).expect("preview");
+    assert_eq!(preview.headers, ["id", "name", "price", "paid", "day", "at"]);
+    use ColumnType::*;
+    assert_eq!(preview.types, [Integer, Text, Decimal, Boolean, Date, DateTime]);
+
+    let mut plan = plan_from_preview(&path, "sales");
+    plan.options = preview.options;
+    plan.columns = preview
+        .headers
+        .iter()
+        .zip(&preview.types)
+        .enumerate()
+        .map(|(source, (name, kind))| ImportColumn {
+            source,
+            name: name.clone(),
+            kind: *kind,
+        })
+        .collect();
+    let import = |plan| import::import_file(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {});
+    assert_eq!(import(plan.clone()).await.expect("import"), 3);
+    let rows = query(&fx.driver, "SELECT id, name, price, paid, day, at FROM sales")
+        .await
+        .expect("rows");
+    assert_eq!(rows[0][1..3], [words("01"), Value::Float(1.5)]);
+    assert_eq!(rows[0][4..], [words("2024-02-28"), words("2024-02-28 13:00:00")]);
+    assert_eq!(rows[1][4..], [words("2024-02-29"), words("2024-02-29 00:00:00")]);
+    // Blank cells are NULL, not empty text.
+    assert_eq!(rows[2][1..], vec![Value::Null; 5]);
+
+    // Errors name the row as Excel numbers it, and nothing stays behind.
+    plan.table = table("broken");
+    plan.columns[1].kind = Date;
+    let error = import(plan).await.expect_err("names are not dates").to_string();
+    assert!(error.contains("row 3, column \"name\""), "{error}");
+    assert!(query(&fx.driver, "SELECT * FROM broken").await.is_err());
+}
+
+#[tokio::test]
+async fn imports_json_with_nulls_nested_values_and_late_columns() {
+    let fx = fixture().await;
+    let path = fx.db.with_file_name("O'Brien.json");
+    std::fs::write(
+        &path,
+        r#"[{"id": 1, "zip": "01234", "tags": ["a", "b"], "at": "2024-01-02T03:04:05Z", "mixed": "x"},
+            {"id": 2, "zip": "", "tags": null, "at": null, "mixed": 7},
+            {"id": 3, "zip": null, "late": {"ok": true}}]"#,
+    )
+    .expect("write");
+    let preview = import::preview(&path, None).expect("preview");
+    assert_eq!(preview.headers, ["id", "zip", "tags", "at", "mixed", "late"]);
+    use ColumnType::*;
+    assert_eq!(preview.types, [Integer, Text, Text, DateTime, Text, Text]);
+    let rows = import_all(&fx, &path, "people").await.expect("import");
+    assert_eq!(rows[0][1], words("01234"));
+    assert_eq!(rows[0][2], words(r#"["a","b"]"#));
+    assert_eq!(rows[0][3], words("2024-01-02 03:04:05"));
+    assert_eq!(rows[0][4], words("x"));
+    assert_eq!(rows[0][5], Value::Null);
+    // Empty text and null stay different.
+    assert_eq!(rows[1][1..3], [words(""), Value::Null]);
+    assert_eq!(rows[1][4], words("7"));
+    assert_eq!(rows[2][1], Value::Null);
+    assert_eq!(rows[2][5], words(r#"{"ok":true}"#));
+
+    let lines = fx.db.with_file_name("lines.ndjson");
+    std::fs::write(&lines, "{\"a\": 1}\n{\"a\": 2}\n").expect("write");
+    let rows = import_all(&fx, &lines, "lines").await.expect("import");
+    assert_eq!(rows, [[Value::Int(1)], [Value::Int(2)]]);
+
+    std::fs::write(&lines, "{\"a\": 1}\n{oops").expect("write");
+    assert!(import::preview(&lines, None).is_err());
+}
+
+#[tokio::test]
+async fn imports_parquet_in_order_with_its_own_types() {
+    let fx = fixture().await;
+    let path = fx.db.with_file_name("data.parquet");
+    let duck = connect(&ConnectionConfig::DuckDb {
+        path: ":memory:".into(),
+    })
+    .await
+    .expect("DuckDB");
+    // Every value of `code` is a number, but the file says that it is text.
+    let sql = format!(
+        "COPY (SELECT i AS id, i::VARCHAR AS code, i / 4 AS part, i % 2 = 0 AS even,
+                      TIMESTAMPTZ '2024-05-06 07:08:09+00' AS at, {{'n': i}} AS nested,
+                      CASE WHEN i > 0 THEN 'x' END AS word
+               FROM range(5000) t(i)) TO {} (FORMAT PARQUET)",
+        import::local_literal(&path).expect("path")
+    );
+    query(&duck, &sql).await.expect("write");
+    let preview = import::preview(&path, None).expect("preview");
+    use ColumnType::*;
+    assert_eq!(
+        preview.types,
+        [Integer, Text, Decimal, Boolean, DateTime, Text, Text]
+    );
+    assert_eq!(preview.rows.len(), import::PREVIEW_ROWS);
+    let rows = import_all(&fx, &path, "data").await.expect("import");
+    assert_eq!(rows.len(), 5000);
+    for (n, row) in rows.iter().enumerate() {
+        assert_eq!(row[0], Value::Int(n as i64));
+    }
+    assert_eq!(rows[7][1..3], [words("7"), Value::Float(1.75)]);
+    assert_eq!(rows[7][4..6], [words("2024-05-06 07:08:09"), words(r#"{"n":7}"#)]);
+    assert_eq!((&rows[0][6], &rows[1][6]), (&Value::Null, &words("x")));
+
+    let many = import::preview(&fx.db.with_file_name("*.parquet"), None);
+    assert!(many.is_err());
+}
+
 #[tokio::test]
 async fn imports_into_a_new_table_with_detected_types() {
     let fx = fixture().await;
@@ -100,7 +262,7 @@ async fn imports_into_a_new_table_with_detected_types() {
     );
     let seen = Arc::new(AtomicU64::new(0));
     let last = Arc::clone(&seen);
-    let rows = import::import_csv(
+    let rows = import::import_file(
         Arc::clone(&fx.driver),
         plan,
         CancellationToken::new(),
@@ -161,10 +323,10 @@ async fn imports_unicode_spreadsheets_across_buffers_and_batches() {
     let size = bytes.len() as u64;
     std::fs::write(&fx.csv, bytes).expect("write");
     let plan = plan_from_preview(&fx.csv, "notes");
-    assert_eq!(plan.delimiter, b';');
+    assert_eq!(plan.options.delimiter, b';');
     let seen = Arc::new(AtomicU64::new(0));
     let last = Arc::clone(&seen);
-    let rows = import::import_csv(
+    let rows = import::import_file(
         Arc::clone(&fx.driver),
         plan,
         CancellationToken::new(),
@@ -196,7 +358,7 @@ async fn late_utf16_error_rolls_back_earlier_batches() {
     bytes.push(0x41);
     std::fs::write(&fx.csv, bytes).expect("write");
     let plan = plan_from_preview(&fx.csv, "people");
-    let error = import::import_csv(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {})
+    let error = import::import_file(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {})
         .await
         .expect_err("truncated character");
     assert!(error.to_string().contains("invalid UTF-16"), "{error}");
@@ -208,9 +370,9 @@ async fn separator_does_not_hide_the_first_data_row_or_shift_error_lines() {
     let fx = fixture().await;
     std::fs::write(&fx.csv, "sep=|\n1|first\n2|second\n").expect("write");
     let plan = plan_from_preview(&fx.csv, "people");
-    assert!(!plan.has_header);
+    assert!(!plan.options.has_header);
     std::fs::write(&fx.csv, "sep=|\n1|first\nbad|second\n").expect("write");
-    let error = import::import_csv(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {})
+    let error = import::import_file(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {})
         .await
         .expect_err("not an integer");
     assert!(error.to_string().contains("line 3,"), "{error}");
@@ -239,7 +401,7 @@ async fn maps_columns_into_an_existing_table() {
             kind: ColumnType::Integer,
         },
     ];
-    let rows = import::import_csv(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {})
+    let rows = import::import_file(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {})
         .await
         .expect("import");
     assert_eq!(rows, ROWS as u64);
@@ -265,7 +427,7 @@ async fn a_bad_value_rolls_back_the_table_and_every_row() {
     let text = std::fs::read_to_string(&fx.csv).expect("read") + "9999,late,not a number,true,\n";
     std::fs::write(&fx.csv, text).expect("write");
     let plan = plan_from_preview(&fx.csv, "people");
-    let error = import::import_csv(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {})
+    let error = import::import_file(Arc::clone(&fx.driver), plan, CancellationToken::new(), |_| {})
         .await
         .expect_err("bad value");
     let message = error.to_string();
@@ -282,7 +444,7 @@ async fn a_cancelled_import_leaves_nothing_behind() {
     let plan = plan_from_preview(&fx.csv, "people");
     let cancel = CancellationToken::new();
     cancel.cancel();
-    let result = import::import_csv(Arc::clone(&fx.driver), plan, cancel, |_| {}).await;
+    let result = import::import_file(Arc::clone(&fx.driver), plan, cancel, |_| {}).await;
     assert!(matches!(result, Err(DbError::Cancelled)), "{result:?}");
     assert!(fx.driver.list_tables().await.expect("tables").is_empty());
 }
@@ -398,7 +560,10 @@ async fn tricky_text_round_trips(driver: Arc<dyn DatabaseDriver>, schema: Option
     std::fs::write(&csv, TRICKY_CSV).expect("write csv");
 
     let preview = import::preview(&csv, None).expect("preview");
-    assert_eq!((preview.delimiter, preview.has_header), (b',', true));
+    assert_eq!(
+        (preview.options.delimiter, preview.options.has_header),
+        (b',', true)
+    );
     assert_eq!(
         preview.headers,
         ["id", "Nom \"curt\"", "ciutat", "nota", "quantitat", "data"]
@@ -409,7 +574,7 @@ async fn tricky_text_round_trips(driver: Arc<dyn DatabaseDriver>, schema: Option
 
     let mut plan = plan_from_preview(&csv, "clients");
     plan.table = in_schema(schema, "clients");
-    let rows = import::import_csv(
+    let rows = import::import_file(
         Arc::clone(&driver),
         plan.clone(),
         CancellationToken::new(),
@@ -455,8 +620,11 @@ fn scores_plan(csv: &Path, table: &TableRef) -> ImportPlan {
     };
     ImportPlan {
         path: csv.to_path_buf(),
-        delimiter: b';',
-        has_header: true,
+        options: castordb_core::import::Options {
+            delimiter: b';',
+            has_header: true,
+            sheet: 0,
+        },
         table: table.clone(),
         create: false,
         columns: vec![
@@ -488,7 +656,7 @@ async fn mid_file_failures_import_nothing(driver: Arc<dyn DatabaseDriver>, schem
         let driver = Arc::clone(&driver);
         let cancel = CancellationToken::new();
         let stop = cancel.clone();
-        import::import_csv(driver, plan, cancel, move |progress| {
+        import::import_file(driver, plan, cancel, move |progress| {
             if cancel_after.is_some_and(|rows| progress.rows >= rows) {
                 stop.cancel();
             }
@@ -528,7 +696,7 @@ async fn mid_file_failures_import_nothing(driver: Arc<dyn DatabaseDriver>, schem
     assert_eq!(count(&driver, &table).await, Value::Int(3));
 
     // The pool is still healthy: a clean import goes through.
-    let rows = import::import_csv(
+    let rows = import::import_file(
         Arc::clone(&driver),
         scores_plan(&scores_csv(dir.path(), None), &table),
         CancellationToken::new(),

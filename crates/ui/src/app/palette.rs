@@ -407,7 +407,7 @@ impl Palette {
         }
         if connected && !app.safety.read_only {
             command(
-                "Import CSV file",
+                "Import file",
                 Icon::Upload,
                 "Database",
                 Message::Import(crate::import_wizard::ImportAction::Open),
