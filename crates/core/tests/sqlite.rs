@@ -883,3 +883,12 @@ async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError
     transfer::match_own(config("c.db")?, config("d.db")?, [new, there], &hand).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() -> Result<(), DbError> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("a.db");
+    std::fs::write(&path, "")?;
+    transfer::invent(ConnectionConfig::Sqlite { path }).await;
+    Ok(())
+}

@@ -19,6 +19,7 @@ use crate::config::{ConnectionConfig, DriverKind};
 use crate::driver::{self, DatabaseDriver};
 use crate::error::DbError;
 use crate::export::{self, Output};
+use crate::fake;
 use crate::import::{self, ImportPlan, ImportProgress};
 use crate::query::{QueryCursor, QueryOptions};
 use crate::sample;
@@ -119,6 +120,13 @@ pub enum Request {
         source: EngineHandle,
         plan: Arc<transfer::Plan>,
     },
+    /// Adds invented rows to a table, reporting [`Event::Fill`].
+    /// [`Request::Cancel`] stops it.
+    Fill {
+        id: QueryId,
+        plan: Arc<fake::Plan>,
+        rows: u64,
+    },
     /// Imports a file as planned, in one transaction. Reports
     /// [`Event::ImportProgress`], then `ImportFinished`, `ImportFailed` or
     /// `ImportCancelled`. [`Request::Cancel`] with the same id stops it.
@@ -215,6 +223,10 @@ pub enum Event {
     Copy {
         id: QueryId,
         status: transfer::Status,
+    },
+    Fill {
+        id: QueryId,
+        status: fake::Status,
     },
     /// Rows of export `id` written so far.
     ExportProgress {
@@ -496,6 +508,11 @@ impl Engine {
                 let status = backup::Status::Failed(OPEN_TRANSACTION.into());
                 self.emit(Event::Backup { id, status });
             }
+            Request::Fill { id, .. } if self.transaction.is_some() => {
+                let status = fake::Status::Failed(OPEN_TRANSACTION.into());
+                self.emit(Event::Fill { id, status });
+            }
+            Request::Fill { id, plan, rows } => self.fill(id, plan, rows, internal.clone()),
             Request::Copy { id, .. } if self.transaction.is_some() => {
                 self.emit(copy_failed(id, OPEN_TRANSACTION.into()));
             }
@@ -801,6 +818,28 @@ impl Engine {
                 Err(error) => backup::Status::Failed(error.to_string()),
             });
             let _ = internal.send(Internal::ExportDone { id });
+        });
+    }
+
+    fn fill(&mut self, id: QueryId, plan: Arc<fake::Plan>, rows: u64, internal: InternalSender) {
+        let events = self.events.clone();
+        let report = move |status| {
+            let _ = events.send(Event::Fill { id, status });
+        };
+        let Some(driver) = self.driver.clone() else {
+            return report(fake::Status::Failed(DbError::NotConnected.to_string()));
+        };
+        let cancel = CancellationToken::new();
+        self.imports.insert(id, cancel.clone());
+        tokio::spawn(async move {
+            let progress = |rows| report(fake::Status::Running(rows));
+            let result = fake::run(driver.as_ref(), &plan, rows, &cancel, progress).await;
+            let _ = internal.send(Internal::ImportDone { id });
+            report(match result {
+                Ok(rows) => fake::Status::Done(rows),
+                Err(error) if error.is_cancelled() => fake::Status::Cancelled,
+                Err(error) => fake::Status::Failed(error.to_string()),
+            });
         });
     }
 

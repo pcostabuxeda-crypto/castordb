@@ -2292,3 +2292,95 @@ async fn render_designer() -> Result<()> {
     }
     capture(&app, &mut renderer, "table-form")
 }
+
+/// Opens the form that adds invented rows to `name`, with its columns read.
+async fn open_test_data(
+    app: &mut App,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+    name: &str,
+) -> Result<()> {
+    let mut tables = app.tables.iter().map(|node| node.info.table.clone());
+    let table = tables.find(|table| table.name == name).ok_or("table")?;
+    let engine = app.engine.clone().ok_or("engine")?;
+    engine.send(Request::LoadStructure {
+        id: 900,
+        table: table.clone(),
+    })?;
+    let structure = loop {
+        let event = events.recv().await.ok_or("engine closed")?;
+        if let Event::StructureLoaded { result, .. } = event {
+            break result?;
+        }
+        let _ = app.update(Message::Engine(event));
+    };
+    let _ = app.update(Message::TestData(test_data::Action::Open(table, structure)));
+    while app
+        .test_data
+        .as_ref()
+        .is_some_and(|view| view.request().is_none())
+    {
+        receive(app, events).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_form_adds_invented_rows() -> Result<()> {
+    use castordb_core::fake::{Maker, Status};
+    use test_data::Action;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let mut events = sample(&mut app, temp.path()).await?;
+    open_test_data(&mut app, &mut events, "orders").await?;
+
+    // Only a sensible number of rows can be added.
+    let ready = |app: &App| app.test_data.as_ref().and_then(|view| view.request());
+    for (rows, count) in [("", None), ("0", None), ("x", None), ("1,500", Some(1500))] {
+        let _ = app.update(Message::TestData(Action::Rows(rows.into())));
+        assert_eq!(ready(&app).map(|(_, count)| count), count, "{rows}");
+    }
+    let (plan, _) = ready(&app).ok_or("plan")?;
+    let customer = plan.fields.iter().find(|field| field.name == "customer_id");
+    assert_eq!(customer.ok_or("customer_id")?.maker, Maker::Reference);
+
+    let _ = app.update(Message::TestData(Action::Run));
+    assert!(app.test_data.as_ref().is_some_and(|view| view.running()));
+    // It stays until it ends.
+    let _ = app.update(Message::Cancel);
+    assert!(app.test_data.is_some());
+    let status = loop {
+        let event = tokio::time::timeout(Duration::from_secs(30), events.recv()).await?;
+        let event = event.ok_or("Sample engine closed")?;
+        let status = match &event {
+            Event::Fill { status, .. } => Some(status.clone()),
+            _ => None,
+        };
+        let _ = app.update(Message::Engine(event));
+        if let Some(status) = status.filter(|status| !matches!(status, Status::Running(_))) {
+            break status;
+        }
+    };
+    assert_eq!(status, Status::Done(1500));
+    assert!(app.test_data.as_ref().is_some_and(|view| view.added));
+    let _ = app.update(Message::Cancel);
+    assert!(app.test_data.is_none());
+
+    // A read-only connection offers no form.
+    app.safety.read_only = true;
+    open_test_data(&mut app, &mut events, "orders").await?;
+    assert!(app.test_data.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_test_data() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let mut events = sample(&mut app, temp.path()).await?;
+    open_test_data(&mut app, &mut events, "customers").await?;
+    capture(&app, &mut renderer, "test-data")
+}

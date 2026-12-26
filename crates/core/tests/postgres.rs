@@ -901,3 +901,19 @@ async fn a_script_gives_a_database_the_tables_of_another() {
     let there = "CREATE TABLE castor_sync_many (id INT NOT NULL, a INT, PRIMARY KEY (id));; INSERT INTO castor_sync_many VALUES (1, NULL)";
     transfer::match_own(config("castor_sync"), config("castor_sync2"), [&new, there], &[]).await;
 }
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() {
+    let url = require_pg!();
+    let driver = driver(&url).await;
+    for sql in [
+        "DROP DATABASE IF EXISTS castor_fake WITH (FORCE)",
+        "CREATE DATABASE castor_fake",
+    ] {
+        let mut cursor = driver.execute(sql.into(), QueryOptions::new(1));
+        while cursor.next_page().await.expect("database").is_some() {}
+    }
+    let mut config = PostgresConfig::from_url(&url).expect("url");
+    config.database = "castor_fake".into();
+    transfer::invent(ConnectionConfig::Postgres(config)).await;
+}

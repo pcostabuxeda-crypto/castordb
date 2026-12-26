@@ -596,3 +596,10 @@ async fn a_script_gives_a_database_the_tables_of_another() {
         "CREATE TABLE castor_sync_many (price DECIMAL(5, 2));; INSERT INTO castor_sync_many VALUES (1)";
     transfer::match_own(config("castor_sync"), config("castor_sync2"), [new, there], &[]).await;
 }
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() {
+    let url = require_mysql!();
+    fixture(&url, "castor_fake").await.close().await;
+    transfer::invent(ConnectionConfig::MySql(config(&url, "castor_fake"))).await;
+}

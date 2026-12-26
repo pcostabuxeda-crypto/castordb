@@ -55,7 +55,7 @@ use crate::query_tab::{ExportChoice, QueryTab};
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 use crate::structure;
-use crate::{backup, designer, value_search};
+use crate::{backup, designer, test_data, value_search};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
@@ -72,6 +72,7 @@ pub enum Message {
     ValueSearch(value_search::Action),
     Backup(backup::Action),
     Designer(designer::Action),
+    TestData(test_data::Action),
     Transaction(transaction::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
@@ -229,6 +230,7 @@ pub struct App {
     value_search: value_search::View,
     backup: backup::View,
     designer: Option<designer::View>,
+    test_data: Option<test_data::View>,
     /// What to say when the tables arrive after a change.
     changed_table: Option<String>,
     files: data_files::Browser,
@@ -395,6 +397,7 @@ impl App {
             value_search: Default::default(),
             backup: Default::default(),
             designer: None,
+            test_data: None,
             changed_table: None,
             files: Default::default(),
             editing: None,
@@ -670,6 +673,26 @@ impl App {
                 _ => return Task::none(),
             }
         }
+        if let Some(filling) = &self.test_data {
+            match message {
+                Message::TestData(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                Message::Cancel => return self.test_data_action(test_data::Action::Close),
+                Message::CloseWindow(id) if !filling.running() => {
+                    self.test_data = None;
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                _ => return Task::none(),
+            }
+        }
         if self.diagram.is_some() || self.structure.is_some() || self.activity.is_some() {
             match message {
                 Message::Cancel
@@ -690,6 +713,7 @@ impl App {
                 Message::Diagram(_)
                 | Message::Structure(_)
                 | Message::Designer(_)
+                | Message::TestData(_)
                 | Message::Activity(_)
                 | Message::ChartSaved(_)
                 | Message::Engine(_)
@@ -818,6 +842,7 @@ impl App {
             Message::ValueSearch(action) => self.value_search_action(action),
             Message::Backup(action) => self.backup_action(action),
             Message::Designer(action) => self.designer_action(action),
+            Message::TestData(action) => self.test_data_action(action),
             Message::Activity(action) => {
                 self.activity_action(action);
                 Task::none()
@@ -1826,6 +1851,61 @@ impl App {
         }
     }
 
+    fn test_data_action(&mut self, action: test_data::Action) -> Task<Message> {
+        use test_data::Action;
+        match action {
+            Action::Open(table, structure) => {
+                let Some((_, kind)) = self.engine_and_kind() else {
+                    return Task::none();
+                };
+                if self.safety.read_only || self.import.is_some() || self.blocked_by_transaction() {
+                    return Task::none();
+                }
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                if self.send(Request::LoadSchema { id }) {
+                    self.pending_edit = None;
+                    self.structure = None;
+                    self.test_data = Some(test_data::View::new(id, kind, table, structure));
+                }
+                return iced::widget::operation::focus(test_data::ROWS);
+            }
+            Action::Close => {
+                let Some(view) = self.test_data.take_if(|view| !view.running()) else {
+                    return Task::none();
+                };
+                if view.added && self.tab().preview_of.as_ref() == Some(&view.table) {
+                    return self.refresh_preview();
+                }
+                return self.tab().grid.restore_scroll();
+            }
+            Action::Run => {
+                let id = self.next_query_id;
+                let Some((plan, rows)) = self.test_data.as_ref().and_then(test_data::View::request) else {
+                    return Task::none();
+                };
+                self.next_query_id += 1;
+                if self.send(Request::Fill { id, plan, rows }) {
+                    if let Some(view) = &mut self.test_data {
+                        view.id = id;
+                        view.update(castordb_core::fake::Status::Running(0));
+                    }
+                }
+            }
+            Action::Stop => {
+                if let Some(view) = &self.test_data {
+                    self.send(Request::Cancel { id: view.id });
+                }
+            }
+            action => {
+                if let Some(view) = &mut self.test_data {
+                    view.edit(action);
+                }
+            }
+        }
+        Task::none()
+    }
+
     fn backup_action(&mut self, action: backup::Action) -> Task<Message> {
         use backup::Action;
         let ConnectionState::Connected { label, .. } = &self.connection else {
@@ -1881,6 +1961,7 @@ impl App {
             self.value_search = Default::default();
             self.backup = Default::default();
             self.designer = None;
+            self.test_data = None;
             self.transaction = None;
             self.leaving = None;
             self.keys = Keys::default();
@@ -1907,6 +1988,10 @@ impl App {
                     }
                 }
                 if let Some(view) = self.designer.as_mut().filter(|view| view.id == id) {
+                    view.loaded(result);
+                    return Task::none();
+                }
+                if let Some(view) = self.test_data.as_mut().filter(|view| view.id == id) {
                     view.loaded(result);
                     return Task::none();
                 }
@@ -2070,6 +2155,11 @@ impl App {
             Event::Backup { id, status } => {
                 if let Some(notice) = self.backup.update(id, status) {
                     self.notice = Some(notice);
+                }
+            }
+            Event::Fill { id, status } => {
+                if let Some(view) = self.test_data.as_mut().filter(|view| view.id == id) {
+                    view.update(status);
                 }
             }
             // `Desktop` shows it.
@@ -3283,6 +3373,9 @@ impl App {
         }
         if let Some(designer) = &self.designer {
             return designer.view();
+        }
+        if let Some(filling) = &self.test_data {
+            return filling.view();
         }
         if let Some(diagram) = &self.diagram {
             return diagram.view();

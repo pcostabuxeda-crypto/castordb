@@ -760,3 +760,11 @@ async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError
     transfer::match_structures(config(&url, "castor_sync"), config(&url, "castor_sync2")).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    fixture(&url, "castor_fake").await?.close().await;
+    transfer::invent(config(&url, "castor_fake")).await;
+    Ok(())
+}

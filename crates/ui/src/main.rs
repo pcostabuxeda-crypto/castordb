@@ -28,6 +28,7 @@ mod rendering;
 mod safety;
 mod sidebar;
 mod structure;
+mod test_data;
 mod value_search;
 mod welcome;
 

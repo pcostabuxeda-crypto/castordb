@@ -9,7 +9,7 @@ mod mysql;
 pub(crate) mod oracle;
 mod postgres;
 mod sqlite;
-mod sqlserver;
+pub(crate) mod sqlserver;
 mod ssh;
 mod tls;
 

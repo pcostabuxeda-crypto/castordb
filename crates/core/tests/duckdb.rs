@@ -484,3 +484,8 @@ async fn imports_convert_text_and_keep_defaults_and_keys() -> Result<(), DbError
 async fn a_script_gives_a_database_the_tables_of_another() {
     transfer::match_structures(config(":memory:"), config(":memory:")).await;
 }
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() {
+    transfer::invent(config(":memory:")).await;
+}

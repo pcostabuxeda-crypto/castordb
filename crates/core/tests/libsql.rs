@@ -568,3 +568,10 @@ async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError
     transfer::match_structures(ConnectionConfig::Sqlite { path }, fx.config.clone()).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    transfer::invent(fx.config.clone()).await;
+    Ok(())
+}

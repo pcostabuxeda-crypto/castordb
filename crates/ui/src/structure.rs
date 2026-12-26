@@ -1,8 +1,8 @@
 //! Full-window view of one table's keys, indexes, triggers and SQL.
 use crate::app::Message;
 use crate::design::{self as ui, Icon};
-use crate::designer;
 use crate::highlighter::{self, SqlHighlighter};
+use crate::{designer, test_data};
 use castordb_core::structure::{Item, Structure};
 use castordb_core::TableRef;
 use iced::widget::{column, container, row, scrollable, space, text, text_editor, Column};
@@ -80,9 +80,14 @@ impl View {
             Some(Ok(structure)) => {
                 if self.is_table && can_write {
                     let modify = designer::Action::Modify(self.table.clone(), Arc::clone(structure));
-                    bar = bar.push(
-                        ui::action(Icon::Edit, "Modify", Message::Designer(modify)).style(ui::secondary),
-                    );
+                    let fill = test_data::Action::Open(self.table.clone(), Arc::clone(structure));
+                    bar = bar
+                        .push(
+                            ui::action(Icon::Plus, "Test data", Message::TestData(fill)).style(ui::secondary),
+                        )
+                        .push(
+                            ui::action(Icon::Edit, "Modify", Message::Designer(modify)).style(ui::secondary),
+                        );
                 }
                 bar = bar.push(
                     ui::action(

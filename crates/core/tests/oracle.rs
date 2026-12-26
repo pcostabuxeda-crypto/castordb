@@ -871,3 +871,11 @@ async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError
     transfer::match_structures(user(&url, "CASTOR_SYNC"), user(&url, "CASTOR_SYNC2")).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() -> Result<(), DbError> {
+    let url = require_oracle!();
+    schema(&url, "CASTOR_FAKE").await?;
+    transfer::invent(user(&url, "CASTOR_FAKE")).await;
+    Ok(())
+}
