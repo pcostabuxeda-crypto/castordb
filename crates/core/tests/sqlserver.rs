@@ -627,3 +627,39 @@ async fn transactions() {
     fixture(&url, "castor_tx").await.close().await;
     transaction::exercise(ConnectionConfig::SqlServer(config(&url, "castor_tx"))).await;
 }
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() {
+    let driver = fixture(&require_mssql!(), "castor_backup").await;
+    common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &[],
+        [
+            "CREATE TABLE parent (id INT IDENTITY PRIMARY KEY, next INT REFERENCES parent, raw VARBINARY(4), version ROWVERSION);
+             ALTER TABLE parent DROP COLUMN version;
+             EXEC('CREATE SCHEMA [it''s]');
+             CREATE TABLE [it's].[a child] (id INT PRIMARY KEY, parent INT REFERENCES parent, twice AS (id * 2),
+               note NVARCHAR(40) DEFAULT N'x', price DECIMAL(9, 2));
+             ALTER TABLE parent ADD child INT REFERENCES [it's].[a child];
+             CREATE INDEX notes ON [it's].[a child] (note) WHERE note IS NOT NULL;
+             EXEC('INSERT INTO parent (raw) SELECT TOP 1500 0x00FF FROM sys.all_columns;
+             INSERT INTO [it''s].[a child] (id, parent, note, price) VALUES (7, 2, N''it''''s ☕'', 1.5), (8, NULL, NULL, NULL);
+             UPDATE parent SET next = id + 1, child = 7 WHERE id < 1500;');
+             EXEC('CREATE TRIGGER [it''s].wipe ON [it''s].[a child] AFTER INSERT AS UPDATE parent SET raw = NULL; SELECT ''a''');
+             EXEC('CREATE VIEW z_view AS SELECT note FROM [it''s].[a child] WHERE note <> ''y''');
+             EXEC('CREATE VIEW a_view AS SELECT * FROM z_view');",
+            "DROP VIEW a_view, z_view, top_people; DROP TABLE people; DECLARE @sql NVARCHAR(MAX) = '';
+             SELECT @sql += 'ALTER TABLE parent DROP CONSTRAINT ' + QUOTENAME(name) + ';' FROM sys.foreign_keys
+             WHERE parent_object_id = OBJECT_ID('parent'); EXEC(@sql);
+             DROP TABLE [it's].[a child]; DROP TABLE parent; DROP SCHEMA [it's]",
+            "INSERT INTO parent (child) VALUES (7)",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() {
+    let driver = fixture(&require_mssql!(), "castor_failed").await;
+    common::a_failed_script_leaves_no_transaction(driver.as_ref(), "BEGIN TRANSACTION", "people").await;
+}

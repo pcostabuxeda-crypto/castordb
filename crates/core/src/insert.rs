@@ -119,6 +119,13 @@ impl<W: Write> Writer<W> {
     }
 }
 
+impl Writer<Vec<u8>> {
+    /// What is written so far, to store it elsewhere.
+    pub fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.out)
+    }
+}
+
 fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
     match value {
         // Easier to read than the escaped forms, and safe in every dialect and mode.

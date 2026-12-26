@@ -167,6 +167,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   column names and types.
 - **[Find a value](#find-a-value)**. In the next release, look for an email or a code in every table and
   column at once.
+- **[Back up to a SQL file](#back-up-to-a-sql-file)**. In the next release, save the tables you choose, with their
+  rows, in one file that creates them again.
 - **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
   triggers and SQL definition.
 - **[Compare rows](#compare-rows)**. Find the rows that are missing, extra or
@@ -451,6 +453,25 @@ so it takes a while in a big database: **Stop** or **Esc** cancels it and keeps 
 you cannot read are listed with their error. End an open transaction first.
 
 ![The tables and columns of the sample database that have a text](docs/assets/workspace-value-search.png)
+
+### Back up to a SQL file
+
+In the next release, click **Back up** in the explorer, choose the tables and views, and save them as one `.sql`
+file with their structure and rows. It works on every engine, also on read-only connections. You can close
+the view while it runs: a message tells you when it ends. If it fails or you stop it, no file is
+written and an existing one stays as it was.
+
+To restore it, run the file in an empty database of the same engine, with its own client (`psql`, `mysql`,
+`sqlcmd`, `sqlite3`…) or, if it is not very big, by opening it in CastorDB and clicking **Run all**.
+
+The file has tables, rows, primary and foreign keys, checks, indexes, triggers and views, and counters go on
+from the last number. It does not have users, permissions, functions, procedures or events. For PostgreSQL it does
+include enum types and the functions that triggers use, but no other custom types or separate sequences.
+Materialized views of ClickHouse come back without the rows they had. Tables are read
+one after another, so changes made meanwhile can leave them out of step: for a busy or very large
+database, use the backup tool of its server.
+
+![Backing up the sample database](docs/assets/workspace-backup.png)
 
 ### Active queries
 

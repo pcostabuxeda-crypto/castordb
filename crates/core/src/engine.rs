@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
 
 use crate::activity::{self, Running};
+use crate::backup;
 use crate::config::{ConnectionConfig, DriverKind};
 use crate::driver::{self, DatabaseDriver};
 use crate::error::DbError;
@@ -97,6 +98,13 @@ pub enum Request {
     /// Stops and forgets query `id` silently (its tab was closed or re-run).
     Release {
         id: QueryId,
+    },
+    /// Writes these tables and views to `path` as a script that creates them
+    /// again, reporting [`Event::Backup`]. [`Request::Cancel`] stops it.
+    Backup {
+        id: QueryId,
+        path: PathBuf,
+        tables: Vec<TableInfo>,
     },
     /// Imports a CSV file as planned, in one transaction. Reports
     /// [`Event::ImportProgress`], then `ImportFinished`, `ImportFailed` or
@@ -187,6 +195,10 @@ pub enum Event {
         id: QueryId,
     },
     Transaction(Status),
+    Backup {
+        id: QueryId,
+        status: backup::Status,
+    },
     /// Rows of export `id` written so far.
     ExportProgress {
         id: QueryId,
@@ -453,6 +465,11 @@ impl Engine {
                     error: OPEN_TRANSACTION.into(),
                 });
             }
+            Request::Backup { id, .. } if self.transaction.is_some() => {
+                let status = backup::Status::Failed(OPEN_TRANSACTION.into());
+                self.emit(Event::Backup { id, status });
+            }
+            Request::Backup { id, path, tables } => self.backup(id, path, tables, internal.clone()),
             Request::Begin => self.begin(internal.clone()),
             Request::Commit => {
                 if let Some((_, transaction)) = self.transaction.clone() {
@@ -732,6 +749,28 @@ impl Engine {
         let cursor = Arc::new(Mutex::new(cursor));
         tokio::spawn(fetch_page(id, Arc::clone(&cursor), self.events.clone(), internal));
         self.active.insert(id, ActiveQuery { cursor, cancel });
+    }
+
+    fn backup(&mut self, id: QueryId, path: PathBuf, tables: Vec<TableInfo>, internal: InternalSender) {
+        let events = self.events.clone();
+        let report = move |status| {
+            let _ = events.send(Event::Backup { id, status });
+        };
+        let Some(driver) = self.driver.clone() else {
+            return report(backup::Status::Failed(DbError::NotConnected.to_string()));
+        };
+        let cancel = CancellationToken::new();
+        self.exports.insert(id, cancel.clone());
+        tokio::spawn(async move {
+            let progress = |progress| report(backup::Status::Running(progress));
+            let result = backup::write(driver.as_ref(), path.clone(), tables, cancel, progress).await;
+            report(match result {
+                Ok(rows) => backup::Status::Finished { path, rows },
+                Err(error) if error.is_cancelled() => backup::Status::Cancelled,
+                Err(error) => backup::Status::Failed(error.to_string()),
+            });
+            let _ = internal.send(Internal::ExportDone { id });
+        });
     }
 
     fn begin(&mut self, internal: InternalSender) {

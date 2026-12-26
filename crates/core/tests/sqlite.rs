@@ -760,3 +760,59 @@ async fn transactions() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() -> Result<(), DbError> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = ConnectionConfig::Sqlite {
+        path: dir.path().join("backup.db"),
+    };
+    std::fs::File::create(dir.path().join("backup.db"))?;
+    let driver = connect(&config).await?;
+    let script = common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &[],
+        [
+            "CREATE TABLE \"a child\" (id INTEGER PRIMARY KEY AUTOINCREMENT, parent INT REFERENCES parent (id),
+               twice INT GENERATED ALWAYS AS (id * 2) STORED, note TEXT) -- a comment
+             ;
+             CREATE TABLE parent (id INTEGER PRIMARY KEY, next INT REFERENCES parent (id),
+               child INT REFERENCES \"a child\" (id), raw BLOB);
+             CREATE INDEX notes ON \"a child\" (note) WHERE note <> 'x';
+             CREATE VIEW a_view AS SELECT * FROM z_view -- the other one
+             ;
+             CREATE VIEW z_view AS SELECT note FROM \"a child\";
+             CREATE VIRTUAL TABLE words USING fts5(body);
+             INSERT INTO words VALUES ('beaver; dam');
+             INSERT INTO parent (id, raw) SELECT value, x'00ff' FROM generate_series(1, 1500);
+             INSERT INTO \"a child\" (id, parent, note) VALUES (7, 2, 'it''s :one'), (9, NULL, NULL);
+             UPDATE parent SET next = id + 1, child = 7 WHERE id < 1500;
+             CREATE TRIGGER log AFTER INSERT ON \"a child\" BEGIN
+               UPDATE parent SET raw = NULL; SELECT 1; END;"
+                .replace(
+                    "SELECT value, x'00ff' FROM generate_series(1, 1500)",
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500) SELECT i, x'00ff' FROM n",
+                )
+                .as_str(),
+            "PRAGMA foreign_keys = OFF; DROP VIEW a_view; DROP VIEW z_view; DROP TABLE words;
+             DROP TABLE \"a child\"; DROP TABLE parent; PRAGMA foreign_keys = ON",
+            "INSERT INTO \"a child\" (note) VALUES ('next')",
+        ],
+    )
+    .await;
+    assert!(!script.contains("words_data"), "{script}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() -> Result<(), DbError> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("failed.db");
+    std::fs::File::create(&path)?;
+    let driver = connect(&ConnectionConfig::Sqlite { path }).await?;
+    let sql = "CREATE TABLE people (id INTEGER); INSERT INTO people VALUES (1)";
+    let mut cursor = driver.execute(sql.into(), QueryOptions::new(1));
+    while cursor.next_page().await?.is_some() {}
+    common::a_failed_script_leaves_no_transaction(driver.as_ref(), "BEGIN", "people").await;
+    Ok(())
+}

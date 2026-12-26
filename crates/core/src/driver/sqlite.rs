@@ -175,7 +175,10 @@ impl DatabaseDriver for SqliteDriver {
                 // Dropping the row stream stops SQLite between two rows. A single
                 // long `step` (e.g. a huge sort) runs to completion in the worker
                 // thread, but its rows are discarded.
-                query::run_query::<Sqlite>(&mut conn, sql, page_size, &tx, &cancel, &CODEC).await
+                let result =
+                    query::run_query::<Sqlite>(&mut conn, sql, page_size, &tx, &cancel, &CODEC).await;
+                query::end_failed(&mut conn, &result).await;
+                result
             }
             .await;
             query::report_failure(&tx, result).await;

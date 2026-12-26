@@ -188,23 +188,39 @@ impl DatabaseDriver for ClickHouseDriver {
         let name = name_literal(table)?;
         let create = format!("SHOW CREATE TABLE {}", table.sql_name_for(self.kind()));
         let keys = format!(
-            "SELECT primary_key, sorting_key, partition_key FROM system.tables \
+            "SELECT primary_key, sorting_key, partition_key, database FROM system.tables \
              WHERE database = currentDatabase() AND name = {name}"
         );
         let indexes = format!(
             "SELECT name, type_full, expr, granularity FROM system.data_skipping_indices \
              WHERE database = currentDatabase() AND table = {name} ORDER BY name"
         );
-        let (create, keys, indexes) = tokio::try_join!(
+        let computed = format!(
+            "SELECT name FROM system.columns WHERE database = currentDatabase() \
+             AND table = {name} AND default_kind IN ('MATERIALIZED', 'ALIAS')"
+        );
+        let (create, computed, keys, indexes) = tokio::try_join!(
             self.client.rows(&create),
+            self.client.rows(&computed),
             self.client.rows(&keys),
             self.client.rows(&indexes)
         )?;
         let mut out = Structure::default();
         for row in &create {
-            out.push_sql(&text(row, 0));
+            out.push_table(&text(row, 0));
         }
+        out.parts.computed = computed.iter().map(|row| text(row, 0)).collect();
         for row in &keys {
+            // `CREATE TABLE database.name` would ignore the database it is run in.
+            let database = text(row, 3);
+            let create = &mut out.parts.create;
+            let head = create.lines().next().map_or(0, str::len);
+            let found = [format!(" {database}."), format!(" `{database}`.")]
+                .iter()
+                .find_map(|name| Some((create[..head].find(name)?, name.len())));
+            if let Some((at, len)) = found {
+                create.replace_range(at + 1..at + len, "");
+            }
             let (primary, sorting, partition) = (text(row, 0), text(row, 1), text(row, 2));
             // The sorting key is the primary key unless the table says otherwise.
             let sorting = if sorting == primary {

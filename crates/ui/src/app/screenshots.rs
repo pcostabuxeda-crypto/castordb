@@ -2007,3 +2007,83 @@ async fn render_value_search() -> Result<()> {
     app.notice = None;
     capture(&app, &mut renderer, "value-search")
 }
+
+#[tokio::test]
+async fn a_backup_goes_on_behind_and_says_when_it_ends() -> Result<()> {
+    use crate::backup::Action;
+    use castordb_core::backup::Status;
+    let temp = tempfile::tempdir()?;
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    let file = temp.path().join("backup.sql");
+
+    // Nothing is written without tables.
+    let _ = app.update(Message::Backup(Action::Open));
+    let _ = app.update(Message::Backup(Action::MarkAll(false)));
+    assert!(app.backup.marked().is_empty());
+    let products = app
+        .tables
+        .iter()
+        .position(|node| node.info.table.name == "products");
+    let _ = app.update(Message::Backup(Action::Mark(products.ok_or("products")?, true)));
+    let _ = app.update(Message::Backup(Action::Picked(Some(file.clone()))));
+    assert!(app.backup.running().is_some());
+    // A transaction would lock the tables that it reads.
+    let _ = app.update(Message::Cancel);
+    assert!(!app.backup.open);
+    app.transaction_action(super::transaction::Action::Begin);
+    assert!(app.transaction.is_none());
+    app.notice = None;
+    while app.backup.running().is_some() {
+        receive(&mut app, &mut events).await?;
+    }
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("rows saved to") && notice.contains("backup.sql"),
+        "{notice}"
+    );
+    let script = std::fs::read_to_string(&file)?;
+    assert!(script.contains("INSERT INTO \"products\"") && !script.contains("orders"));
+
+    // Stopping the next one keeps that file.
+    let _ = app.update(Message::Backup(Action::Open));
+    assert_eq!(app.backup.marked().len(), app.tables.len());
+    let _ = app.update(Message::Backup(Action::Picked(Some(file.clone()))));
+    let _ = app.update(Message::Backup(Action::Stop));
+    while app.backup.running().is_some() {
+        receive(&mut app, &mut events).await?;
+    }
+    assert_eq!(std::fs::read_to_string(&file)?, script);
+    // Late news of an unknown backup change nothing.
+    assert!(app.backup.update(0, Status::Cancelled).is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_backup() -> Result<()> {
+    use castordb_core::backup::{Progress, Status};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    value_search(&mut app, temp.path(), "laia").await?;
+    let _ = app.update(Message::Cancel);
+    app.notice = None;
+    let _ = app.update(Message::Backup(crate::backup::Action::Open));
+    app.backup.start(7);
+    let progress = Progress {
+        table: "order_items".into(),
+        tables: 1,
+        rows: 48_000,
+    };
+    app.backup.update(7, Status::Running(progress));
+    capture(&app, &mut renderer, "backup")
+}

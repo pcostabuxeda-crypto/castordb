@@ -203,7 +203,7 @@ pub async fn export(
 
 /// `results.xlsx` → `results.xlsx.part`, in the same folder so the final
 /// rename stays on one file system.
-fn partial_path(path: &Path) -> PathBuf {
+pub(crate) fn partial_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".part");
     path.with_file_name(name)

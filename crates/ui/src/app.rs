@@ -55,7 +55,7 @@ use crate::query_tab::{ExportChoice, QueryTab};
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 use crate::structure;
-use crate::value_search;
+use crate::{backup, value_search};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
@@ -70,6 +70,7 @@ pub enum Message {
     Structure(structure::Action),
     Activity(activity::Action),
     ValueSearch(value_search::Action),
+    Backup(backup::Action),
     Transaction(transaction::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
@@ -224,6 +225,7 @@ pub struct App {
     structure: Option<structure::View>,
     activity: Option<activity::View>,
     value_search: value_search::View,
+    backup: backup::View,
     files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
@@ -386,6 +388,7 @@ impl App {
             structure: None,
             activity: None,
             value_search: Default::default(),
+            backup: Default::default(),
             files: Default::default(),
             editing: None,
             pending_edit: None,
@@ -692,6 +695,26 @@ impl App {
                 _ => return Task::none(),
             }
         }
+        if self.backup.open {
+            match message {
+                Message::Backup(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                Message::Cancel => return self.backup_action(backup::Action::Close),
+                Message::CloseWindow(id) => {
+                    self.backup.open = false;
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                _ => return Task::none(),
+            }
+        }
         // Editing owns the active preview. Global shortcuts cannot run a
         // hidden editor, change tabs or replace the connection underneath it.
         if let Some(editing) = &self.editing {
@@ -764,6 +787,7 @@ impl App {
                 Task::none()
             }
             Message::ValueSearch(action) => self.value_search_action(action),
+            Message::Backup(action) => self.backup_action(action),
             Message::Activity(action) => {
                 self.activity_action(action);
                 Task::none()
@@ -1712,6 +1736,49 @@ impl App {
         }
     }
 
+    fn backup_action(&mut self, action: backup::Action) -> Task<Message> {
+        use backup::Action;
+        let ConnectionState::Connected { label, .. } = &self.connection else {
+            return Task::none();
+        };
+        match action {
+            Action::Open => {
+                if self.import.is_none() && !self.blocked_by_transaction() {
+                    self.pending_edit = None;
+                    self.backup.show(self.tables.iter().map(|node| &node.info));
+                }
+            }
+            Action::Close => {
+                self.backup.open = false;
+                return self.tab().grid.restore_scroll();
+            }
+            Action::Mark(table, marked) => self.backup.mark(Some(table), marked),
+            Action::MarkAll(marked) => self.backup.mark(None, marked),
+            Action::Save => {
+                let name = label.rsplit(['/', '\\']).next().unwrap_or_default();
+                let name = name.trim_end_matches(".db").replace([':', '?', '*'], "");
+                return Task::perform(pick_sql_save_path(format!("{name}-backup.sql")), |path| {
+                    Message::Backup(Action::Picked(path))
+                });
+            }
+            Action::Picked(Some(path)) if self.backup.running().is_none() => {
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                let tables = self.backup.marked();
+                if self.send(Request::Backup { id, path, tables }) {
+                    self.backup.start(id);
+                }
+            }
+            Action::Picked(_) => {}
+            Action::Stop => {
+                if let Some(id) = self.backup.running() {
+                    self.send(Request::Cancel { id });
+                }
+            }
+        }
+        Task::none()
+    }
+
     fn on_engine_event(&mut self, event: Event) -> Task<Message> {
         if matches!(
             event,
@@ -1722,6 +1789,7 @@ impl App {
             self.structure = None;
             self.activity = None;
             self.value_search = Default::default();
+            self.backup = Default::default();
             self.transaction = None;
             self.leaving = None;
             self.keys = Keys::default();
@@ -1902,6 +1970,11 @@ impl App {
                 }
             }
             Event::Transaction(status) => return self.on_transaction(status),
+            Event::Backup { id, status } => {
+                if let Some(notice) = self.backup.update(id, status) {
+                    self.notice = Some(notice);
+                }
+            }
             Event::ExportProgress { id, rows_written } => {
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.exporting = Some(rows_written);
@@ -3103,6 +3176,9 @@ impl App {
         }
         if self.value_search.open {
             return self.value_search.view();
+        }
+        if self.backup.open {
+            return self.backup.view();
         }
         if let Some(editing) = &self.editing {
             return editing.view(&self.tab().grid);

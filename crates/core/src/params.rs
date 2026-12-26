@@ -5,6 +5,7 @@
 //! `:name` inside a string or comment is left alone, hence a scanner that
 //! follows each engine's own quoting rules instead of the shared lexer.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -74,6 +75,52 @@ pub(crate) fn statements(kind: DriverKind, sql: &str) -> Vec<Range<usize>> {
         .into_iter()
         .filter_map(|(_, range)| range)
         .collect()
+}
+
+/// A MySQL script without its `DELIMITER` lines, which only MySQL's own client
+/// understands. The server needs no help to find where a trigger ends.
+pub(crate) fn without_delimiters(sql: &str) -> Cow<'_, str> {
+    let command = |rest: &str| {
+        let line = &rest[..line(rest)];
+        let (word, delimiter) = line.trim_end().split_once([' ', '\t'])?;
+        let delimiter = delimiter.trim();
+        (word.eq_ignore_ascii_case("DELIMITER") && !delimiter.is_empty())
+            .then(|| (line.len(), delimiter.to_owned()))
+    };
+    if !sql.lines().any(|line| command(line).is_some()) {
+        return Cow::Borrowed(sql);
+    }
+    let mut out = String::with_capacity(sql.len());
+    let mut delimiter = String::from(";");
+    let mut pos = 0;
+    while let Some(c) = sql[pos..].chars().next() {
+        let rest = &sql[pos..];
+        if pos == 0 || sql[..pos].ends_with('\n') {
+            if let Some((len, next)) = command(rest) {
+                delimiter = next;
+                pos += len;
+                continue;
+            }
+        }
+        if delimiter != ";" && rest.starts_with(&delimiter) {
+            if !out.trim_end().ends_with(';') {
+                out.push(';');
+            }
+            pos += delimiter.len();
+            continue;
+        }
+        let len = match c {
+            '-' if rest.starts_with("-- ") => line(rest),
+            '#' => line(rest),
+            '/' if rest.starts_with("/*") && !rest.starts_with("/*!") => comment(rest, false),
+            '\'' | '"' => quoted(rest, c, true),
+            '`' => quoted(rest, c, false),
+            _ => c.len_utf8(),
+        };
+        out.push_str(&rest[..len]);
+        pos += len;
+    }
+    Cow::Owned(out)
 }
 
 /// The statement around byte `offset`, as [`crate::sql::statement_at`] finds
@@ -348,6 +395,20 @@ mod tests {
 
     fn text(name: &str, value: &str) -> BTreeMap<String, Param> {
         BTreeMap::from([(name.into(), Param::Text(value.into()))])
+    }
+
+    #[test]
+    fn delimiter_lines_of_mysql_are_left_out() {
+        assert!(matches!(
+            without_delimiters("SELECT 'a\\nDELIMITER'"),
+            Cow::Borrowed(_)
+        ));
+        let script = "DELIMITER $$\nCREATE TRIGGER t BEGIN SET a = '$$\nDELIMITER x'; END $$\r\ndelimiter ;\r\nSELECT 1;";
+        assert_eq!(
+            without_delimiters(script),
+            "\nCREATE TRIGGER t BEGIN SET a = '$$\nDELIMITER x'; END ;\r\n\nSELECT 1;"
+        );
+        assert_eq!(without_delimiters("DELIMITER //\nSELECT 1;\n//"), "\nSELECT 1;\n");
     }
 
     #[test]

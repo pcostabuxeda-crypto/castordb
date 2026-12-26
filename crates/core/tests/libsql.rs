@@ -505,3 +505,32 @@ async fn connection_problems_are_explained() -> Result<(), DbError> {
     assert!(error.to_string().contains("set SSL to disable"), "{error}");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    common::a_backup_can_be_run_again(
+        fx.driver.as_ref(),
+        &[],
+        [
+            "CREATE TABLE a_child (id INTEGER PRIMARY KEY, parent INT REFERENCES parent (id), note TEXT);
+             CREATE TABLE parent (id INTEGER PRIMARY KEY, next INT REFERENCES parent (id), raw BLOB);
+             CREATE INDEX notes ON a_child (note);
+             CREATE VIEW a_view AS SELECT * FROM z_view; CREATE VIEW z_view AS SELECT note FROM a_child;
+             INSERT INTO parent VALUES (2, NULL, x'00ff'), (1, 2, NULL); INSERT INTO a_child VALUES (7, 2, 'it''s; :one');
+             CREATE TRIGGER wipe AFTER INSERT ON a_child BEGIN UPDATE parent SET raw = NULL; SELECT 1; END;",
+            "PRAGMA foreign_keys = OFF; DROP VIEW IF EXISTS top_people; DROP TABLE IF EXISTS people;
+             DROP VIEW a_view; DROP VIEW z_view; DROP TABLE a_child; DROP TABLE parent",
+            "INSERT INTO a_child (note) VALUES ('next')",
+        ],
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    common::a_failed_script_leaves_no_transaction(fx.driver.as_ref(), "BEGIN", "people").await;
+    Ok(())
+}

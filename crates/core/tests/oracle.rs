@@ -799,3 +799,31 @@ async fn transactions() -> Result<(), DbError> {
     transaction::exercise(user(&url, "CASTOR_TX")).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() -> Result<(), DbError> {
+    let driver = fixture(&require_oracle!(), "CASTOR_BACKUP").await?;
+    common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &["CASTOR_BACKUP"],
+        [
+            "CREATE TABLE parent (id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, next NUMBER REFERENCES parent, bin RAW(4));
+             CREATE TABLE \"a child\" (id NUMBER PRIMARY KEY, parent NUMBER REFERENCES parent,
+               twice NUMBER GENERATED ALWAYS AS (id * 2) VIRTUAL, note VARCHAR2(40) DEFAULT 'x');
+             ALTER TABLE parent ADD child NUMBER REFERENCES \"a child\";
+             CREATE INDEX notes ON \"a child\" (UPPER(note));
+             INSERT INTO parent (bin) SELECT HEXTORAW('00FF') FROM dual CONNECT BY LEVEL <= 1100;
+             INSERT INTO \"a child\" (id, parent, note) VALUES (7, 2, 'it''s &one; ' || CHR(10) || '/' || CHR(10));
+             UPDATE parent SET next = id + 1, child = 7 WHERE id < 1100;
+             CREATE TRIGGER wipe BEFORE INSERT ON parent FOR EACH ROW BEGIN :new.bin := NULL; END;
+/
+             CREATE VIEW \"z view\" AS SELECT note FROM \"a child\";
+             CREATE VIEW \"a view\" AS SELECT note FROM \"z view\"",
+            "DROP VIEW top_people; DROP TABLE \"people\"; DROP VIEW \"a view\"; DROP VIEW \"z view\"; DROP TABLE parent CASCADE CONSTRAINTS PURGE;
+             DROP TABLE \"a child\" CASCADE CONSTRAINTS PURGE",
+            "INSERT INTO parent (child) VALUES (7)",
+        ],
+    )
+    .await;
+    Ok(())
+}

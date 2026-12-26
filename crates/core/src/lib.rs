@@ -3,6 +3,7 @@
 //! through the asynchronous [`engine`] (request/event channels).
 
 pub mod activity;
+pub mod backup;
 pub mod browse;
 pub mod config;
 pub mod diff;

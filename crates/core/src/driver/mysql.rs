@@ -22,6 +22,7 @@ use crate::activity::{Running, MAX_SQL};
 use crate::config::{DriverKind, MySqlConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
+use crate::params::without_delimiters;
 use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
 use crate::structure::{self, Item, Structure};
 use crate::transaction::{self, Session, State, SAVEPOINT};
@@ -107,6 +108,37 @@ impl MySqlDriver {
             read_only,
         })
     }
+}
+
+/// A trigger keeps the SQL mode it was created with, which can change its meaning.
+fn own_mode(mode: &str, body: &str) -> String {
+    let body = body.trim().trim_end_matches(';');
+    let body = if body.contains(';') {
+        // MySQL's own client would end the trigger at its first `;`.
+        format!("DELIMITER $$\n{body} $$\nDELIMITER ;")
+    } else {
+        format!("{body};")
+    };
+    format!("SET SESSION sql_mode = '{mode}';\n{body}")
+}
+
+/// Takes the foreign keys out of the result of `SHOW CREATE TABLE`, which
+/// writes each one in a line of its own, after the columns and the other keys.
+fn without_links(create: &str, table: &str) -> (String, Vec<String>) {
+    let (mut lines, mut links) = (Vec::new(), Vec::new());
+    for line in create.lines() {
+        let part = line.trim_start().trim_end_matches(',');
+        if line.starts_with("  CONSTRAINT `") && part.contains("` FOREIGN KEY (`") {
+            links.push(format!("ALTER TABLE {table} ADD {part};"));
+        } else {
+            lines.push(line);
+        }
+    }
+    let mut create = lines.join("\n");
+    if !links.is_empty() {
+        create = create.replacen(",\n)", "\n)", 1);
+    }
+    (create, links)
 }
 
 #[async_trait]
@@ -283,7 +315,17 @@ impl DatabaseDriver for MySqlDriver {
             .persistent(false)
             .fetch_one(&mut *conn)
             .await?;
-        out.push_sql(&row.try_get_unchecked::<String, _>(1)?);
+        let create: String = row.try_get_unchecked(1)?;
+        out.push_table(&create);
+        let (create, links) = without_links(&out.parts.create, &table.sql_name_for(self.kind()));
+        (out.parts.create, out.parts.links) = (create, links);
+        out.parts.computed = sqlx::query_scalar(
+            "SELECT CAST(COLUMN_NAME AS CHAR) FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND GENERATION_EXPRESSION <> ''",
+        )
+        .bind(&table.name)
+        .fetch_all(&mut *conn)
+        .await?;
         let keys = sqlx::query(
             "SELECT CAST(k.CONSTRAINT_NAME AS CHAR), CAST(t.CONSTRAINT_TYPE AS CHAR), \
                     CAST(k.COLUMN_NAME AS CHAR), \
@@ -383,7 +425,9 @@ impl DatabaseDriver for MySqlDriver {
             let show = format!("SHOW CREATE TRIGGER {}", self.kind().quote(&name));
             // Not every version can prepare this statement.
             let source = sqlx::raw_sql(AssertSqlSafe(show)).fetch_one(&mut *conn).await?;
-            out.push_sql(&source.try_get_unchecked::<String, _>(2)?);
+            let (mode, body): (String, String) = (source.try_get_unchecked(1)?, source.try_get_unchecked(2)?);
+            out.push_sql(&body);
+            out.parts.triggers.push(own_mode(&mode, &body));
             out.triggers.push(Item {
                 name,
                 detail: row.try_get(1)?,
@@ -596,7 +640,14 @@ impl Session for Open {
             .await?;
         let never = CancellationToken::new();
         transaction::interruptible(
-            query::run_query::<MySql>(&mut self.conn, sql, page_size, pages, &never, &CODEC),
+            query::run_query::<MySql>(
+                &mut self.conn,
+                &without_delimiters(sql),
+                page_size,
+                pages,
+                &never,
+                &CODEC,
+            ),
             cancel,
             kill_query(&self.pool, self.connection_id),
         )
@@ -660,6 +711,7 @@ async fn run(
         } else {
             sql
         };
+        let sql = &without_delimiters(sql);
         query::run_query::<MySql>(&mut conn, sql, page_size, tx, cancel, &CODEC).await
     };
     let result = tokio::select! {
@@ -673,6 +725,8 @@ async fn run(
         kill_query(pool, connection_id).await;
         // The connection may still be draining the killed result: never reuse it.
         let _ = conn.detach().close().await;
+    } else {
+        query::end_failed(&mut conn, &result).await;
     }
     result
 }

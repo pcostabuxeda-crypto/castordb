@@ -27,6 +27,7 @@ impl Workspace {
             .tabs
             .iter()
             .any(|tab| tab.is_busy() || tab.exporting.is_some())
+            || self.app.backup.running().is_some()
     }
 
     fn can_switch(&self) -> bool {
