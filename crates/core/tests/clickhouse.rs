@@ -25,6 +25,8 @@ const ROWS: i64 = 1234;
 
 #[allow(dead_code)] // The transactional and foreign key checks do not apply.
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
 
 fn url() -> Option<String> {
     let url = std::env::var("CASTORDB_CLICKHOUSE_URL").ok();
@@ -724,4 +726,19 @@ async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
     )
     .await;
     Ok(())
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = connect(&config(&url, "default")).await?;
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[(
+            "function castor_add_one",
+            "CREATE FUNCTION castor_add_one AS (a) -> a + 1",
+            "DROP FUNCTION castor_add_one",
+        )],
+    )
+    .await
 }

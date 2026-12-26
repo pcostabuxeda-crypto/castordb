@@ -11,6 +11,7 @@ use crate::connection_form::ConnectionForm;
 use crate::design::{self as ui, Icon};
 use crate::history::History;
 use crate::profiles::Profile;
+use crate::routines;
 use crate::structure;
 
 const SAVED_LIST_MAX_HEIGHT: f32 = 180.0;
@@ -66,6 +67,8 @@ pub struct SidebarView<'a> {
     pub safety: &'a crate::safety::Safety,
     pub tables: &'a [TableNode],
     pub filter: &'a str,
+    /// Functions and procedures, while that list is open.
+    pub routines: Option<&'a routines::List>,
     pub preview: Option<&'a TableRef>,
     pub history: &'a History,
     /// Show the query history instead of connections and the explorer.
@@ -190,11 +193,15 @@ impl<'a> SidebarView<'a> {
                     .align_y(iced::Center),
                 )
                 .push(
-                    text_input("Filter tables and views", self.filter)
+                    text_input("Filter by name", self.filter)
                         .style(ui::input)
                         .size(13)
                         .padding(8)
                         .on_input(Message::FilterTables),
+                )
+                .push(
+                    matches!(self.state, ConnectionState::Connected { kind, .. } if castordb_core::routines::available(*kind))
+                        .then(|| routines::view(self.routines, self.filter)),
                 )
                 .push(table_tree(self.tables, self.filter, self.preview));
         } else if !self.form_open {
