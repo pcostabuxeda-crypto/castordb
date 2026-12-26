@@ -355,8 +355,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
     let preview = import::preview(&csv, None).expect("preview");
     let plan = ImportPlan {
         path: csv.clone(),
-        delimiter: preview.delimiter,
-        has_header: preview.has_header,
+        options: preview.options,
         table: TableRef {
             schema: None,
             name: "Imported".into(),
@@ -370,7 +369,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
             })
             .collect(),
     };
-    let rows = import::import_csv(
+    let rows = import::import_file(
         Arc::clone(&driver),
         plan.clone(),
         CancellationToken::new(),
@@ -411,7 +410,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
         ],
         ..plan
     };
-    let error = import::import_csv(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
+    let error = import::import_file(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
         .await
         .expect_err("check violation");
     assert!(error.to_string().contains("points_check"), "{error}");

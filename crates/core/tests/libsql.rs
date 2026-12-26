@@ -331,7 +331,8 @@ async fn cancelling_stops_the_query_on_the_server() -> Result<(), DbError> {
 async fn csv_import_inserts_rows_and_rolls_back_on_error() -> Result<(), DbError> {
     use castordb_core::import::{self, ColumnType, ImportColumn, ImportPlan};
     let fx = require_libsql!();
-    let run = |plan: ImportPlan| import::import_csv(Arc::clone(&fx.driver), plan, Default::default(), |_| {});
+    let run =
+        |plan: ImportPlan| import::import_file(Arc::clone(&fx.driver), plan, Default::default(), |_| {});
     let dir = tempfile::tempdir()?;
     let csv = dir.path().join("people.csv");
     let mut body = String::from("id,name,score,active,born\n");
@@ -345,8 +346,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() -> Result<(), DbError
     let preview = import::preview(&csv, None)?;
     let plan = ImportPlan {
         path: csv.clone(),
-        delimiter: preview.delimiter,
-        has_header: preview.has_header,
+        options: preview.options,
         table: table("Imported people"),
         create: true,
         columns: (0..preview.headers.len())

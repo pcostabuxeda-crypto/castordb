@@ -1,4 +1,4 @@
-//! CSV import wizard: pick a file, check the preview and the detected types,
+//! File import wizard: pick a CSV, Excel, JSON or Parquet file, check the preview and the detected types,
 //! choose a new or an existing table and how columns map, confirm, then
 //! follow the progress. The work itself runs in the core engine
 //! (`Request::Import`), in one transaction.
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use castordb_core::engine::QueryId;
 use castordb_core::import::{
-    ColumnType, CsvPreview, ImportColumn, ImportPlan, ImportProgress, DELIMITERS, PREVIEW_ROWS,
+    ColumnType, Format, ImportColumn, ImportPlan, ImportProgress, Options, Preview, DELIMITERS, PREVIEW_ROWS,
 };
 use castordb_core::{ColumnInfo, DriverKind, TableKind, TableRef};
 use iced::widget::scrollable::{Direction, Scrollbar};
@@ -53,6 +53,19 @@ impl fmt::Display for Separator {
     }
 }
 
+/// A worksheet as offered in the pick list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sheet {
+    pub index: usize,
+    name: String,
+}
+
+impl fmt::Display for Sheet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
 /// An existing table as offered in the pick list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableChoice(pub TableRef);
@@ -66,7 +79,7 @@ impl fmt::Display for TableChoice {
     }
 }
 
-/// Which CSV column feeds a table column, as offered in the pick list.
+/// Which file column feeds a table column, as offered in the pick list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
     pub index: Option<usize>,
@@ -86,9 +99,10 @@ pub enum ImportAction {
     Browse,
     FilePicked(Option<PathBuf>),
     /// A preview for request `generation`.
-    Previewed(u64, Result<CsvPreview, String>),
+    Previewed(u64, Result<Preview, String>),
     Delimiter(Separator),
     Header(bool),
+    Sheet(Sheet),
     Go(Step),
     Target(Target),
     NewName(String),
@@ -112,7 +126,7 @@ pub enum Effect {
     Preview {
         generation: u64,
         path: PathBuf,
-        options: Option<(u8, bool)>,
+        options: Option<Options>,
     },
     LoadColumns(TableRef),
     Start(ImportPlan),
@@ -121,7 +135,7 @@ pub enum Effect {
     OpenTable(TableRef),
 }
 
-/// A CSV column when creating a table.
+/// A file column when creating a table.
 #[derive(Debug, Clone)]
 struct NewColumn {
     include: bool,
@@ -164,7 +178,7 @@ pub struct ImportWizard {
     path: PathBuf,
     step: Step,
     generation: u64,
-    preview: Option<Result<CsvPreview, String>>,
+    preview: Option<Result<Preview, String>>,
     target: Target,
     new_name: String,
     new_columns: Vec<NewColumn>,
@@ -217,7 +231,7 @@ impl ImportWizard {
         self.reload(None)
     }
 
-    fn reload(&mut self, options: Option<(u8, bool)>) -> Effect {
+    fn reload(&mut self, options: Option<Options>) -> Effect {
         self.generation += 1;
         self.preview = None;
         Effect::Preview {
@@ -227,7 +241,7 @@ impl ImportWizard {
         }
     }
 
-    fn preview(&self) -> Option<&CsvPreview> {
+    fn preview(&self) -> Option<&Preview> {
         self.preview.as_ref().and_then(|preview| preview.as_ref().ok())
     }
 
@@ -253,12 +267,23 @@ impl ImportWizard {
                 self.automap();
             }
             ImportAction::Delimiter(Separator(delimiter)) if editing => {
-                let header = self.preview().is_some_and(|preview| preview.has_header);
-                return self.reload(Some((delimiter, header)));
+                let options = self.preview().map(|preview| preview.options).unwrap_or_default();
+                return self.reload(Some(Options { delimiter, ..options }));
             }
             ImportAction::Header(header) if editing => {
-                if let Some(delimiter) = self.preview().map(|preview| preview.delimiter) {
-                    return self.reload(Some((delimiter, header)));
+                if let Some(options) = self.preview().map(|preview| preview.options) {
+                    return self.reload(Some(Options {
+                        has_header: header,
+                        ..options
+                    }));
+                }
+            }
+            ImportAction::Sheet(sheet) if editing => {
+                if let Some(options) = self.preview().map(|preview| preview.options) {
+                    return self.reload(Some(Options {
+                        sheet: sheet.index,
+                        ..options
+                    }));
                 }
             }
             // After a failed or cancelled import the settings can be fixed
@@ -301,8 +326,8 @@ impl ImportWizard {
                 });
                 if let Some(mapping) = self.mappings.get_mut(index) {
                     mapping.source = source.index;
-                    // Text from the CSV can go into any column; keep the
-                    // column's own conversion unless the CSV is plain text.
+                    // Text from the file can go into any column; keep the
+                    // column's own conversion unless the file has plain text.
                     if kind == Some(ColumnType::Text) {
                         mapping.kind = ColumnType::Text;
                     } else if source.index.is_some() {
@@ -371,7 +396,7 @@ impl ImportWizard {
         }
     }
 
-    /// Feeds each table column from the CSV column of the same name, if any.
+    /// Feeds each table column from the file column of the same name, if any.
     fn automap(&mut self) {
         let Some(headers) = self.preview().map(|preview| preview.headers.clone()) else {
             return;
@@ -483,8 +508,7 @@ impl ImportWizard {
         }
         Ok(ImportPlan {
             path: self.path.clone(),
-            delimiter: preview.delimiter,
-            has_header: preview.has_header,
+            options: preview.options,
             table,
             create,
             columns,
@@ -568,7 +592,7 @@ impl ImportWizard {
             .style(ui::quiet)
             .on_press_maybe((!self.is_running()).then_some(Message::Import(ImportAction::Close)));
         let title = column![
-            text("Import CSV").size(17).font(ui::BOLD).color(ui::TEXT),
+            text("Import file").size(17).font(ui::BOLD).color(ui::TEXT),
             text(file).size(12).color(ui::MUTED),
         ]
         .spacing(2);
@@ -718,27 +742,57 @@ impl ImportWizard {
             }
             Some(Ok(preview)) => preview,
         };
-        let separator = pick_list(
-            DELIMITERS.map(Separator).to_vec(),
-            Some(Separator(preview.delimiter)),
-            |separator| Message::Import(ImportAction::Delimiter(separator)),
-        )
-        .text_size(12);
-        let header = checkbox(preview.has_header)
-            .label("First row is the header")
-            .text_size(12)
-            .on_toggle(|header| Message::Import(ImportAction::Header(header)));
+        let read_as = preview.options;
+        let mut options = Row::new().spacing(10).align_y(Center);
+        let format = Format::of(&self.path);
+        if format == Format::Csv {
+            options = options
+                .push(text("Separator").size(12).color(ui::SOFT))
+                .push(
+                    pick_list(
+                        DELIMITERS.map(Separator).to_vec(),
+                        Some(Separator(read_as.delimiter)),
+                        |separator| Message::Import(ImportAction::Delimiter(separator)),
+                    )
+                    .text_size(12),
+                )
+                .push(space().width(12));
+        }
+        if format == Format::Workbook {
+            let sheets: Vec<Sheet> = preview
+                .sheets
+                .iter()
+                .enumerate()
+                .map(|(index, name)| Sheet {
+                    index,
+                    name: name.clone(),
+                })
+                .collect();
+            let current = sheets.get(read_as.sheet).cloned();
+            options = options
+                .push(text("Sheet").size(12).color(ui::SOFT))
+                .push(
+                    pick_list(sheets, current, |sheet| {
+                        Message::Import(ImportAction::Sheet(sheet))
+                    })
+                    .text_size(12),
+                )
+                .push(space().width(12));
+        }
+        if format.has_header_row() {
+            options = options.push(
+                checkbox(read_as.has_header)
+                    .label("First row is the header")
+                    .text_size(12)
+                    .on_toggle(|header| Message::Import(ImportAction::Header(header))),
+            );
+        }
         let shown = if preview.rows.len() < PREVIEW_ROWS {
             format!("All {} rows", preview.rows.len())
         } else {
             format!("First {PREVIEW_ROWS} rows")
         };
-        let options = row![
-            text("Separator").size(12).color(ui::SOFT),
-            separator,
-            space().width(12),
-            header,
-            space().width(Fill),
+        let options = options.push(space().width(Fill)).push(
             text(format!(
                 "{shown} · {} columns · {}",
                 preview.headers.len(),
@@ -746,9 +800,7 @@ impl ImportWizard {
             ))
             .size(12)
             .color(ui::MUTED),
-        ]
-        .spacing(10)
-        .align_y(Center);
+        );
         column![file, options, preview_grid(preview)].spacing(14).into()
     }
 
@@ -793,7 +845,7 @@ impl ImportWizard {
         column![targets, detail].spacing(16).into()
     }
 
-    fn new_table_view<'a>(&'a self, preview: &'a CsvPreview) -> Element<'a, Message> {
+    fn new_table_view<'a>(&'a self, preview: &'a Preview) -> Element<'a, Message> {
         let name = row![
             text("Table name").size(12).color(ui::SOFT).width(110),
             text_input("table_name", &self.new_name)
@@ -848,7 +900,7 @@ impl ImportWizard {
 
     fn existing_table_view<'a>(
         &'a self,
-        preview: &'a CsvPreview,
+        preview: &'a Preview,
         tables: &'a [TableNode],
     ) -> Element<'a, Message> {
         let choices: Vec<TableChoice> = tables
@@ -884,7 +936,7 @@ impl ImportWizard {
                 }));
                 let mut list = Column::new().spacing(6).push(column_heading([
                     ("TABLE COLUMN", 200.0),
-                    ("FROM CSV COLUMN", 220.0),
+                    ("FROM FILE COLUMN", 220.0),
                     ("CONVERT AS", 250.0),
                     ("SAMPLE", 0.0),
                 ]));
@@ -958,7 +1010,7 @@ impl ImportWizard {
                 let mut summary = column![
                     text(action).size(14).color(ui::TEXT),
                     text(format!(
-                        "{} of {} CSV columns · {}",
+                        "{} of {} file columns · {}",
                         plan.columns.len(),
                         self.preview().map_or(0, |preview| preview.headers.len()),
                         file_size(self.preview().map_or(0, |preview| preview.file_size)),
@@ -985,14 +1037,15 @@ impl ImportWizard {
                 summary.into()
             }
             Phase::Running { progress, cancelling } => {
-                let (rows, fraction) = progress.map_or((0, 0.0), |progress| {
-                    let fraction = if progress.total_bytes == 0 {
-                        1.0
-                    } else {
-                        progress.bytes as f32 / progress.total_bytes as f32
-                    };
-                    (progress.rows, fraction)
-                });
+                let rows = progress.map_or(0, |progress| progress.rows);
+                // Only CSV files tell how much is left before the end.
+                let fraction = progress
+                    .filter(|progress| progress.total_bytes > 0)
+                    .map(|progress| progress.bytes as f32 / progress.total_bytes as f32);
+                let read = match fraction {
+                    Some(fraction) => format!("{rows} rows read · {:.0} %", fraction * 100.0),
+                    None => format!("{rows} rows read"),
+                };
                 column![
                     text(if *cancelling {
                         if transactional(driver) {
@@ -1005,16 +1058,14 @@ impl ImportWizard {
                     })
                     .size(14)
                     .color(ui::TEXT),
-                    progress_bar(0.0..=1.0, fraction)
+                    progress_bar(0.0..=1.0, fraction.unwrap_or(0.0))
                         .girth(8)
                         .style(|_: &Theme| progress_bar::Style {
                             background: ui::RAISED.into(),
                             bar: ui::ACCENT.into(),
                             border: Border::default().rounded(4),
                         }),
-                    text(format!("{rows} rows read · {:.0} %", fraction * 100.0))
-                        .size(12)
-                        .color(ui::MUTED),
+                    text(read).size(12).color(ui::MUTED),
                 ]
                 .spacing(10)
                 .into()
@@ -1094,7 +1145,7 @@ fn column_heading<const N: usize>(labels: [(&'static str, f32); N]) -> Element<'
 }
 
 /// Preview values in column `index` that `kind` cannot convert.
-fn misfits(preview: &CsvPreview, index: usize, kind: ColumnType) -> usize {
+fn misfits(preview: &Preview, index: usize, kind: ColumnType) -> usize {
     preview
         .rows
         .iter()
@@ -1113,7 +1164,7 @@ fn fit_warning(misfits: usize) -> Element<'static, Message> {
         .into()
 }
 
-fn sample(preview: &CsvPreview, index: Option<usize>) -> Element<'_, Message> {
+fn sample(preview: &Preview, index: Option<usize>) -> Element<'_, Message> {
     let value = index
         .and_then(|index| {
             preview
@@ -1138,7 +1189,7 @@ fn one_line(value: &str) -> String {
         .replace('\t', " ")
 }
 
-fn preview_grid(preview: &CsvPreview) -> Element<'_, Message> {
+fn preview_grid(preview: &Preview) -> Element<'_, Message> {
     let cell = |content: Element<'static, Message>| container(content).width(CELL_WIDTH).padding([5, 8]);
     let mut heading = Row::new();
     for (name, kind) in preview.headers.iter().zip(&preview.types) {
@@ -1209,17 +1260,33 @@ fn table_name_for(path: &Path) -> String {
     }
 }
 
-/// Files dropped on the window that open this wizard.
-pub fn is_csv_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| ["csv", "tsv"].contains(&extension.to_ascii_lowercase().as_str()))
+/// Files dropped on the window that always open this wizard. JSON and Parquet
+/// files can also be queried in DuckDB.
+pub fn is_import_file(path: &Path) -> bool {
+    match Format::of(path) {
+        Format::Workbook => true,
+        Format::Csv => path.extension().is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("csv") || extension.eq_ignore_ascii_case("tsv")
+        }),
+        Format::Json | Format::Parquet => false,
+    }
 }
 
-pub async fn pick_csv_file() -> Option<PathBuf> {
+pub async fn pick_import_file() -> Option<PathBuf> {
+    const CSV: &[&str] = &["csv", "tsv", "txt"];
+    const WORKBOOK: &[&str] = &["xlsx", "xlsm", "xlsb", "xls", "ods"];
+    const JSON: &[&str] = &["json", "jsonl", "ndjson"];
+    const PARQUET: &[&str] = &["parquet", "pq"];
     rfd::AsyncFileDialog::new()
-        .set_title("Import CSV file")
-        .add_filter("CSV file", &["csv", "tsv", "txt"])
+        .set_title("Import file")
+        .add_filter(
+            "CSV, Excel, JSON and Parquet",
+            &[CSV, WORKBOOK, JSON, PARQUET].concat(),
+        )
+        .add_filter("CSV", CSV)
+        .add_filter("Excel and OpenDocument", WORKBOOK)
+        .add_filter("JSON", JSON)
+        .add_filter("Parquet", PARQUET)
         .add_filter("All files", &["*"])
         .pick_file()
         .await
@@ -1227,7 +1294,7 @@ pub async fn pick_csv_file() -> Option<PathBuf> {
 }
 
 /// Reads the preview on a blocking thread.
-pub async fn load_preview(path: PathBuf, options: Option<(u8, bool)>) -> Result<CsvPreview, String> {
+pub async fn load_preview(path: PathBuf, options: Option<Options>) -> Result<Preview, String> {
     match tokio::task::spawn_blocking(move || castordb_core::import::preview(&path, options)).await {
         Ok(result) => result.map_err(|error| error.to_string()),
         Err(error) => Err(format!("background task failed: {error}")),
@@ -1239,10 +1306,14 @@ mod tests {
     use super::*;
     use castordb_core::TableInfo;
 
-    fn preview() -> CsvPreview {
-        CsvPreview {
-            delimiter: b',',
-            has_header: true,
+    fn preview() -> Preview {
+        Preview {
+            options: Options {
+                delimiter: b',',
+                has_header: true,
+                sheet: 0,
+            },
+            sheets: Vec::new(),
             headers: vec!["Id".into(), "Full name".into(), "score".into()],
             rows: vec![
                 vec!["1".into(), "Ann".into(), "9.5".into()],
@@ -1370,14 +1441,22 @@ mod tests {
             effect,
             Effect::Preview {
                 generation: 2,
-                options: Some((b';', true)),
+                options: Some(Options {
+                    delimiter: b';',
+                    has_header: true,
+                    sheet: 0
+                }),
                 ..
             }
         ));
         wizard.update(ImportAction::Previewed(1, Err(String::from("old"))));
         assert!(wizard.preview.is_none());
-        assert!(is_csv_file(Path::new("a/b.CSV")));
+        for name in ["a/b.CSV", "b.tsv", "b.XLSX", "b.ods"] {
+            assert!(is_import_file(Path::new(name)), "{name}");
+        }
         assert_eq!(one_line("a\r\nb\nc\td"), "a↵b↵c d");
-        assert!(!is_csv_file(Path::new("a/b.sql")));
+        for name in ["a/b.sql", "b.json", "b.parquet", "b.db", "csv"] {
+            assert!(!is_import_file(Path::new(name)), "{name}");
+        }
     }
 }

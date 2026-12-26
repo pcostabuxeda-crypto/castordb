@@ -890,7 +890,7 @@ impl App {
                 }
             }
             Message::FileDropped(path) if is_sql_file(&path) => self.open_sql_file(path),
-            Message::FileDropped(path) if import_wizard::is_csv_file(&path) => {
+            Message::FileDropped(path) if import_wizard::is_import_file(&path) => {
                 self.import_action(ImportAction::FilePicked(Some(path)))
             }
             Message::FileDropped(path) if data_reader(&path).is_some() => self.open_data_file(path),
@@ -1481,7 +1481,7 @@ impl App {
 
     fn import_action(&mut self, action: ImportAction) -> Task<Message> {
         if self.safety.read_only && self.import.is_none() {
-            self.notice = Some("Read-only connection. CSV import is disabled.".into());
+            self.notice = Some("Read-only connection. Importing is disabled.".into());
             return Task::none();
         }
         if matches!(action, ImportAction::Open | ImportAction::FilePicked(Some(_)))
@@ -1494,7 +1494,7 @@ impl App {
             (Some(wizard), action) => wizard.update(action),
             (None, action @ (ImportAction::Open | ImportAction::FilePicked(Some(_)))) => {
                 if !matches!(self.connection, ConnectionState::Connected { .. }) {
-                    self.notice = Some(String::from("Connect to a database to import a CSV file"));
+                    self.notice = Some(String::from("Connect to a database to import a file"));
                     return Task::none();
                 }
                 match action {
@@ -1517,7 +1517,7 @@ impl App {
         match effect {
             ImportEffect::None => {}
             ImportEffect::PickFile => {
-                return Task::perform(import_wizard::pick_csv_file(), |path| {
+                return Task::perform(import_wizard::pick_import_file(), |path| {
                     Message::Import(ImportAction::FilePicked(path))
                 })
             }
@@ -2154,6 +2154,10 @@ impl App {
                 kind: castordb_core::DriverKind::DuckDb,
                 ..
             } if !self.safety.read_only => Task::none(),
+            // Other engines cannot query the file, but can take its rows.
+            ConnectionState::Connected { ref kind, .. } if *kind != castordb_core::DriverKind::DuckDb => {
+                return self.import_action(ImportAction::FilePicked(Some(path.into())));
+            }
             _ => {
                 self.notice = Some("Open a writable DuckDB workspace to query local files.".into());
                 return Task::none();
@@ -3539,7 +3543,7 @@ impl App {
             )),
             (!self.safety.read_only).then(|| ui::tool(
                 Icon::Upload,
-                "Import CSV",
+                "Import file",
                 Message::Import(ImportAction::Open)
             )),
             ui::tool(Icon::Plus, "New query tab", Message::NewTab),
