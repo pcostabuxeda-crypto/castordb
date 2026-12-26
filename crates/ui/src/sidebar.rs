@@ -60,6 +60,7 @@ impl TableNode {
 /// Everything the sidebar renders, borrowed from the app state.
 pub struct SidebarView<'a> {
     pub profiles: &'a [Profile],
+    pub closed_folders: &'a std::collections::HashSet<String>,
     pub pending_delete: Option<&'a str>,
     pub form: &'a ConnectionForm,
     pub form_open: bool,
@@ -89,6 +90,12 @@ impl<'a> SidebarView<'a> {
         let mut content = column![row![
             ui::heading("CONNECTIONS").width(Fill),
             ui::tool(Icon::Plus, "New connection", Message::NewProfile),
+            ui::tool(Icon::Upload, "Import connections", Message::ImportProfiles),
+            (!self.profiles.is_empty()).then(|| ui::tool(
+                Icon::Download,
+                "Export connections",
+                Message::ExportProfiles
+            )),
             ui::tool(
                 Icon::Settings,
                 "Toggle connection settings",
@@ -251,77 +258,119 @@ impl<'a> SidebarView<'a> {
         .into()
     }
 
+    /// Connections without a folder come first, then the folders by name.
     fn saved_list(&self) -> Element<'a, Message> {
-        let selected = self.form.profile_id.as_deref();
-        let list = self
+        let mut folders: Vec<&'a str> = self
             .profiles
             .iter()
-            .fold(Column::new().spacing(2), |list, profile| {
-                let id = profile.id.as_str();
-                let kind = match profile.kind() {
-                    DriverKind::Sqlite => "SQLite",
-                    DriverKind::DuckDb => "DuckDB",
-                    DriverKind::Postgres => "PostgreSQL",
-                    DriverKind::MySql => "MySQL",
-                    DriverKind::SqlServer => "SQL Server",
-                    DriverKind::ClickHouse => "ClickHouse",
-                    DriverKind::Oracle => "Oracle",
-                    DriverKind::LibSql => "libSQL",
-                };
-                let open = button(
-                    column![
-                        row![
-                            text("●").size(12).color(profile.safety.accent()),
-                            text(profile.name.as_str()).size(13)
-                        ]
-                        .spacing(6),
-                        text(profile.safety.label()).size(11).color(profile.safety.tint()),
-                        text(format!("{kind} · {}", profile.detail()))
-                            .size(11)
-                            .color(ui::MUTED),
+            .map(|profile| profile.folder.as_str())
+            .collect();
+        folders.sort_by_key(|folder| (folder.to_lowercase(), *folder));
+        folders.dedup();
+        let mut list = Column::new().spacing(2);
+        for folder in folders {
+            let inside = || {
+                self.profiles
+                    .iter()
+                    .filter(move |profile| profile.folder == folder)
+            };
+            if folder.is_empty() {
+                list = list.extend(inside().map(|profile| self.saved(profile)));
+                continue;
+            }
+            let closed = self.closed_folders.contains(folder);
+            let arrow = if closed { Icon::Right } else { Icon::Down };
+            list = list.push(
+                button(
+                    row![
+                        arrow.draw(14.0, ui::MUTED),
+                        Icon::Folder.draw(15.0, ui::MUTED),
+                        text(folder).size(13).width(Fill),
+                        text(inside().count()).size(11).color(ui::MUTED)
                     ]
-                    .spacing(1),
+                    .spacing(6)
+                    .align_y(iced::Center),
                 )
-                .style(if selected == Some(id) {
-                    ui::selected
-                } else {
-                    ui::quiet
-                })
-                .padding([3, 6])
+                .style(ui::quiet)
+                .padding([5, 4])
                 .width(Fill)
-                .on_press(Message::ProfileConnect(profile.id.clone()));
-
-                let actions: Element<'a, Message> = if self.pending_delete == Some(id) {
-                    row![
-                        button(text("Delete").size(11))
-                            .style(button::danger)
-                            .on_press(Message::ConfirmDeleteProfile(profile.id.clone())),
-                        button(text("Keep").size(11))
-                            .style(ui::secondary)
-                            .on_press(Message::CancelDeleteProfile),
-                    ]
-                    .spacing(2)
-                    .into()
-                } else {
-                    row![
-                        ui::tool(
-                            Icon::Edit,
-                            "Edit connection",
-                            Message::ProfileEdit(profile.id.clone())
-                        ),
-                        ui::tool(
-                            Icon::Trash,
-                            "Delete connection",
-                            Message::DeleteProfile(profile.id.clone())
-                        ),
-                    ]
-                    .into()
-                };
-                list.push(row![open, actions].align_y(iced::Center))
-            });
-        container(scrollable(list))
+                .on_press(Message::ToggleProfileFolder(folder.to_owned())),
+            );
+            if !closed {
+                let rows = Column::new().spacing(2);
+                let rows = rows.extend(inside().map(|profile| self.saved(profile)));
+                list = list.push(container(rows).padding(iced::Padding::ZERO.left(12)));
+            }
+        }
+        // Room for the scrollbar, which would cover the buttons.
+        container(scrollable(container(list).padding(iced::Padding::ZERO.right(12))))
             .max_height(SAVED_LIST_MAX_HEIGHT)
             .into()
+    }
+
+    fn saved(&self, profile: &'a Profile) -> Element<'a, Message> {
+        let selected = self.form.profile_id.as_deref();
+        let id = profile.id.as_str();
+        let kind = match profile.kind() {
+            DriverKind::Sqlite => "SQLite",
+            DriverKind::DuckDb => "DuckDB",
+            DriverKind::Postgres => "PostgreSQL",
+            DriverKind::MySql => "MySQL",
+            DriverKind::SqlServer => "SQL Server",
+            DriverKind::ClickHouse => "ClickHouse",
+            DriverKind::Oracle => "Oracle",
+            DriverKind::LibSql => "libSQL",
+        };
+        let open = button(
+            column![
+                row![
+                    text("●").size(12).color(profile.safety.accent()),
+                    text(profile.name.as_str()).size(13)
+                ]
+                .spacing(6),
+                text(profile.safety.label()).size(11).color(profile.safety.tint()),
+                text(format!("{kind} · {}", profile.detail()))
+                    .size(11)
+                    .color(ui::MUTED),
+            ]
+            .spacing(1),
+        )
+        .style(if selected == Some(id) {
+            ui::selected
+        } else {
+            ui::quiet
+        })
+        .padding([3, 6])
+        .width(Fill)
+        .on_press(Message::ProfileConnect(profile.id.clone()));
+
+        let actions: Element<'a, Message> = if self.pending_delete == Some(id) {
+            row![
+                button(text("Delete").size(11))
+                    .style(button::danger)
+                    .on_press(Message::ConfirmDeleteProfile(profile.id.clone())),
+                button(text("Keep").size(11))
+                    .style(ui::secondary)
+                    .on_press(Message::CancelDeleteProfile),
+            ]
+            .spacing(2)
+            .into()
+        } else {
+            row![
+                ui::tool(
+                    Icon::Edit,
+                    "Edit connection",
+                    Message::ProfileEdit(profile.id.clone())
+                ),
+                ui::tool(
+                    Icon::Trash,
+                    "Delete connection",
+                    Message::DeleteProfile(profile.id.clone())
+                ),
+            ]
+            .into()
+        };
+        row![open, actions].align_y(iced::Center).into()
     }
 }
 

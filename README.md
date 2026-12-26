@@ -157,6 +157,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
+- **[Organize and share connections](#organize-and-share-connections)**. In the next release, group
+  connections in folders and take them to another computer in a file without passwords.
 - **[Active queries](#active-queries)**. See what the server is running and stop a query that
   takes too long or blocks others.
 - **[Check the server's certificate](#encryption-and-certificates)**. Refuse a server that is not
@@ -649,6 +651,21 @@ The **×** beside the active workspace closes just that connection. A dot marks
 unsaved SQL. CastorDB asks about those tabs before closing a workspace or the window.
 
 ![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
+
+### Organize and share connections
+
+This will be part of the next release. Write a name in **Folder** when you save a connection and it
+appears under that folder in the explorer. Click a folder to close or open it. Connections without
+a folder stay at the top.
+
+The arrows beside **Connections** import and export the saved ones as a `.toml` file. Use it to change
+computer or to give your team the same list.
+
+- **No passwords.** The file has the name, folder, server, port, database, user, SSH server, colors and
+  file paths, so share it only with people who can know them. Everyone types their own
+  passwords and confirms the SSH server's key again.
+- **Nothing is replaced.** Import adds the connections you do not have yet and leaves yours as they are.
+- **Check the paths.** Database files, certificates and private keys may be in another place on the other computer.
 
 ### ClickHouse
 
