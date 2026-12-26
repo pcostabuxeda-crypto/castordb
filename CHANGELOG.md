@@ -14,6 +14,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A [code signing policy](CODE_SIGNING.md) with the privacy policy, and
   uninstall instructions in the README. Releases are not signed yet.
 
+### Fixed
+
+- The window closes even if the session recovery copy cannot be saved, unless there are
+  unsaved drafts to keep. Saving now waits for a moment when an antivirus or another
+  program is using the file.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added

@@ -260,7 +260,12 @@ impl Desktop {
                         return self.save_session();
                     }
                     self.session.quitting = None;
-                    if matches!(result, Ok(false)) {
+                    // Without drafts to lose, a failed save must not keep the window open.
+                    let close = match &result {
+                        Ok(excluded) => !excluded,
+                        Err(_) => !self.workspaces.iter().any(Workspace::dirty),
+                    };
+                    if close {
                         return window::close(window);
                     }
                 }
