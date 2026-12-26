@@ -370,6 +370,12 @@ pub(crate) fn declared(kind: DriverKind, data_type: &str) -> bool {
     }
 }
 
+/// How to change the values of a column to fit another one, or None to leave them as they are.
+pub(crate) fn fitting(from: (DriverKind, &str), to: (DriverKind, &str)) -> Option<Type> {
+    let same = from == to || from.0.is_sqlite() && to.0.is_sqlite();
+    (!same).then(|| Type::of(to.0, to.1))
+}
+
 /// `2026-01-02T03:04:05.6+02` as `2026-01-02 03:04:05.6+02:00`, or in UTC when
 /// the column keeps no `zone`. None if it is something else.
 pub(crate) fn moment(text: &str, zone: bool) -> Option<String> {

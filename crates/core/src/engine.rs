@@ -73,6 +73,11 @@ pub enum Request {
         id: QueryId,
         table: TableRef,
     },
+    /// The same, but the answer goes to `reply` instead of the events.
+    ReadStructure {
+        table: TableRef,
+        reply: mpsc::Sender<Result<crate::structure::Structure, DbError>>,
+    },
     ApplyEdits {
         id: QueryId,
         plan: Arc<crate::edits::EditPlan>,
@@ -449,6 +454,16 @@ impl Engine {
                         id,
                         result: result.map_err(|error| error.to_string()),
                     });
+                });
+            }
+            Request::ReadStructure { table, reply } => {
+                let driver = self.driver.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => driver.structure(&table).await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = reply.send(result).await;
                 });
             }
             Request::LoadStructure { id, table } => {

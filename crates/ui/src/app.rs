@@ -2343,6 +2343,19 @@ impl App {
         ])
     }
 
+    /// Opens SQL that the app wrote in a new tab, for the user to check and run.
+    fn open_script(&mut self, title: String, sql: &str) -> Task<Message> {
+        let mut tab = QueryTab::new(self.next_tab_number);
+        self.next_tab_number += 1;
+        tab.title = title;
+        tab.editor = text_editor::Content::with_text(sql);
+        self.tabs.push(tab);
+        Task::batch([
+            self.select_tab(self.tabs.len() - 1),
+            iced::widget::operation::focus("sql-editor"),
+        ])
+    }
+
     /// Saves to the tab's file, or asks where (always, with `choose_path`).
     fn save_tab(&mut self, index: usize, choose_path: bool) -> Task<Message> {
         let Some(tab) = self.tabs.get(index) else {

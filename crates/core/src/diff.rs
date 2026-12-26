@@ -68,7 +68,18 @@ pub struct Report {
 /// Compares two tables whose rows pair up by the columns in `key`. `read`
 /// counts the rows as they arrive. Dropping the future stops both queries.
 pub async fn compare(sides: &[Side; 2], key: &[usize], read: &AtomicU64) -> Result<Report, DbError> {
-    compare_within(sides, key, read, MAX_UNPAIRED).await
+    compare_within(sides, key, read, MAX_UNPAIRED, |_| Ok(SHOWN)).await
+}
+
+/// Like [`compare`], but `limit` sees the counts and says how many differences
+/// of each kind to read.
+pub(crate) async fn compare_all(
+    sides: &[Side; 2],
+    key: &[usize],
+    read: &AtomicU64,
+    limit: impl FnOnce(&Report) -> Result<usize, DbError>,
+) -> Result<Report, DbError> {
+    compare_within(sides, key, read, MAX_UNPAIRED, limit).await
 }
 
 async fn compare_within(
@@ -76,6 +87,7 @@ async fn compare_within(
     key: &[usize],
     read: &AtomicU64,
     max_unpaired: usize,
+    limit: impl FnOnce(&Report) -> Result<usize, DbError>,
 ) -> Result<Report, DbError> {
     let columns = sides[0].columns.len();
     if key.is_empty() || columns != sides[1].columns.len() || key.iter().any(|&at| at >= columns) {
@@ -91,7 +103,7 @@ async fn compare_within(
 
     let mut report = Report::default();
     let mut unpaired = [HashMap::new(), HashMap::new()];
-    let mut changed = HashSet::new();
+    let mut changed = Vec::new();
     let [mut left, mut right] = [sides[0].read()?, sides[1].read()?];
     loop {
         // One page from each at a time, so tables in the same order pair up at once.
@@ -109,8 +121,8 @@ async fn compare_within(
                     Some(other) if other == content => report.equal += 1,
                     Some(_) => {
                         report.changed += 1;
-                        if changed.len() < SHOWN {
-                            changed.insert(id);
+                        if changed.len() < crate::sync::MAX_ROWS {
+                            changed.push(id);
                         }
                     }
                     None if unpaired[side].insert(id, content).is_some() => {
@@ -129,9 +141,11 @@ async fn compare_within(
     }
     report.only = [unpaired[0].len() as u64, unpaired[1].len() as u64];
 
+    let limit = limit(&report)?;
+    let changed: HashSet<u64> = changed.into_iter().take(limit).collect();
     let (before, after) = tokio::try_join!(
-        fetch(&sides[0], key, &families, &changed, &unpaired[0]),
-        fetch(&sides[1], key, &families, &changed, &unpaired[1]),
+        fetch(&sides[0], key, &families, &changed, &unpaired[0], limit),
+        fetch(&sides[1], key, &families, &changed, &unpaired[1], limit),
     )?;
     let mut after_changed: HashMap<_, _> = after.changed.into_iter().collect();
     for (id, before) in before.changed {
@@ -183,10 +197,11 @@ async fn fetch(
     families: &[Family],
     changed: &HashSet<u64>,
     only: &HashMap<u64, u64>,
+    limit: usize,
 ) -> Result<Found, DbError> {
     let mut found = Found::default();
     let missing =
-        |found: &Found| found.changed.len() < changed.len() || found.only.len() < only.len().min(SHOWN);
+        |found: &Found| found.changed.len() < changed.len() || found.only.len() < only.len().min(limit);
     if !missing(&found) {
         return Ok(found);
     }
@@ -202,7 +217,7 @@ async fn fetch(
             }
             if changed.contains(&id) {
                 found.changed.push((id, row));
-            } else if found.only.len() < SHOWN && only.contains_key(&id) {
+            } else if found.only.len() < limit && only.contains_key(&id) {
                 found.only.push(row);
             }
         }
@@ -476,7 +491,9 @@ mod tests {
 
         // Opposite orders leave many rows waiting for their partner.
         let sides = [left, right];
-        let error = compare_within(&sides, &[0], &read, 1_000).await.unwrap_err();
+        let error = compare_within(&sides, &[0], &read, 1_000, |_| Ok(SHOWN))
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("no partner"), "{error}");
         assert!(compare(&sides, &[], &read).await.is_err());
     }

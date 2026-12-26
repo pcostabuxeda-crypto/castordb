@@ -6,6 +6,7 @@ use crate::design::{self as ui, Icon};
 use castordb_core::diff::{self, Difference, Report, Side, SHOWN};
 use castordb_core::engine::EngineHandle;
 use castordb_core::schema::{Entity, Schema};
+use castordb_core::sync::{self, Changes};
 use castordb_core::{ColumnInfo, DriverKind, Row as DataRow, TableRef, Value};
 use iced::widget::{button, column, container, pick_list, row, scrollable, text, Column, Row};
 use iced::{Center, Element, Fill, Length};
@@ -20,6 +21,9 @@ pub enum Event {
     Run,
     Stop,
     Done(u64, Result<Arc<Report>, String>),
+    /// Writes the SQL that gives the target the rows of the baseline.
+    Script,
+    Written(u64, Result<String, String>),
     /// Redraws the number of rows read so far.
     Tick,
 }
@@ -49,11 +53,22 @@ enum Progress {
     Failed(String),
 }
 
+/// The script for the differences on screen.
+#[derive(Default)]
+enum Script {
+    #[default]
+    None,
+    /// Dropping the handle stops it, as in [`Progress::Running`].
+    Writing(Arc<AtomicU64>, #[allow(dead_code)] iced::task::Handle),
+    Failed(String),
+}
+
 #[derive(Default)]
 pub(super) struct Data {
     tables: [Option<TableRef>; 2],
     common: Vec<Common>,
     progress: Progress,
+    script: Script,
     run: u64,
 }
 
@@ -64,7 +79,21 @@ fn find<'a>(schema: &'a Schema, table: &Option<TableRef>) -> Option<&'a Entity> 
 
 impl Data {
     pub(super) fn running(&self) -> bool {
-        matches!(self.progress, Progress::Running(..))
+        matches!(self.progress, Progress::Running(..)) || self.writing()
+    }
+
+    pub(super) fn is_script(&self, run: u64) -> bool {
+        self.writing() && self.run == run
+    }
+
+    /// The name of the tab for the script.
+    pub(super) fn script_title(&self) -> String {
+        let table = self.tables[1].as_ref().map_or("", |table| &table.name);
+        format!("Match {table}")
+    }
+
+    fn writing(&self) -> bool {
+        matches!(self.script, Script::Writing(..))
     }
 
     #[cfg(test)]
@@ -87,7 +116,7 @@ impl Data {
 
     /// Call when the schemas arrive or a table was chosen.
     pub(super) fn match_columns(&mut self, schemas: &[Arc<Schema>; 2]) {
-        self.progress = Progress::Idle;
+        self.reset();
         self.common.clear();
         for (table, schema) in self.tables.iter_mut().zip(schemas) {
             if find(schema, table).is_none() {
@@ -116,6 +145,11 @@ impl Data {
         }
     }
 
+    fn reset(&mut self) {
+        self.progress = Progress::Idle;
+        self.script = Script::None;
+    }
+
     fn choose(&mut self, side: usize, table: TableRef, schemas: &[Arc<Schema>; 2]) {
         let other = &mut self.tables[1 - side];
         let namesake = schemas[1 - side]
@@ -131,10 +165,12 @@ impl Data {
         self.match_columns(schemas);
     }
 
+    /// With `changes`, writes the script for them instead of the report.
     fn start(
         &mut self,
         schemas: &[Arc<Schema>; 2],
         sources: [(EngineHandle, DriverKind); 2],
+        changes: Option<Changes>,
     ) -> Task<Action> {
         let mut sides = Vec::new();
         for (side, (engine, kind)) in sources.into_iter().enumerate() {
@@ -160,6 +196,18 @@ impl Data {
         let counter = Arc::clone(&read);
         self.run += 1;
         let run = self.run;
+        if let Some(changes) = changes {
+            let (task, handle) = Task::perform(
+                async move {
+                    let script = sync::script(&sides, &key, changes, &counter).await;
+                    script.map_err(|error| error.to_string())
+                },
+                move |result| Action::Compare(Command::Data(Event::Written(run, result))),
+            )
+            .abortable();
+            self.script = Script::Writing(read, handle.abort_on_drop());
+            return task;
+        }
         let (task, handle) = Task::perform(
             async move {
                 let report = diff::compare(&sides, &key, &counter).await;
@@ -168,6 +216,7 @@ impl Data {
             move |result| Action::Compare(Command::Data(Event::Done(run, result))),
         )
         .abortable();
+        self.reset();
         self.progress = Progress::Running(read, handle.abort_on_drop());
         task
     }
@@ -188,22 +237,46 @@ impl Comparison {
             Event::Key(at, key) => {
                 if let Some(common) = self.data.common.get_mut(at) {
                     common.key = key;
-                    self.data.progress = Progress::Idle;
+                    self.data.reset();
                 }
             }
             Event::Run => {
                 self.limit = PAGE;
                 self.filter = None;
                 match (&self.schemas, sources) {
-                    (Some(schemas), Some(sources)) => return self.data.start(schemas, sources),
+                    (Some(schemas), Some(sources)) => return self.data.start(schemas, sources, None),
                     _ => {
                         self.data.progress =
                             Progress::Failed("A connection was closed. Reconnect and try again.".into());
                     }
                 }
             }
+            Event::Script if !self.data.running() => {
+                let all = self.filter.is_none();
+                let changes = Changes {
+                    insert: all || self.filter == Some(Kind::Removed),
+                    update: all || self.filter == Some(Kind::Changed),
+                    delete: all || self.filter == Some(Kind::Added),
+                };
+                match (&self.schemas, sources) {
+                    (Some(schemas), Some(sources)) => {
+                        return self.data.start(schemas, sources, Some(changes));
+                    }
+                    _ => {
+                        let error = "A connection was closed. Reconnect and try again.";
+                        self.data.script = Script::Failed(error.into());
+                    }
+                }
+            }
+            Event::Written(run, Err(error)) if run == self.data.run && self.data.writing() => {
+                self.data.script = Script::Failed(error);
+            }
+            // The report stays.
+            Event::Stop if self.data.writing() => self.data.script = Script::None,
             Event::Stop => self.data.progress = Progress::Idle,
-            Event::Done(run, result) if run == self.data.run && self.data.running() => {
+            Event::Done(run, result)
+                if run == self.data.run && matches!(self.data.progress, Progress::Running(..)) =>
+            {
                 self.data.progress = match result {
                     Ok(report) => Progress::Ready(report),
                     Err(error) => Progress::Failed(error),
@@ -323,6 +396,37 @@ impl Comparison {
                 .size(13)
                 .color(ui::SOFT),
         );
+        filters = filters.push(iced::widget::space::horizontal());
+        let count = match self.filter {
+            None => removed + added + report.changed,
+            Some(Kind::Added) => added,
+            Some(Kind::Removed) => removed,
+            Some(Kind::Changed) => report.changed,
+        };
+        let mut note = None;
+        match &self.data.script {
+            Script::Writing(read, _) => {
+                let done = format!("Writing the script… {} rows read", read.load(Ordering::Relaxed));
+                filters = filters.push(text(done).size(13).color(ui::SOFT));
+            }
+            script => {
+                if let Script::Failed(error) = script {
+                    note = Some(text(error).size(13).color(ui::RED));
+                }
+                let title = match self.filter {
+                    None => "SQL to match baseline",
+                    Some(Kind::Added) => "SQL to remove added rows",
+                    Some(Kind::Removed) => "SQL to add missing rows",
+                    Some(Kind::Changed) => "SQL to undo changes",
+                };
+                filters = filters.push(
+                    button(text(title).size(13))
+                        .style(ui::secondary)
+                        .padding([7, 12])
+                        .on_press_maybe((count > 0).then_some(cmd(Command::Data(Event::Script)))),
+                );
+            }
+        }
         let headings = row![
             ui::heading("CHANGE").width(104),
             ui::heading("ROW").width(Length::FillPortion(3)),
@@ -366,7 +470,9 @@ impl Comparison {
             list = list.push(container(text(note).size(13).color(ui::MUTED)).padding(24));
         }
         column![
-            container(filters).padding([14, 24]).width(Fill),
+            container(column![filters].push(note).spacing(10))
+                .padding([14, 24])
+                .width(Fill),
             container(headings)
                 .width(Fill)
                 .padding([12, 24])

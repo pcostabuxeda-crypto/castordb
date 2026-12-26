@@ -28,10 +28,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Copy tables** takes tables with their rows, primary keys and foreign keys from one
   connection to another, even to a different engine. The **Compare** button is now called
   **Compare or copy**.
+- **Compare rows** can write the SQL that gives the target the same rows as the baseline. It opens
+  in a new tab, to check it before you run it.
 - Scripts for MySQL can have `DELIMITER` lines, as in files made by `mysqldump`.
 - The core API adds the `search` module.
 - The core API adds the `design` module.
 - The core API adds the `backup` module, `Request::Backup`, `Event::Backup` and `Structure::parts`.
+- The core API adds the `sync` module and `Request::ReadStructure`.
 - The core API adds the `transfer` module, `Request::Copy` and `Event::Copy`.
 - The core API adds the `transaction` module, `DatabaseDriver::begin`, `Request::Begin`,
   `Request::Commit`, `Request::Rollback` and `Event::Transaction`.
