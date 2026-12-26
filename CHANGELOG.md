@@ -9,6 +9,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Transactions for SQLite, DuckDB, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle. Click
+  **Begin transaction**, run your changes, look at the result and then **Commit** or **Roll back**.
+  A run that fails undoes only itself where the engine allows it. Disconnecting or closing
+  asks first.
+- The core API adds the `transaction` module, `DatabaseDriver::begin`, `Request::Begin`,
+  `Request::Commit`, `Request::Rollback` and `Event::Transaction`.
 - The Windows executable shows its product name, description and version under
   **Properties > Details**.
 - A [code signing policy](CODE_SIGNING.md) with the privacy policy, and

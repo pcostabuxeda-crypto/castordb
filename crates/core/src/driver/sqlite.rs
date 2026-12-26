@@ -15,8 +15,9 @@ use super::DatabaseDriver;
 use crate::config::DriverKind;
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
-use crate::query::{self, QueryCursor, QueryOptions, RowCodec};
+use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
 use crate::structure::Structure;
+use crate::transaction::{Session, State, SAVEPOINT};
 use crate::types::{quote_identifier, ColumnInfo, Row, TableInfo, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
@@ -26,6 +27,7 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 const CODEC: RowCodec<Sqlite> = RowCodec {
     decode_row,
     rows_affected,
+    describe: true,
 };
 
 /// Driver for local SQLite files.
@@ -126,6 +128,15 @@ impl DatabaseDriver for SqliteDriver {
         catalog::structure(table, &found)
     }
 
+    async fn begin(&self) -> Result<Box<dyn Session>, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        let mut conn = self.pool.acquire().await?.detach();
+        sqlx::raw_sql("BEGIN").execute(&mut conn).await?;
+        Ok(Box::new(Open(conn)))
+    }
+
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
         if self.read_only {
             return Err(DbError::ReadOnly);
@@ -203,6 +214,55 @@ impl DatabaseDriver for SqliteDriver {
 }
 
 /// Runs one of the queries of [`catalog`], with the name of a table as `?1`.
+/// The connection of an open transaction.
+struct Open(SqliteConnection);
+
+impl Open {
+    async fn command(&mut self, sql: String) -> Result<(), DbError> {
+        // Only fixed commands reach this.
+        sqlx::raw_sql(AssertSqlSafe(sql)).execute(&mut self.0).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Session for Open {
+    async fn run(
+        &mut self,
+        sql: &str,
+        page_size: usize,
+        pages: &PageSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        self.command(format!("SAVEPOINT {SAVEPOINT}")).await?;
+        query::run_query::<Sqlite>(&mut self.0, sql, page_size, pages, cancel, &CODEC).await
+    }
+
+    async fn settle(&mut self, keep: bool) -> State {
+        let undo = if keep {
+            String::new()
+        } else {
+            format!("ROLLBACK TO {SAVEPOINT}; ")
+        };
+        // Without a transaction there is no savepoint either.
+        match self.command(format!("{undo}RELEASE {SAVEPOINT}")).await {
+            Ok(()) => State::Open,
+            Err(_) => State::Over,
+        }
+    }
+
+    async fn end(&mut self, commit: bool) -> Result<(), DbError> {
+        self.command(if commit { "COMMIT" } else { "ROLLBACK" }.into())
+            .await
+    }
+
+    /// A commit fails while others read the file, or on a broken foreign key.
+    async fn is_open(&mut self) -> bool {
+        // Transactions do not nest.
+        self.command("BEGIN".into()).await.is_err()
+    }
+}
+
 async fn rows(
     conn: &mut SqliteConnection,
     sql: &'static str,

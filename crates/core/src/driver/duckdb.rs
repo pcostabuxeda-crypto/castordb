@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::import::{self, ImportBatch, Next};
 use crate::structure::{self, Item, Structure};
+use crate::transaction::Session;
 use crate::{
     ColumnInfo, DatabaseDriver, DbError, DriverKind, QueryCursor, QueryOptions, TableInfo, TableKind,
     TableRef, Value,
@@ -262,6 +263,14 @@ impl DatabaseDriver for DuckDbDriver {
 
     fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor {
         cursor::execute(self.anchor.clone(), self.read_only, sql, options)
+    }
+
+    async fn begin(&self) -> Result<Box<dyn Session>, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        let anchor = self.anchor.clone();
+        blocking(move || Ok(Box::new(cursor::Open::begin(session(&anchor)?)?) as Box<dyn Session>)).await
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {

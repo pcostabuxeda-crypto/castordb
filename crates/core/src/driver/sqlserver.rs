@@ -29,6 +29,7 @@ use crate::import::{self, ImportBatch, Next};
 use crate::plan::ShowplanRow;
 use crate::query::{self, PageSender, QueryCursor, QueryOptions};
 use crate::structure::{self, Item, Structure};
+use crate::transaction::{Session, State, SAVEPOINT};
 use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
@@ -461,6 +462,15 @@ impl DatabaseDriver for SqlServerDriver {
         Ok(out)
     }
 
+    async fn begin(&self) -> Result<Box<dyn Session>, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        let mut conn = self.pool.get().await?;
+        conn.client.begin_transaction().await?;
+        Ok(Box::new(Open { conn, usable: true }))
+    }
+
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
         if self.read_only {
             return Err(DbError::ReadOnly);
@@ -693,6 +703,121 @@ async fn showplan(client: &mut Connection, sql: &str) -> Result<Vec<ShowplanRow>
         .collect())
 }
 
+/// The connection of an open transaction.
+struct Open {
+    conn: Pooled,
+    /// False once a cancelled query was not acknowledged.
+    usable: bool,
+}
+
+#[async_trait]
+impl Session for Open {
+    async fn run(
+        &mut self,
+        sql: &str,
+        page_size: usize,
+        pages: &PageSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        let client = &mut self.conn.client;
+        client
+            .simple_query(format!("SAVE TRANSACTION {SAVEPOINT}"))
+            .await?
+            .into_results()
+            .await?;
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(DbError::Cancelled),
+            result = script(client, sql, page_size, pages, cancel) => result,
+        };
+        if matches!(result, Err(DbError::Cancelled)) {
+            let stopped = tokio::time::timeout(Duration::from_secs(5), stop(client)).await;
+            self.usable = matches!(stopped, Ok(Ok(())));
+        }
+        result
+    }
+
+    async fn settle(&mut self, keep: bool) -> State {
+        if !self.usable {
+            return State::Over;
+        }
+        // Some errors end the transaction, and others only let it roll back.
+        let undo = if keep {
+            String::new()
+        } else {
+            format!("IF XACT_STATE() = 1 ROLLBACK TRANSACTION {SAVEPOINT}; ")
+        };
+        let state = async {
+            let rows = self
+                .conn
+                .client
+                .simple_query(format!("{undo}SELECT CAST(XACT_STATE() AS int)"))
+                .await?
+                .into_first_result()
+                .await?;
+            Ok::<_, DbError>(match rows.first() {
+                Some(row) => row.try_get::<i32, _>(0)?,
+                None => None,
+            })
+        };
+        match state.await {
+            Ok(Some(1)) => State::Open,
+            _ => State::Over,
+        }
+    }
+
+    async fn end(&mut self, commit: bool) -> Result<(), DbError> {
+        // A script may have nested others in it with `BEGIN TRANSACTION`.
+        let sql = if commit {
+            "WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION"
+        } else {
+            "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION"
+        };
+        self.conn.client.simple_query(sql).await?.into_results().await?;
+        Ok(())
+    }
+}
+
+/// Stops the running query and leaves the connection ready for the next one.
+async fn stop(client: &mut Connection) -> Result<(), DbError> {
+    if client.cancel_query().await.is_err() {
+        // The query had shown nothing yet: its answer ended first, and tiberius
+        // did not read the server's "stopped", which is a second message. A
+        // request that fails before it is sent makes the next one skip it.
+        let _ = client.execute("", &[&Unsendable]).await;
+    }
+    client.simple_query("SELECT 1").await?.into_results().await?;
+    Ok(())
+}
+
+/// A parameter that tiberius cannot encode: times have 7 decimals at most.
+struct Unsendable;
+
+impl ToSql for Unsendable {
+    fn to_sql(&self) -> ColumnData<'_> {
+        ColumnData::Time(Some(Time::new(0, 9)))
+    }
+}
+
+/// Runs a script on a connection that may write.
+async fn script(
+    client: &mut Connection,
+    sql: &str,
+    page_size: usize,
+    tx: &PageSender,
+    cancel: &CancellationToken,
+) -> Result<(), DbError> {
+    let counted = counts_rows(sql);
+    let batch = if counted {
+        // A trailing result set reports the last statement's row count:
+        // TDS sends counts in DONE tokens, which tiberius does not expose.
+        Cow::Owned(format!("{sql}\n;SELECT @@ROWCOUNT AS [{ROW_COUNT}]"))
+    } else {
+        Cow::Borrowed(sql)
+    };
+    stream(client, batch, counted, ends_with_dml(sql), page_size, tx, cancel).await
+}
+
 async fn run(
     pool: &Pool,
     sql: &str,
@@ -732,15 +857,7 @@ async fn run(
             client.rollback_transaction().await?;
             Ok(())
         } else {
-            let counted = counts_rows(sql);
-            let batch = if counted {
-                // A trailing result set reports the last statement's row count:
-                // TDS sends counts in DONE tokens, which tiberius does not expose.
-                Cow::Owned(format!("{sql}\n;SELECT @@ROWCOUNT AS [{ROW_COUNT}]"))
-            } else {
-                Cow::Borrowed(sql)
-            };
-            stream(client, batch, counted, ends_with_dml(sql), page_size, tx, cancel).await
+            script(client, sql, page_size, tx, cancel).await
         }
     };
     let result = tokio::select! {

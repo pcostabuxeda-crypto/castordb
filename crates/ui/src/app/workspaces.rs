@@ -273,7 +273,10 @@ impl Desktop {
     fn finish(&mut self, task: Task<Message>) -> Task<Action> {
         let current = &mut self.workspaces[self.active];
         let id = current.id;
-        if current.app.pending_close.is_some() || current.app.closing.is_none() {
+        if current.app.pending_close.is_some()
+            || current.app.closing.is_none()
+            || current.app.in_transaction()
+        {
             return task.map(move |m| Action::Scoped(id, m));
         }
         match current.app.closing.take() {
@@ -290,7 +293,11 @@ impl Desktop {
                 restore
             }
             Some(CloseTarget::Window(window)) => {
-                if let Some(index) = self.workspaces.iter().position(Workspace::dirty) {
+                if let Some(index) = self
+                    .workspaces
+                    .iter()
+                    .position(|workspace| workspace.dirty() || workspace.app.in_transaction())
+                {
                     let _ = self.activate(index);
                     let workspace = &mut self.workspaces[index];
                     let id = workspace.id;
@@ -334,6 +341,8 @@ impl Desktop {
             };
             let status = if item.busy() {
                 "  Running…"
+            } else if item.app.in_transaction() {
+                "  Transaction"
             } else if item.dirty() {
                 "  •"
             } else {

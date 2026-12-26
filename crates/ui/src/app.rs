@@ -11,6 +11,7 @@ mod params;
 #[cfg(test)]
 mod screenshots;
 pub(crate) mod snippets;
+mod transaction;
 mod workspaces;
 pub use palette::shortcut as palette_shortcut;
 pub use workspaces::Desktop;
@@ -67,6 +68,7 @@ pub enum Message {
     Diagram(diagram::Action),
     Structure(structure::Action),
     Activity(activity::Action),
+    Transaction(transaction::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
     EngineReady(EngineHandle),
@@ -222,6 +224,9 @@ pub struct App {
     files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
+    transaction: Option<transaction::Transaction>,
+    /// What to do once the open transaction ends, if it would close the connection.
+    leaving: Option<Box<Message>>,
     engine: Option<EngineHandle>,
     store: Option<ProfileStore>,
     profiles: Vec<Profile>,
@@ -380,6 +385,8 @@ impl App {
             files: Default::default(),
             editing: None,
             pending_edit: None,
+            transaction: None,
+            leaving: None,
             safety: Default::default(),
             pending_run: None,
             prompt: None,
@@ -704,7 +711,15 @@ impl App {
         ) {
             self.tab_mut().completion = None;
         }
+        if self.leaves_transaction(&message) {
+            self.leaving = Some(Box::new(message));
+            return Task::none();
+        }
         match message {
+            Message::Transaction(action) => {
+                self.transaction_action(action);
+                Task::none()
+            }
             Message::DataFiles(action) => self.file_action(action),
             Message::Snippets(action) => self.snippet_action(action),
             Message::Palette(action) => self.palette_action(action),
@@ -752,6 +767,7 @@ impl App {
                 self.notice = Some("Read-only connection. Editing is disabled.".into());
                 Task::none()
             }
+            Message::Edit(editing::Action::Start) if self.blocked_by_transaction() => Task::none(),
             Message::Edit(editing::Action::Start) => {
                 if let (Some(id), Some(table)) = (self.tab().query, self.tab().preview_of.clone()) {
                     if self.send(Request::LoadColumns(table)) {
@@ -1388,6 +1404,12 @@ impl App {
             self.notice = Some("Read-only connection. CSV import is disabled.".into());
             return Task::none();
         }
+        if matches!(action, ImportAction::Open | ImportAction::FilePicked(Some(_)))
+            && self.import.is_none()
+            && self.blocked_by_transaction()
+        {
+            return Task::none();
+        }
         let effect = match (&mut self.import, action) {
             (Some(wizard), action) => wizard.update(action),
             (None, action @ (ImportAction::Open | ImportAction::FilePicked(Some(_)))) => {
@@ -1614,6 +1636,8 @@ impl App {
             self.diagram = None;
             self.structure = None;
             self.activity = None;
+            self.transaction = None;
+            self.leaving = None;
             self.keys = Keys::default();
             for tab in &mut self.tabs {
                 tab.plan = None;
@@ -1785,6 +1809,7 @@ impl App {
                     tab.on_cancelled();
                 }
             }
+            Event::Transaction(status) => return self.on_transaction(status),
             Event::ExportProgress { id, rows_written } => {
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.exporting = Some(rows_written);
@@ -3006,7 +3031,9 @@ impl App {
                 self.format_options_open.then_some(self.format_options),
             )
         };
-        let workspace = column![self.tab_bar(), ui::divider(), content]
+        let bar = self.transaction_bar();
+        let line = bar.is_some().then(ui::divider);
+        let workspace = column![self.tab_bar(), ui::divider(), bar, line, content]
             .width(Fill)
             .height(Fill);
         let body = if self.sidebar_open {
@@ -3229,6 +3256,11 @@ impl App {
             home,
             strip,
             palette::launcher(),
+            self.can_begin().then(|| ui::tool(
+                Icon::Commit,
+                "Begin transaction",
+                Message::Transaction(transaction::Action::Begin)
+            )),
             (!self.safety.read_only).then(|| ui::tool(
                 Icon::Upload,
                 "Import CSV",

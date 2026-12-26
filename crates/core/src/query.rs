@@ -114,6 +114,8 @@ impl Drop for QueryCursor {
 pub(crate) struct RowCodec<DB: Database> {
     pub decode_row: fn(&DB::Row) -> Result<Row, DbError>,
     pub rows_affected: fn(&DB::QueryResult) -> u64,
+    /// Whether to prepare the script to learn the columns of an empty result.
+    pub describe: bool,
 }
 
 /// Runs `sql` on `conn` and sends its rows as pages through `tx`.
@@ -190,6 +192,7 @@ where
     // engine can describe it (a failure here is not an error for the user).
     let columns = match columns {
         Some(columns) => columns,
+        None if !codec.describe => Arc::from(Vec::new()),
         None => match Executor::prepare(&mut *conn, sql).await {
             Ok(statement) => column_meta::<DB>(statement.columns()),
             Err(_) => Arc::from(Vec::new()),

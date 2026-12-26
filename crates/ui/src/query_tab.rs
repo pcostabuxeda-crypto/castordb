@@ -228,7 +228,8 @@ impl QueryTab {
     }
 
     pub fn on_cancelled(&mut self) {
-        self.grid.stop_loading();
+        // The engine closed the result: asking it for more rows gets no answer.
+        self.grid.mark_complete();
         self.status = QueryStatus::Cancelled;
     }
 

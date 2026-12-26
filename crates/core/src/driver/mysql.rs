@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sqlx::mysql::{
-    MySql, MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlQueryResult, MySqlRow,
-    MySqlSslMode,
+    MySql, MySqlConnectOptions, MySqlConnection, MySqlDatabaseError, MySqlPool, MySqlPoolOptions,
+    MySqlQueryResult, MySqlRow, MySqlSslMode,
 };
 use sqlx::{AssertSqlSafe, Connection as _, Row as _, TypeInfo, ValueRef};
 use tokio::sync::mpsc;
@@ -24,6 +24,7 @@ use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
 use crate::structure::{self, Item, Structure};
+use crate::transaction::{self, Session, State, SAVEPOINT};
 use crate::types::{ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
@@ -34,6 +35,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const CODEC: RowCodec<MySql> = RowCodec {
     decode_row,
     rows_affected,
+    describe: true,
 };
 
 /// Driver for MySQL 8 and MariaDB 10.6+ servers.
@@ -390,6 +392,22 @@ impl DatabaseDriver for MySqlDriver {
         Ok(out)
     }
 
+    async fn begin(&self) -> Result<Box<dyn Session>, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        let mut conn = self.pool.acquire().await?.detach();
+        let connection_id = sqlx::query_scalar("SELECT CONNECTION_ID()")
+            .fetch_one(&mut conn)
+            .await?;
+        // Each run turns autocommit off, which is what opens the transaction.
+        Ok(Box::new(Open {
+            conn,
+            connection_id,
+            pool: self.pool.clone(),
+        }))
+    }
+
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
         if self.read_only {
             return Err(DbError::ReadOnly);
@@ -547,6 +565,74 @@ async fn insert_all(
     }
 }
 
+/// The connection of an open transaction.
+struct Open {
+    conn: MySqlConnection,
+    connection_id: u64,
+    /// To cancel from another connection.
+    pool: MySqlPool,
+}
+
+impl Open {
+    async fn command(&mut self, sql: String) -> Result<(), sqlx::Error> {
+        // Only fixed commands reach this.
+        sqlx::raw_sql(AssertSqlSafe(sql)).execute(&mut self.conn).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Session for Open {
+    async fn run(
+        &mut self,
+        sql: &str,
+        page_size: usize,
+        pages: &PageSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        // Without autocommit, a new transaction follows the implicit commit of
+        // `CREATE`, `ALTER` or `DROP`; after `BEGIN`, nothing would.
+        self.command(format!("SET autocommit = 0; SAVEPOINT {SAVEPOINT}"))
+            .await?;
+        let never = CancellationToken::new();
+        transaction::interruptible(
+            query::run_query::<MySql>(&mut self.conn, sql, page_size, pages, &never, &CODEC),
+            cancel,
+            kill_query(&self.pool, self.connection_id),
+        )
+        .await
+    }
+
+    async fn settle(&mut self, keep: bool) -> State {
+        let action = if keep { "RELEASE" } else { "ROLLBACK TO" };
+        match self.command(format!("{action} SAVEPOINT {SAVEPOINT}")).await {
+            Ok(()) => State::Open,
+            // ER_SP_DOES_NOT_EXIST: it went with the transaction it was in.
+            Err(sqlx::Error::Database(error))
+                if error
+                    .try_downcast_ref::<MySqlDatabaseError>()
+                    .is_some_and(|error| error.number() == 1305) =>
+            {
+                State::Restarted
+            }
+            Err(_) => State::Over,
+        }
+    }
+
+    async fn end(&mut self, commit: bool) -> Result<(), DbError> {
+        Ok(self
+            .command(if commit { "COMMIT" } else { "ROLLBACK" }.into())
+            .await?)
+    }
+}
+
+/// Asks the server to abort the statement, from another pooled connection.
+/// Best effort: if this fails the statement simply runs to completion.
+async fn kill_query(pool: &MySqlPool, connection_id: u64) {
+    let kill = format!("KILL QUERY {connection_id}");
+    let _ = sqlx::query(AssertSqlSafe(kill)).execute(pool).await;
+}
+
 async fn run(
     pool: &MySqlPool,
     sql: &str,
@@ -583,11 +669,8 @@ async fn run(
     };
 
     if result.as_ref().is_err_and(DbError::is_cancelled) {
-        // Dropping the stream only stops reading on our side: ask the server
-        // to abort the statement too, from another pooled connection.
-        // Best effort: if this fails the statement simply runs to completion.
-        let kill = format!("KILL QUERY {connection_id}");
-        let _ = sqlx::query(AssertSqlSafe(kill)).execute(pool).await;
+        // Dropping the stream only stops reading on our side.
+        kill_query(pool, connection_id).await;
         // The connection may still be draining the killed result: never reuse it.
         let _ = conn.detach().close().await;
     }

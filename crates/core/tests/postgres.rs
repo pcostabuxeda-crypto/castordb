@@ -21,6 +21,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/transaction.rs"]
+mod transaction;
 
 #[tokio::test]
 async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
@@ -775,4 +777,15 @@ async fn rows_match_another_engine() {
     let config = PostgresConfig::from_url(&require_pg!()).expect("url");
     let types = ["BOOLEAN", "NUMERIC", "TIMESTAMP", "DATE", "UUID", "FLOAT8"];
     common::rows_match_another_engine(ConnectionConfig::Postgres(config), Some("public"), types, "").await;
+}
+
+#[tokio::test]
+async fn transactions() {
+    let url = require_pg!();
+    let driver = driver(&url).await;
+    run_all(&driver, "DROP TABLE IF EXISTS tx_people, tx_other", 10)
+        .await
+        .expect("clean");
+    let config = PostgresConfig::from_url(&url).expect("url");
+    transaction::exercise(ConnectionConfig::Postgres(config)).await;
 }

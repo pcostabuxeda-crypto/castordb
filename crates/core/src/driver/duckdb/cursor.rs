@@ -1,8 +1,10 @@
 use super::{blocking, session, Anchor};
+use crate::transaction::{self, Session, State};
 use crate::{
     query::{self, PageSender},
     sql, ColumnMeta, DbError, DriverKind, Page, QueryCursor, QueryOptions, Value,
 };
+use async_trait::async_trait;
 use duckdb::arrow::{
     array::{
         Array, AsArray, BinaryArray, BooleanArray, Decimal128Array, Float32Array, Float64Array, Int16Array,
@@ -13,7 +15,13 @@ use duckdb::arrow::{
     util::display::{ArrayFormatter, FormatOptions},
 };
 use duckdb::core::LogicalTypeId;
+use duckdb::Connection;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+/// How long a cancelled run has to notice it between two rows.
+const GRACE: Duration = Duration::from_millis(200);
 
 pub(super) fn execute(anchor: Anchor, read_only: bool, sql: String, options: QueryOptions) -> QueryCursor {
     let (tx, cursor) = QueryCursor::channel(options.cancel.clone());
@@ -35,6 +43,85 @@ pub(super) fn execute(anchor: Anchor, read_only: bool, sql: String, options: Que
         query::report_failure(&tx, result).await;
     });
     cursor
+}
+
+/// The connection of an open transaction.
+pub(super) struct Open {
+    /// Empty if a run took it and never returned.
+    db: Option<Connection>,
+    /// The server's number for the transaction.
+    id: u64,
+    state: State,
+}
+
+/// `None` if the transaction is over or can only be rolled back.
+fn transaction_id(db: &Connection) -> Option<u64> {
+    db.query_row("SELECT txid_current()", [], |row| row.get(0)).ok()
+}
+
+impl Open {
+    pub(super) fn begin(db: Connection) -> Result<Self, DbError> {
+        db.execute_batch("BEGIN TRANSACTION")?;
+        let id = db.query_row("SELECT txid_current()", [], |row| row.get(0))?;
+        Ok(Self {
+            db: Some(db),
+            id,
+            state: State::Open,
+        })
+    }
+}
+
+#[async_trait]
+impl Session for Open {
+    async fn run(
+        &mut self,
+        sql: &str,
+        page_size: usize,
+        pages: &PageSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        let db = self.db.take().ok_or(DbError::NotConnected)?;
+        let (sql, pages, id) = (sql.to_owned(), pages.clone(), self.id);
+        let options = QueryOptions {
+            page_size,
+            cancel: cancel.clone(),
+        };
+        let (db, open, result) = blocking(move || {
+            let (cancel, handle) = (options.cancel.clone(), db.interrupt_handle());
+            let interrupt = tokio::spawn(async move {
+                cancel.cancelled().await;
+                // It would end the transaction, and rows stop without it.
+                tokio::time::sleep(GRACE).await;
+                handle.interrupt();
+            });
+            let result = stream(&db, false, &sql, &options, &pages);
+            interrupt.abort();
+            let kept = match &result {
+                Ok(()) => true,
+                Err(DbError::Cancelled) => transaction::abandonable(DriverKind::DuckDb, &sql),
+                Err(_) => false,
+            };
+            let open = kept && transaction_id(&db) == Some(id);
+            Ok((db, open, result))
+        })
+        .await?;
+        self.db = Some(db);
+        self.state = if open { State::Open } else { State::Over };
+        result
+    }
+
+    /// DuckDB has no savepoints, and an error ends its transactions.
+    async fn settle(&mut self, _keep: bool) -> State {
+        match self.db {
+            Some(_) => self.state,
+            None => State::Over,
+        }
+    }
+
+    async fn end(&mut self, commit: bool) -> Result<(), DbError> {
+        let db = self.db.take().ok_or(DbError::NotConnected)?;
+        blocking(move || Ok(db.execute_batch(if commit { "COMMIT" } else { "ROLLBACK" })?)).await
+    }
 }
 
 fn stream(
