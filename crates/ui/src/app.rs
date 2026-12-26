@@ -163,6 +163,7 @@ pub enum Message {
     Format(formatting::Action),
     /// Save the renderer for the next start.
     SetTheme(ui::Appearance),
+    Zoom(ui::Zoom),
     SetRenderer(Renderer),
     RendererSaved(Result<(), String>),
     Find(crate::find::Action),
@@ -443,13 +444,13 @@ impl App {
         }
     }
 
-    fn save_look(&self) -> Task<Message> {
+    pub(crate) fn save_look(&self) -> Task<Message> {
         let Some(store) = rendering::Store::default_location() else {
             return Task::none();
         };
-        let (renderer, appearance) = (self.renderer, ui::appearance());
+        let (renderer, appearance, zoom) = (self.renderer, ui::appearance(), ui::zoom());
         Task::perform(
-            run_io(move || store.save(renderer, appearance)),
+            run_io(move || store.save(renderer, appearance, zoom)),
             Message::RendererSaved,
         )
     }
@@ -900,7 +901,7 @@ impl App {
                 Task::none()
             }
             // Commands invoked through the palette return to Desktop.
-            Message::SetSession(_) => Task::done(message),
+            Message::SetSession(_) | Message::Zoom(_) => Task::done(message),
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
                 Task::none()
@@ -926,7 +927,7 @@ impl App {
             }
             Message::RendererSaved(Ok(())) => Task::none(),
             Message::RendererSaved(Err(error)) => {
-                self.notice = Some(format!("Theme and renderer not saved: {error}"));
+                self.notice = Some(format!("Theme, zoom and renderer not saved: {error}"));
                 Task::none()
             }
             Message::ChartSaved(result) => {
@@ -3595,7 +3596,7 @@ pub fn run_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<RunScop
 }
 
 /// Ctrl/Cmd+O opens a `.sql` file, Ctrl/Cmd+S saves it and
-/// Ctrl/Cmd+Shift+S saves it under a new name.
+/// Ctrl/Cmd+Shift+S saves it under a new name. Ctrl/Cmd with +, - or 0 zooms.
 pub fn file_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<Message> {
     let Key::Character(character) = key.as_ref() else {
         return None;
@@ -3609,6 +3610,10 @@ pub fn file_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<Messag
         "o" if !modifiers.shift() => Some(Message::OpenSqlFile),
         "s" if modifiers.shift() => Some(Message::SaveFileAs),
         "s" => Some(Message::SaveFile),
+        // On some layouts + is Shift and =. AltGr arrives as Ctrl+Alt and types a character.
+        "+" | "=" if !modifiers.alt() => Some(Message::Zoom(ui::Zoom::In)),
+        "-" | "_" if !modifiers.alt() => Some(Message::Zoom(ui::Zoom::Out)),
+        "0" if !modifiers.alt() => Some(Message::Zoom(ui::Zoom::Reset)),
         _ => None,
     }
 }
@@ -4957,6 +4962,19 @@ mod startup_tests {
             Some(Message::SaveFileAs)
         ));
         assert!(file_shortcut(&key("s"), Modifiers::empty()).is_none());
+        for (typed, change) in [
+            ("+", ui::Zoom::In),
+            ("=", ui::Zoom::In),
+            ("-", ui::Zoom::Out),
+            ("0", ui::Zoom::Reset),
+        ] {
+            assert!(matches!(
+                file_shortcut(&key(typed), Modifiers::COMMAND),
+                Some(Message::Zoom(found)) if found == change
+            ));
+            assert!(file_shortcut(&key(typed), Modifiers::empty()).is_none());
+            assert!(file_shortcut(&key(typed), Modifiers::COMMAND | Modifiers::ALT).is_none());
+        }
         assert!(is_sql_file(std::path::Path::new("C:/work/Report.SQL")));
         assert!(!is_sql_file(std::path::Path::new("C:/work/shop.sqlite")));
     }

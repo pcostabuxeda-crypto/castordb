@@ -64,6 +64,36 @@ thread_local! {
     // Iced updates and draws on one thread, and each test gets its own.
     static CHOICE: Cell<Appearance> = const { Cell::new(Appearance::Dark) };
     static SYSTEM_IS_LIGHT: Cell<bool> = const { Cell::new(false) };
+    static ZOOM: Cell<u16> = const { Cell::new(100) };
+}
+
+const ZOOMS: [u16; 8] = [80, 90, 100, 110, 125, 150, 175, 200];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zoom {
+    In,
+    Out,
+    Reset,
+}
+
+/// Size of the whole window's contents, in percent.
+pub fn zoom() -> u16 {
+    ZOOM.get()
+}
+
+/// Any other value comes from an edited file and means 100%.
+pub fn set_zoom(percent: u16) {
+    ZOOM.set(if ZOOMS.contains(&percent) { percent } else { 100 });
+}
+
+pub fn change_zoom(change: Zoom) {
+    let now = zoom();
+    let next = match change {
+        Zoom::In => ZOOMS.into_iter().find(|&percent| percent > now),
+        Zoom::Out => ZOOMS.into_iter().rev().find(|&percent| percent < now),
+        Zoom::Reset => Some(100),
+    };
+    ZOOM.set(next.unwrap_or(now));
 }
 
 pub fn appearance() -> Appearance {
@@ -361,6 +391,28 @@ pub fn tool(icon: Icon, hint: &'static str, message: Message) -> Element<'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_moves_in_steps_and_ignores_unknown_values() {
+        change_zoom(Zoom::In);
+        assert_eq!(zoom(), 110);
+        for _ in 0..20 {
+            change_zoom(Zoom::In);
+        }
+        assert_eq!(zoom(), 200);
+        for _ in 0..20 {
+            change_zoom(Zoom::Out);
+        }
+        assert_eq!(zoom(), 80);
+        change_zoom(Zoom::Reset);
+        assert_eq!(zoom(), 100);
+        set_zoom(125);
+        assert_eq!(zoom(), 125);
+        for percent in [0, 1, 126, u16::MAX] {
+            set_zoom(percent);
+            assert_eq!(zoom(), 100);
+        }
+    }
 
     #[test]
     fn text_is_readable_on_every_surface_in_both_themes() {

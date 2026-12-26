@@ -118,6 +118,14 @@ impl Desktop {
                 }
                 return Task::none();
             }
+            // Handled here so that it works on every screen.
+            Action::Current(Message::Zoom(change)) | Action::Scoped(_, Message::Zoom(change)) => {
+                ui::change_zoom(change);
+                let id = self.current().id;
+                let app = self.active_app();
+                app.notice = Some(format!("Zoom {}%", ui::zoom()));
+                return app.save_look().map(move |message| Action::Scoped(id, message));
+            }
             Action::Session(command) => return self.session_command(command),
             Action::Current(Message::Cancel) if self.session.confirm.is_some() => {
                 self.session.confirm = None;

@@ -848,6 +848,12 @@ search for `theme` in the command palette. The change applies at once and Castor
 
 ![Query results in the light theme](docs/assets/workspace-light.png)
 
+## Zoom
+
+Press **Ctrl/Cmd and +** or **Ctrl/Cmd and -** to make everything in the window larger or
+smaller, from 80% to 200%, and **Ctrl/Cmd+0** to go back to 100%. The home page has the same
+buttons. CastorDB remembers the size. Large sizes need a large window: text can be cut off in a small one.
+
 ## Shortcuts
 
 Use **Commands** in the tab bar or press **Ctrl+Shift+P** to
@@ -890,6 +896,7 @@ On macOS, use **Cmd** in place of **Ctrl** and **Option** in place of **Alt**.
 | Action | Keys |
 | --- | --- |
 | Search commands, tabs and database objects | **Ctrl+Shift+P** |
+| Zoom in / out / back to 100% | **Ctrl and +** / **Ctrl and -** / **Ctrl+0** |
 | Open SQL snippets | **Ctrl+Shift+K** |
 | Find a table or view | **Ctrl+P** |
 | Open or close a query tab | **Ctrl+T** / **Ctrl+W** |
