@@ -372,3 +372,15 @@ async fn a_backup_can_be_run_again() -> Result<(), DbError> {
     .await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    let mut cursor = db.execute(
+        "CREATE TABLE people AS SELECT 1 AS id".into(),
+        QueryOptions::new(1),
+    );
+    while cursor.next_page().await?.is_some() {}
+    common::a_failed_script_leaves_no_transaction(db.as_ref(), "BEGIN", "people").await;
+    Ok(())
+}

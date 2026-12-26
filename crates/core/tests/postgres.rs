@@ -827,3 +827,13 @@ async fn a_backup_can_be_run_again() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() {
+    let driver = driver(&require_pg!()).await;
+    let setup = "DROP SCHEMA IF EXISTS castor_failed CASCADE; CREATE SCHEMA castor_failed; \
+                 CREATE TABLE castor_failed.people AS SELECT 1 AS id";
+    let mut cursor = driver.execute(setup.into(), QueryOptions::new(1));
+    while cursor.next_page().await.expect("setup").is_some() {}
+    common::a_failed_script_leaves_no_transaction(driver.as_ref(), "BEGIN", "castor_failed.people").await;
+}

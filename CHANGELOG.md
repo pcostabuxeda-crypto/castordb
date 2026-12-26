@@ -29,6 +29,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A script that fails after its own `BEGIN` no longer leaves the transaction open, which could
+  lock a SQLite file or make later PostgreSQL queries fail.
 - The window closes even if the session recovery copy cannot be saved, unless there are
   unsaved drafts to keep. Saving now waits for a moment when an antivirus or another
   program is using the file.

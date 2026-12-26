@@ -534,3 +534,9 @@ async fn a_backup_can_be_run_again() {
     .await;
     assert_eq!(script.matches("DELIMITER $$").count(), 1, "{script}");
 }
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() {
+    let driver = fixture(&require_mysql!(), "castor_failed").await;
+    common::a_failed_script_leaves_no_transaction(driver.as_ref(), "START TRANSACTION", "people").await;
+}

@@ -527,3 +527,10 @@ async fn a_backup_can_be_run_again() -> Result<(), DbError> {
     .await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    common::a_failed_script_leaves_no_transaction(fx.driver.as_ref(), "BEGIN", "people").await;
+    Ok(())
+}

@@ -118,6 +118,24 @@ pub(crate) struct RowCodec<DB: Database> {
     pub describe: bool,
 }
 
+/// Call it when a script ends, before its connection returns to the pool: one
+/// that failed after its own `BEGIN` left the transaction open.
+pub(crate) async fn end_failed<DB>(conn: &mut sqlx::pool::PoolConnection<DB>, result: &Result<(), DbError>)
+where
+    DB: Database,
+    for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
+{
+    match result {
+        Ok(()) => {}
+        // It may still be busy with the script.
+        Err(error) if error.is_cancelled() => conn.close_on_drop(),
+        // Fails when there is none, which is what we want.
+        Err(_) => {
+            let _ = Executor::execute(&mut **conn, sqlx::raw_sql("ROLLBACK")).await;
+        }
+    }
+}
+
 /// Runs `sql` on `conn` and sends its rows as pages through `tx`.
 ///
 /// Statements are sent as raw SQL so that scripts with several statements

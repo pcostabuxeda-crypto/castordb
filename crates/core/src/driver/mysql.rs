@@ -725,6 +725,8 @@ async fn run(
         kill_query(pool, connection_id).await;
         // The connection may still be draining the killed result: never reuse it.
         let _ = conn.detach().close().await;
+    } else {
+        query::end_failed(&mut conn, &result).await;
     }
     result
 }

@@ -775,6 +775,7 @@ async fn run(
         // Dropping the stream only stops reading on our side.
         cancel_backend(pool, backend_pid).await;
     }
+    query::end_failed(&mut conn, &result).await;
     result
 }
 

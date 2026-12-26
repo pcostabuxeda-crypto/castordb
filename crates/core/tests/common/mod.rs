@@ -804,3 +804,30 @@ pub async fn a_backup_can_be_run_again(
     run(driver, next).await;
     script
 }
+
+/// A script that fails after its own `BEGIN` must not leave the transaction
+/// open in a connection that other queries use later. `table` has rows.
+#[allow(dead_code)] // Oracle has no `BEGIN`.
+pub async fn a_failed_script_leaves_no_transaction(driver: &dyn DatabaseDriver, begin: &str, table: &str) {
+    let run = async |sql: String| {
+        let mut cursor = driver.execute(sql, QueryOptions::new(10));
+        let mut rows = Vec::new();
+        while let Some(page) = cursor.next_page().await? {
+            rows.extend(page.rows);
+        }
+        Ok::<_, castordb_core::DbError>(rows)
+    };
+    let count = format!("SELECT count(*) FROM {table}");
+    let before = run(count.clone()).await.expect("count");
+    for _ in 0..3 {
+        let sql = format!("{begin}; DELETE FROM {table}; SELECT nothing FROM nowhere; COMMIT;");
+        assert!(run(sql).await.is_err());
+    }
+    // Enough to reach every connection of the pool.
+    for _ in 0..12 {
+        assert_eq!(run(count.clone()).await.expect("count again"), before);
+    }
+    run(format!("DELETE FROM {table} WHERE 1 = 0"))
+        .await
+        .expect("not locked");
+}

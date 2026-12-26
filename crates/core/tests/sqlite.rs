@@ -803,3 +803,16 @@ async fn a_backup_can_be_run_again() -> Result<(), DbError> {
     assert!(!script.contains("words_data"), "{script}");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() -> Result<(), DbError> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("failed.db");
+    std::fs::File::create(&path)?;
+    let driver = connect(&ConnectionConfig::Sqlite { path }).await?;
+    let sql = "CREATE TABLE people (id INTEGER); INSERT INTO people VALUES (1)";
+    let mut cursor = driver.execute(sql.into(), QueryOptions::new(1));
+    while cursor.next_page().await?.is_some() {}
+    common::a_failed_script_leaves_no_transaction(driver.as_ref(), "BEGIN", "people").await;
+    Ok(())
+}
