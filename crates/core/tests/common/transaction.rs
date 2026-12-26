@@ -272,10 +272,12 @@ pub async fn exercise(config: ConnectionConfig) {
               SELECT count(*) FROM c"
             .to_owned(),
     };
+    // The servers never finish it, but SQLite does in less than a second.
+    let running = Duration::from_millis(if kind == DriverKind::Sqlite { 50 } else { 500 });
     assert_eq!(db.ask(Request::Begin).await, Status::Opened);
     db.run(insert(8)).await.expect("insert");
     let id = db.start(slow.clone());
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(running).await;
     db.send(Request::Cancel { id });
     if savepoints {
         assert_eq!(db.ids().await, [1, 2, 3, 4, 5, 6, 7, 8]);
@@ -286,7 +288,7 @@ pub async fn exercise(config: ConnectionConfig) {
     }
     // A rollback does not wait for the query.
     let id = db.start(slow);
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(running).await;
     assert_eq!(db.ask(Request::Rollback).await, Status::RolledBack);
     assert!(db.answer(id).await.is_err());
     assert_eq!(db.ids().await, [1, 2, 3, 4, 5, 6, 7]);
