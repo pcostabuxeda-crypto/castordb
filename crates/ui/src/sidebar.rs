@@ -178,7 +178,14 @@ impl<'a> SidebarView<'a> {
                         ui::heading("EXPLORER").width(Fill),
                         text(format!("{} objects", self.tables.len()))
                             .size(12)
-                            .color(ui::MUTED)
+                            .color(ui::MUTED),
+                        (!self.safety.read_only).then(|| {
+                            ui::tool(
+                                Icon::Plus,
+                                "New table",
+                                Message::Designer(crate::designer::Action::Create),
+                            )
+                        })
                     ]
                     .align_y(iced::Center),
                 )

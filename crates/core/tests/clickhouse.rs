@@ -702,3 +702,16 @@ async fn a_backup_can_be_run_again() -> Result<(), DbError> {
     assert!(script.contains("CREATE TABLE `a table`"), "{script}");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_design").await?;
+    common::a_design_creates_and_changes_a_table(
+        driver.as_ref(),
+        None,
+        ["String", "Nullable(UInt64)", "LowCardinality(String)"],
+    )
+    .await;
+    Ok(())
+}

@@ -831,3 +831,209 @@ pub async fn a_failed_script_leaves_no_transaction(driver: &dyn DatabaseDriver, 
         .await
         .expect("not locked");
 }
+
+async fn rows_of(driver: &dyn DatabaseDriver, sql: &str) -> Result<Vec<Row>, castordb_core::DbError> {
+    let mut cursor = driver.execute(sql.into(), QueryOptions::new(100));
+    let mut rows = Vec::new();
+    while let Some(page) = cursor.next_page().await? {
+        rows.extend(page.rows);
+    }
+    Ok(rows)
+}
+
+/// Creates a table with [`castordb_core::design`], changes everything that the
+/// engine can change, and checks that the rows stay. `types` are those of a
+/// text, a number and a longer text. Drop `design a` and `design c` first.
+pub async fn a_design_creates_and_changes_a_table(
+    driver: &dyn DatabaseDriver,
+    schema: Option<String>,
+    types: [&str; 3],
+) -> Vec<String> {
+    use castordb_core::design::{Column, Design, Index};
+    let kind = driver.kind();
+    let run = async |design: &Design| {
+        let sql = design.script().expect("a complete design");
+        rows_of(driver, &sql)
+            .await
+            .unwrap_or_else(|error| panic!("{error}\n{sql}"));
+        sql
+    };
+    let column = |name: &str, data_type: &str| Column {
+        name: name.into(),
+        data_type: data_type.into(),
+        nullable: true,
+        ..Column::default()
+    };
+    let table = |name: &str| TableRef {
+        schema: schema.clone(),
+        name: name.into(),
+    };
+    let load = async |name: &str| {
+        let table = table(name);
+        let columns = driver.list_columns(&table).await.expect("columns");
+        let structure = driver.structure(&table).await.expect("structure");
+        (
+            Design::modify(kind, table, &columns, &structure),
+            columns,
+            structure,
+        )
+    };
+    let q = |name: &str| kind.quote(name);
+    let mut sql = Vec::new();
+
+    let mut parent = Design::create(kind, schema.clone());
+    parent.name = "design a".into();
+    sql.push(run(&parent).await);
+
+    // A table without a key gets one later.
+    let mut plain = Design::create(kind, schema.clone());
+    plain.name = "design d".into();
+    plain.columns = vec![column("code", types[1])];
+    sql.push(run(&plain).await);
+    let (mut plain, ..) = load("design d").await;
+    if plain.can_set_primary_key() {
+        plain.columns[0].primary_key = true;
+        sql.push(run(&plain).await);
+        let (_, columns, structure) = load("design d").await;
+        assert!(
+            columns[0].primary_key && !columns[0].nullable,
+            "{}",
+            structure.sql
+        );
+    }
+
+    let mut child = Design::create(kind, schema.clone());
+    child.name = "design b".into();
+    child.columns.push(Column {
+        default: "'it''s'".into(),
+        nullable: false,
+        ..column("na me", types[0])
+    });
+    child.columns.push(column("amount", types[1]));
+    let mut parent_id = column("parent", types[1]);
+    parent_id.references = Some((table("design a"), "id".into()));
+    child.columns.push(parent_id);
+    // DuckDB drops no column before one that has a key.
+    child.columns.push(column("gone", types[0]));
+    if child.can_index() {
+        child.new_indexes.push(Index {
+            name: "design_i".into(),
+            unique: true,
+            columns: vec![1, 2],
+        });
+    }
+    sql.push(run(&child).await);
+    let name = table("design b").sql_name_for(kind);
+    // The other engines number the rows.
+    let (id, one) = match kind {
+        DriverKind::DuckDb => (q("id") + ", ", "1, "),
+        _ => (String::new(), ""),
+    };
+    let insert = format!(
+        "INSERT INTO {name} ({id}{}, {}) VALUES ({one}'x', 5)",
+        q("na me"),
+        q("amount")
+    );
+    rows_of(driver, &insert).await.expect("insert");
+
+    // What was read back needs no change.
+    let (mut design, columns, structure) = load("design b").await;
+    assert_eq!(design.statements(), Ok(Vec::new()), "{}", structure.sql);
+    assert_eq!(columns.len(), 5);
+    assert!(columns[0].primary_key && !columns[0].nullable, "{columns:?}");
+    if child.can_reference(&child.columns[3]) {
+        assert!(structure.sql.contains("design a"), "{}", structure.sql);
+    }
+    if child.can_index() {
+        assert_eq!(structure.indexes.len(), 1);
+    }
+
+    // A script that fails half way changes nothing, where the engine has transactions for it.
+    if !matches!(kind, DriverKind::ClickHouse | DriverKind::Oracle) {
+        let mut wrong = design.clone();
+        wrong.columns[2].name = "renamed".into();
+        wrong.columns.push(column("bad", "no such type at all ("));
+        let wrong = wrong.script().expect("a design");
+        assert!(rows_of(driver, &wrong).await.is_err());
+        assert_eq!(load("design b").await.1, columns, "{wrong}");
+    }
+
+    for index in &mut design.indexes {
+        index.dropped = true;
+    }
+    if design.can_drop_keys() {
+        for key in &mut design.keys {
+            key.dropped = key.item.detail.starts_with("FOREIGN");
+        }
+    }
+    design.name = "design c".into();
+    design.columns[1].name = "new name".into();
+    if design.can_change(&design.columns[1]) {
+        design.columns[1].data_type = types[2].into();
+        design.columns[2].nullable = kind == DriverKind::ClickHouse;
+    }
+    design.columns[4].dropped = true;
+    assert_eq!(design.lost(), ["gone"]);
+    let mut other = column("other", types[1]);
+    if design.can_reference(&other) {
+        other.references = Some((table("design a"), "id".into()));
+    }
+    design.columns.push(other);
+    let mut filled = column("filled", types[0]);
+    filled.default = "'full'".into();
+    filled.nullable = design.kind().is_sqlite();
+    design.columns.push(filled);
+    if design.can_index() {
+        design.new_indexes.push(Index {
+            name: "design_j".into(),
+            unique: false,
+            columns: vec![6, 1],
+        });
+    }
+    sql.push(run(&design).await);
+
+    let (after, columns, structure) = load("design c").await;
+    let names: Vec<_> = columns.iter().map(|column| column.name.as_str()).collect();
+    assert_eq!(names, ["id", "new name", "amount", "parent", "other", "filled"]);
+    assert_eq!(after.statements(), Ok(Vec::new()), "{}", structure.sql);
+    if design.can_change(&design.columns[1]) {
+        assert_eq!(
+            columns[2].nullable, design.columns[2].nullable,
+            "{}",
+            structure.sql
+        );
+        let data_type = after.columns[1].data_type.to_lowercase();
+        assert!(data_type.contains(&types[2].to_lowercase()), "{data_type}");
+    }
+    if design.can_drop_keys() {
+        let links = structure
+            .keys
+            .iter()
+            .filter(|key| key.detail.starts_with("FOREIGN"));
+        assert_eq!(links.count(), 1, "{}", structure.sql);
+    }
+    if design.can_index() {
+        let indexes = structure.indexes.iter().map(|index| index.name.to_lowercase());
+        // MySQL keeps the index of the foreign key.
+        let indexes: Vec<_> = indexes.filter(|name| name.starts_with("design")).collect();
+        assert_eq!(indexes, ["design_j"]);
+    }
+    let name = table("design c").sql_name_for(kind);
+    let rows = rows_of(
+        driver,
+        &format!(
+            "SELECT {}, {}, {} FROM {name}",
+            q("new name"),
+            q("amount"),
+            q("filled")
+        ),
+    )
+    .await
+    .expect("rows");
+    let text = |value: &Value| value.to_text().to_string();
+    // Its text became bytes there, for lack of another kind of text.
+    let first = if kind == DriverKind::DuckDb { "0x78" } else { "x" };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].iter().map(text).collect::<Vec<_>>(), [first, "5", "full"]);
+    sql
+}

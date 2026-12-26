@@ -209,6 +209,14 @@ impl Palette {
                 "Explorer",
                 Message::ValueSearch(crate::value_search::Action::Open),
             );
+            if !app.safety.read_only {
+                command(
+                    "Create a table",
+                    Icon::Plus,
+                    "Explorer",
+                    Message::Designer(crate::designer::Action::Create),
+                );
+            }
             command(
                 "Back up tables to a SQL file",
                 Icon::Download,

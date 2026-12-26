@@ -55,7 +55,7 @@ use crate::query_tab::{ExportChoice, QueryTab};
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 use crate::structure;
-use crate::{backup, value_search};
+use crate::{backup, designer, value_search};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
@@ -71,6 +71,7 @@ pub enum Message {
     Activity(activity::Action),
     ValueSearch(value_search::Action),
     Backup(backup::Action),
+    Designer(designer::Action),
     Transaction(transaction::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
@@ -226,6 +227,9 @@ pub struct App {
     activity: Option<activity::View>,
     value_search: value_search::View,
     backup: backup::View,
+    designer: Option<designer::View>,
+    /// What to say when the tables arrive after a change.
+    changed_table: Option<String>,
     files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
@@ -389,6 +393,8 @@ impl App {
             activity: None,
             value_search: Default::default(),
             backup: Default::default(),
+            designer: None,
+            changed_table: None,
             files: Default::default(),
             editing: None,
             pending_edit: None,
@@ -642,6 +648,27 @@ impl App {
                 _ => return Task::none(),
             }
         }
+        if let Some(designer) = &self.designer {
+            match message {
+                Message::Designer(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                Message::Cancel if designer.touched => return Task::none(),
+                Message::Cancel => return self.designer_action(designer::Action::Close),
+                Message::CloseWindow(id) if !designer.running() => {
+                    self.designer = None;
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                _ => return Task::none(),
+            }
+        }
         if self.diagram.is_some() || self.structure.is_some() || self.activity.is_some() {
             match message {
                 Message::Cancel
@@ -661,6 +688,7 @@ impl App {
                 }
                 Message::Diagram(_)
                 | Message::Structure(_)
+                | Message::Designer(_)
                 | Message::Activity(_)
                 | Message::ChartSaved(_)
                 | Message::Engine(_)
@@ -788,6 +816,7 @@ impl App {
             }
             Message::ValueSearch(action) => self.value_search_action(action),
             Message::Backup(action) => self.backup_action(action),
+            Message::Designer(action) => self.designer_action(action),
             Message::Activity(action) => {
                 self.activity_action(action);
                 Task::none()
@@ -796,7 +825,7 @@ impl App {
                 if matches!(self.connection, ConnectionState::Connected { .. }) && self.import.is_none() {
                     let id = self.next_query_id;
                     self.next_query_id += 1;
-                    let view = structure::View::loading(id, &table);
+                    let view = structure::View::loading(id, table.clone(), self.is_table(&table));
                     if self.send(Request::LoadStructure { id, table }) {
                         self.pending_edit = None;
                         self.structure = Some(view);
@@ -1736,6 +1765,66 @@ impl App {
         }
     }
 
+    fn is_table(&self, table: &TableRef) -> bool {
+        let mut nodes = self.tables.iter();
+        nodes.any(|node| node.info.table == *table && node.info.kind == castordb_core::TableKind::Table)
+    }
+
+    fn designer_action(&mut self, action: designer::Action) -> Task<Message> {
+        use designer::Action;
+        let Some((engine, kind)) = self.engine_and_kind() else {
+            return Task::none();
+        };
+        match action {
+            Action::Create | Action::Modify(..) => {
+                if self.safety.read_only || self.import.is_some() || self.blocked_by_transaction() {
+                    return Task::none();
+                }
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                let tables = self.tables.iter().map(|node| node.info.table.clone());
+                let view = match action {
+                    Action::Modify(table, structure) => designer::View::modify(id, kind, table, structure),
+                    _ => designer::View::create(id, kind, tables),
+                };
+                if self.send(Request::LoadSchema { id }) {
+                    self.pending_edit = None;
+                    self.structure = None;
+                    self.designer = Some(view);
+                }
+                iced::widget::operation::focus(designer::NAME)
+            }
+            Action::Close => {
+                if self.designer.as_ref().is_some_and(designer::View::running) {
+                    return Task::none();
+                }
+                self.designer = None;
+                self.tab().grid.restore_scroll()
+            }
+            Action::Done(Ok(())) => {
+                if let Some(design) = self.designer.take().as_ref().and_then(designer::View::design) {
+                    let done = if design.table().is_none() {
+                        "Created"
+                    } else {
+                        "Changed"
+                    };
+                    self.changed_table = Some(format!("{done} {}", design.name.trim()));
+                }
+                self.send(Request::RefreshTables);
+                self.tab().grid.restore_scroll()
+            }
+            action => {
+                // Some engines keep part of a script that failed.
+                if matches!(action, Action::Done(Err(_)) | Action::Stop) {
+                    self.send(Request::RefreshTables);
+                }
+                self.designer
+                    .as_mut()
+                    .map_or_else(Task::none, |view| view.update(action, Some(engine)))
+            }
+        }
+    }
+
     fn backup_action(&mut self, action: backup::Action) -> Task<Message> {
         use backup::Action;
         let ConnectionState::Connected { label, .. } = &self.connection else {
@@ -1790,6 +1879,7 @@ impl App {
             self.activity = None;
             self.value_search = Default::default();
             self.backup = Default::default();
+            self.designer = None;
             self.transaction = None;
             self.leaving = None;
             self.keys = Keys::default();
@@ -1814,6 +1904,10 @@ impl App {
                     if self.value_search.waits_for(id) {
                         return task;
                     }
+                }
+                if let Some(view) = self.designer.as_mut().filter(|view| view.id == id) {
+                    view.loaded(result);
+                    return Task::none();
                 }
                 let requested = matches!(self.keys, Keys::Loading(request) if request == id);
                 if requested || self.diagram.as_ref().is_some_and(|d| d.id == id) {
@@ -1909,7 +2003,9 @@ impl App {
             }
             Event::Tables(tables) => {
                 // Columns may have changed too, so nodes start collapsed again.
-                self.notice = Some(format!("{} objects", tables.len()));
+                // The list was asked for after changing a table: say that instead.
+                let changed = self.changed_table.take();
+                self.notice = Some(changed.unwrap_or_else(|| format!("{} objects", tables.len())));
                 self.tables = tables.into_iter().map(TableNode::new).collect();
                 self.keys = Keys::default();
                 if self.tabs.iter().any(|tab| tab.preview_of.is_some()) {
@@ -3165,11 +3261,14 @@ impl App {
         if self.files.open {
             return self.files.view();
         }
+        if let Some(designer) = &self.designer {
+            return designer.view();
+        }
         if let Some(diagram) = &self.diagram {
             return diagram.view();
         }
         if let Some(structure) = &self.structure {
-            return structure.view();
+            return structure.view(!self.safety.read_only);
         }
         if let Some(activity) = &self.activity {
             return activity.view();

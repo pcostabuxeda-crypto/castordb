@@ -827,3 +827,11 @@ async fn a_backup_can_be_run_again() -> Result<(), DbError> {
     .await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
+    let driver = fixture(&require_oracle!(), "CASTOR_DESIGN").await?;
+    let types = ["VARCHAR2(20)", "NUMBER", "VARCHAR2(50)"];
+    common::a_design_creates_and_changes_a_table(driver.as_ref(), Some("CASTOR_DESIGN".into()), types).await;
+    Ok(())
+}

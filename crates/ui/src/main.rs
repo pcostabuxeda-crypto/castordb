@@ -8,6 +8,7 @@ mod chart;
 mod completion;
 mod connection_form;
 mod design;
+mod designer;
 mod diagram;
 mod editing;
 mod editor;

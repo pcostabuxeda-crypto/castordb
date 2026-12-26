@@ -167,6 +167,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   column names and types.
 - **[Find a value](#find-a-value)**. In the next release, look for an email or a code in every table and
   column at once.
+- **[Create and modify tables](#create-and-modify-tables)**. In the next release, fill in a form with columns, types,
+  keys and indexes, and see the SQL before it runs.
 - **[Back up to a SQL file](#back-up-to-a-sql-file)**. In the next release, save the tables you choose, with their
   rows, in one file that creates them again.
 - **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
@@ -453,6 +455,30 @@ so it takes a while in a big database: **Stop** or **Esc** cancels it and keeps 
 you cannot read are listed with their error. End an open transaction first.
 
 ![The tables and columns of the sample database that have a text](docs/assets/workspace-value-search.png)
+
+### Create and modify tables
+
+In the next release, click **+** next to **Explorer** to create a table, or open the **Structure** of one and
+click **Modify**. Write the name and type of each column, or choose a common type, and add defaults, a primary
+key, foreign keys and indexes. The SQL is always in view below and nothing runs until you click the button.
+Dropping a column shows what is lost. Read-only connections have no form.
+
+If something fails, nothing changes, except on Oracle and ClickHouse, which keep the statements before the one
+that failed. Each engine changes what it can change without copying the table:
+
+| | SQLite, libSQL | DuckDB | PostgreSQL, MySQL, SQL Server, Oracle | ClickHouse |
+| --- | --- | --- | --- | --- |
+| Rename the table and its columns, add and drop columns | Yes | Yes | Yes | Yes |
+| Change a type, allow or refuse `NULL` | No | Yes | Yes | Type only |
+| Add indexes | Yes | Yes | Yes | No |
+| Add a primary key to a table without one | No | Yes | Yes | No |
+| Add a foreign key | To new columns | No | Yes | No |
+| Drop keys | No | No | Yes | No |
+
+A foreign key has one column and points to a primary key of one column. The default of an existing column
+does not change here. DuckDB refuses most changes to a table with indexes or foreign keys.
+
+![Creating a table in the sample database](docs/assets/workspace-table-form.png)
 
 ### Back up to a SQL file
 
