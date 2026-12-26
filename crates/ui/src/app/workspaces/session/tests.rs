@@ -172,6 +172,55 @@ fn session_waits_for_last_write_and_keeps_excluded_drafts_open() -> Result<(), B
 }
 
 #[test]
+fn a_failed_last_save_only_keeps_the_window_open_for_drafts() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let store = Arc::new(Store::open(dir.path().join("session.bin"), true, key)?);
+    let window = window::Id::unique();
+    for (drafts, stays) in [(false, false), (true, true)] {
+        let mut d = desktop();
+        let _ = d.update(Action::Session(Command::Enabled(Ok((store.clone(), false)))));
+        if drafts {
+            draft(&mut d, "select 1");
+        }
+        let _ = d.update(Action::Current(Message::CloseWindow(window)));
+        if drafts {
+            let _ = d.update(Action::Session(Command::Keep));
+        }
+        assert_eq!(d.session.quitting, Some(window));
+        let _ = d.update(Action::Session(Command::Written(Err("disk full".into()))));
+        assert!(d.session.quitting.is_none());
+        assert_eq!(d.active_app().notice.is_some(), stays);
+    }
+    Ok(())
+}
+
+// Windows refuses to replace a file that another program has open.
+#[cfg(windows)]
+#[test]
+fn session_save_waits_for_a_file_in_use() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("session.bin");
+    let store = Store::open(path.clone(), true, key)?;
+    let mut d = desktop();
+    store.write(Snapshot::capture(&d))?;
+    // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE.
+    let busy = fs::File::options().read(true).share_mode(3).open(&path)?;
+    draft(&mut d, "select 'latest'");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let snapshot = Snapshot::capture(&d);
+    std::thread::scope(|scope| {
+        scope.spawn(|| sender.send(store.write(snapshot)));
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(busy);
+    });
+    receiver.recv()??;
+    let saved = serde_json::to_string(&store.read()?)?;
+    assert!(saved.contains("latest"));
+    Ok(())
+}
+
+#[test]
 fn session_is_opt_in_and_cli_launches_are_isolated() {
     let mut d = desktop();
     let _ = d.update(Action::Session(Command::Loaded(Ok(None))));
