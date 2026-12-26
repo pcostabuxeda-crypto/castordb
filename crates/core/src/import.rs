@@ -563,18 +563,22 @@ pub(crate) async fn recv_batch(
     rows: &mut mpsc::Receiver<ImportBatch>,
     cancel: &CancellationToken,
 ) -> Result<Next, DbError> {
-    let batch = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(DbError::Cancelled),
-        batch = rows.recv() => batch,
+    let batch = loop {
+        let batch = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(DbError::Cancelled),
+            batch = rows.recv() => batch,
+        };
+        // An empty table comes as a batch without rows, which not every driver can send.
+        if !matches!(&batch, Some(ImportBatch::Rows(rows)) if rows.is_empty()) {
+            break batch;
+        }
     };
     match batch {
         Some(ImportBatch::Rows(rows)) => Ok(Next::Rows(rows)),
         Some(ImportBatch::Done) => Ok(Next::Commit),
         Some(ImportBatch::Failed(error)) => Err(error),
-        None => Err(DbError::Internal(String::from(
-            "the CSV reader stopped unexpectedly",
-        ))),
+        None => Err(DbError::Internal(String::from("the reader stopped unexpectedly"))),
     }
 }
 
@@ -829,5 +833,20 @@ mod tests {
             Value::Text("a\"b,c".into()),
         ]];
         assert_eq!(copy_csv(&rows), b",\"\",\"a\"\"b,c\"\n");
+    }
+
+    #[tokio::test]
+    async fn empty_batches_never_reach_a_driver() {
+        let (batches, mut rows) = mpsc::channel(3);
+        for batch in [
+            ImportBatch::Rows(Vec::new()),
+            ImportBatch::Rows(vec![vec![Value::Null]]),
+            ImportBatch::Done,
+        ] {
+            assert!(batches.send(batch).await.is_ok());
+        }
+        let cancel = CancellationToken::new();
+        assert!(matches!(recv_batch(&mut rows, &cancel).await, Ok(Next::Rows(rows)) if rows.len() == 1));
+        assert!(matches!(recv_batch(&mut rows, &cancel).await, Ok(Next::Commit)));
     }
 }

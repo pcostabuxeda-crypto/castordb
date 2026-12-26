@@ -1037,7 +1037,12 @@ async fn comparison(
     folder: &std::path::Path,
     baseline: &str,
     target: &str,
-) -> Result<(Desktop, Vec<Arc<castordb_core::schema::Schema>>, u64)> {
+) -> Result<(
+    Desktop,
+    Vec<Arc<castordb_core::schema::Schema>>,
+    u64,
+    Vec<tokio::sync::mpsc::UnboundedReceiver<Event>>,
+)> {
     use workspaces::{Action as Workspace, Command};
     let mut desktop = Desktop::from_app(App::with_startup(None).0);
     let mut engines = Vec::new();
@@ -1073,7 +1078,7 @@ async fn comparison(
         schemas.push(schema.clone());
         let _ = desktop.update(Workspace::Scoped(index as u64 + 1, Message::Engine(event)));
     }
-    Ok((desktop, schemas, token))
+    Ok((desktop, schemas, token, engines))
 }
 
 #[tokio::test]
@@ -1094,7 +1099,7 @@ async fn render_comparison() -> Result<()> {
           total NUMERIC NOT NULL, status TEXT NOT NULL);
         CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER NOT NULL);
         CREATE TABLE shipments(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), carrier TEXT);";
-    let (mut desktop, schemas, token) = comparison(temp.path(), baseline, target).await?;
+    let (mut desktop, schemas, token, _engines) = comparison(temp.path(), baseline, target).await?;
     // The headless renderer has no Iced task executor. Deliver the same result explicitly.
     let report = compare((&schemas[0], Sqlite), (&schemas[1], Sqlite));
     assert_eq!(report.len(), 10);
@@ -1108,6 +1113,7 @@ async fn render_row_comparison() -> Result<()> {
     use castordb_core::diff::{self, Side};
     use castordb_core::DriverKind::Sqlite;
     use workspaces::compare::data::{Choice, Event as Rows};
+    use workspaces::compare::Tab;
     use workspaces::{Action as Workspace, Command};
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await
@@ -1122,9 +1128,10 @@ async fn render_row_comparison() -> Result<()> {
           (8, 'Product 8', 19.95, 8), (21, 'Oak desk', 31.5, 3), (340, 'Product 340', 510, NULL);
         INSERT INTO products WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
           SELECT i, 'Product ' || i, i * 1.5, i % 40 FROM n WHERE i NOT IN (8, 21, 77, 340, 902);";
-    let (mut desktop, schemas, _) = comparison(temp.path(), baseline, target).await?;
+    let (mut desktop, schemas, _, _engines) = comparison(temp.path(), baseline, target).await?;
     let table = schemas[0].tables[0].table.clone();
-    for event in [Rows::Show(true), Rows::Table(0, Choice(table.clone())), Rows::Run] {
+    let _ = desktop.update(Workspace::Compare(Command::Show(Tab::Rows)));
+    for event in [Rows::Table(0, Choice(table.clone())), Rows::Run] {
         let _ = desktop.update(Workspace::Compare(Command::Data(event)));
     }
     // The same comparison, because the headless renderer runs no tasks.
@@ -1147,6 +1154,62 @@ async fn render_row_comparison() -> Result<()> {
     let done = Rows::Done(1, Ok(Arc::new(report)));
     let _ = desktop.update(Workspace::Compare(Command::Data(done)));
     draw(desktop.view(), &mut renderer, "compare-rows")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_copy() -> Result<()> {
+    use castordb_core::transfer::Status;
+    use workspaces::compare::{copy::Event as Copy, Tab};
+    use workspaces::{Action as Workspace, Command};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let live = "CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, email TEXT, country TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), total REAL);
+        CREATE TABLE products(id INTEGER PRIMARY KEY, sku TEXT, price REAL);
+        CREATE TABLE stock(id INTEGER PRIMARY KEY, product TEXT REFERENCES products(sku), units INTEGER);
+        CREATE TABLE audit_log(at DATETIME, message TEXT);
+        INSERT INTO customers WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 840)
+          SELECT i, 'Customer ' || i, NULL, 'ES' FROM n;
+        INSERT INTO orders WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 9600)
+          SELECT i, 1 + i % 840, i * 1.5 FROM n;";
+    let preview = "CREATE TABLE products(id INTEGER PRIMARY KEY, sku TEXT, price REAL);";
+    let (mut desktop, _, _, mut engines) = comparison(temp.path(), live, preview).await?;
+    let copy = |desktop: &mut Desktop, event| {
+        let _ = desktop.update(Workspace::Compare(Command::Copy(event)));
+    };
+    let _ = desktop.update(Workspace::Compare(Command::Show(Tab::Copy)));
+    copy(&mut desktop, Copy::MarkAll(true));
+    copy(&mut desktop, Copy::Mark(0, false));
+    draw(desktop.view(), &mut renderer, "copy-tables")?;
+    copy(&mut desktop, Copy::Run);
+    loop {
+        let event = engines[1].recv().await.ok_or("Engine stopped")?;
+        let done = matches!(
+            &event,
+            Event::Copy {
+                status: Status::Done(_),
+                ..
+            }
+        );
+        let _ = desktop.update(Workspace::Scoped(2, Message::Engine(event)));
+        if done {
+            break;
+        }
+    }
+    for (index, events) in engines.iter_mut().enumerate() {
+        loop {
+            let event = events.recv().await.ok_or("Engine stopped")?;
+            let done = matches!(&event, Event::SchemaLoaded { .. });
+            let _ = desktop.update(Workspace::Scoped(index as u64 + 1, Message::Engine(event)));
+            if done {
+                break;
+            }
+        }
+    }
+    draw(desktop.view(), &mut renderer, "copy-tables-done")
 }
 
 fn query(app: &mut App, sql: &str) {

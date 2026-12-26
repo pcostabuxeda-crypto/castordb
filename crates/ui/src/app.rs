@@ -2071,6 +2071,8 @@ impl App {
                     self.notice = Some(notice);
                 }
             }
+            // `Desktop` shows it.
+            Event::Copy { .. } => {}
             Event::ExportProgress { id, rows_written } => {
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.exporting = Some(rows_written);

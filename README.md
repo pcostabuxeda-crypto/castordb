@@ -175,6 +175,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   triggers and SQL definition.
 - **[Compare rows](#compare-rows)**. Find the rows that are missing, extra or
   changed between two tables, even in different engines.
+- **[Copy tables](#copy-tables)**. In the next release, copy tables with their rows from one
+  connection to another, even to a different engine.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. The status bar shows elapsed time and row counts.
   Cancelling stops the row stream and requests server-side cancellation on
@@ -774,7 +776,7 @@ reuse its protections.
 
 ### Compare schemas
 
-Connect two workspaces and choose **Compare** in the top bar. Pick a **Baseline** and a **Target**. Green additions exist only in the target. Red
+Connect two workspaces and choose **Compare** (**Compare or copy** in the next release) in the top bar. Pick a **Baseline** and a **Target**. Green additions exist only in the target. Red
 removals exist only in the baseline. Orange changes show both definitions.
 Use **Swap** to reverse the comparison and **Refresh** to read both schemas again.
 
@@ -818,6 +820,35 @@ once. The two tables are read at the same time but not in one transaction, so ro
 that change meanwhile can appear as differences.
 
 ![Changed, removed and added products between the live and preview stores](docs/assets/workspace-compare-rows.png)
+
+### Copy tables
+
+In the next release, copy tables with their rows from one connection to another, for example from
+MySQL to PostgreSQL.
+
+Connect two workspaces, choose **Compare or copy** and open **Copy tables**. Pick the connection
+to copy **From** and the one to copy **To**, tick the tables and choose **Copy**. A table
+that is not there yet is created with its columns, primary key and foreign keys. A table that
+is already there, with the same column names, gets the rows added to the ones it has.
+
+Each column gets the closest type of the other engine, and the same type when both are the same
+engine. Types that the other engine does not have, such as arrays, become text. A value that
+does not fit is an error, never a rounded or shortened value. To choose the types
+yourself, create the table in the target first.
+
+Each table is copied whole or not at all, and one that fails does not stop the others. **Stop**
+keeps the tables that were already complete. ClickHouse has no transactions, so a table that
+was already there can keep some of the rows. The tables are read one after another, so do not
+change them meanwhile.
+
+Defaults, automatic numbers, checks, triggers and indexes other than the primary key are not
+copied, and foreign keys do nothing on delete. The view says which foreign keys stay behind, such as
+those that point to a table that is not copied. ClickHouse has no foreign keys, and
+a table copied from it gets no primary key, because its rows can repeat it. Oracle
+stores empty text as `NULL`. SQLite and libSQL keep dates as text, and only the first 15 digits
+of numbers with decimals are safe there, so longer ones are an error.
+
+![Choosing which tables of the live store to copy to the preview store](docs/assets/workspace-copy-tables.png)
 
 ### Schema diagram
 

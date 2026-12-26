@@ -25,6 +25,8 @@ const PASSWORD: &str = "Castor_db1";
 mod common;
 #[path = "common/transaction.rs"]
 mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 fn oracle_url() -> Option<String> {
     std::env::var("CASTORDB_ORACLE_URL")
@@ -833,5 +835,30 @@ async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
     let driver = fixture(&require_oracle!(), "CASTOR_DESIGN").await?;
     let types = ["VARCHAR2(20)", "NUMBER", "VARCHAR2(50)"];
     common::a_design_creates_and_changes_a_table(driver.as_ref(), Some("CASTOR_DESIGN".into()), types).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
+    let url = require_oracle!();
+    for name in ["CASTOR_HERE", "CASTOR_THERE"] {
+        schema(&url, name).await?;
+    }
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id NUMBER PRIMARY KEY, code CHAR(3), price NUMBER(30, 10), part FLOAT, day DATE,
+                 at TIMESTAMP(3) WITH TIME ZONE, here TIMESTAMP WITH LOCAL TIME ZONE, bin RAW(4), doc CLOB, pic BLOB,
+                 span INTERVAL DAY TO SECOND, ratio BINARY_DOUBLE, whole INTEGER);;
+               INSERT INTO castor_copy_own VALUES (1, 'ñ', 12345678901234567890.0123456789, 1.25,
+                 TO_DATE('2026-01-02 03:04:05', 'YYYY-MM-DD HH24:MI:SS'), TIMESTAMP '2026-01-02 03:04:05.678 +05:30',
+                 TIMESTAMP '2026-01-02 03:04:05', HEXTORAW('00FF'), 'x', HEXTORAW('CAFE'), INTERVAL '1 02:03:04' DAY TO SECOND,
+                 0.1, 7);;
+               INSERT INTO castor_copy_own (id) VALUES (2)";
+    transfer::exercise(
+        user(&url, "CASTOR_HERE"),
+        Some("CASTOR_HERE"),
+        [drop, own],
+        Some((user(&url, "CASTOR_THERE"), Some("CASTOR_THERE"), drop)),
+    )
+    .await;
     Ok(())
 }

@@ -6,6 +6,7 @@ pub mod activity;
 pub mod backup;
 pub mod browse;
 pub mod config;
+mod convert;
 pub mod design;
 pub mod diff;
 pub mod driver;
@@ -25,6 +26,7 @@ pub mod search;
 pub mod sql;
 pub mod structure;
 pub mod transaction;
+pub mod transfer;
 pub mod types;
 
 pub use config::{

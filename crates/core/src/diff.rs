@@ -279,7 +279,12 @@ fn canonical(value: &Value, family: Family) -> Option<Cow<'_, str>> {
     };
     Some(match family {
         Family::Number => number(&text).map_or(text, Cow::Owned),
-        Family::Time => Cow::Owned(time(&text)),
+        Family::Time => {
+            // Not every engine keeps the zone of a moment, so all of them go to UTC.
+            let zone = text.get(10..).is_some_and(|rest| rest.contains(['Z', '+', '-']));
+            let utc = zone.then(|| crate::convert::moment(&text, false)).flatten();
+            Cow::Owned(time(utc.as_deref().unwrap_or(&text)))
+        }
         Family::Uuid => Cow::Owned(text.to_ascii_lowercase()),
         Family::Other => text,
     })
@@ -346,6 +351,13 @@ mod tests {
             text("2026-01-02 03:04:05.6"),
             Family::Time,
         );
+        for moment in [
+            "2026-01-02 01:04:05.1+00",
+            "2026-01-02 03:04:05.1000 +02:00",
+            "2026-01-02 01:04:05.1",
+        ] {
+            same(text("2026-01-02T01:04:05.100Z"), text(moment), Family::Time);
+        }
         same(text("03:04:05.000+02"), text("03:04:05+02"), Family::Time);
         same(text("2026-01-02 00:00:00.000"), text("2026-01-02"), Family::Time);
         same(text("AB-1"), text("ab-1"), Family::Uuid);

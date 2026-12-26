@@ -329,7 +329,7 @@ fn mentions(sql: &str, name: &str) -> bool {
 }
 
 /// `items`, each one after those it `needs`. A circle is cut somewhere.
-fn in_order<T>(items: Vec<T>, needs: &[Vec<usize>]) -> Vec<T> {
+pub(crate) fn in_order<T>(items: Vec<T>, needs: &[Vec<usize>]) -> Vec<T> {
     let mut order = Vec::with_capacity(items.len());
     let mut seen = vec![false; items.len()];
     for first in 0..items.len() {

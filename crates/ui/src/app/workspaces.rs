@@ -238,6 +238,7 @@ impl Desktop {
                             return task;
                         }
                     }
+                    Event::Copy { id, status } => return self.copy_status(*id, status.clone()),
                     Event::Connected { .. } | Event::Disconnected | Event::ConnectFailed(_) => {
                         self.comparison = None;
                     }
@@ -384,9 +385,12 @@ impl Desktop {
         .padding([6, 10])
         .on_press_maybe(enabled.then_some(Action::New));
         let compare = button(
-            row![Icon::Columns.draw(15.0, ui::SOFT), text("Compare").size(13)]
-                .spacing(6)
-                .align_y(iced::Center),
+            row![
+                Icon::Columns.draw(15.0, ui::SOFT),
+                text("Compare or copy").size(13)
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
         )
         .style(ui::secondary)
         .padding([6, 10])

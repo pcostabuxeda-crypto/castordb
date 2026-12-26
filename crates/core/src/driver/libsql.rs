@@ -212,13 +212,28 @@ impl DatabaseDriver for LibSqlDriver {
 /// `INSERT` statements with bound values for a batch of rows.
 fn inserts(insert: &str, batch: &[Row]) -> Result<Vec<Json>, DbError> {
     let width = batch.first().map_or(1, Vec::len).max(1);
-    let row = format!("({})", vec!["?"; width].join(", "));
     batch
         .chunks((MAX_VALUES / width).max(1))
         .map(|rows| {
-            let args = rows.iter().flatten().map(encode).collect::<Result<Vec<_>, _>>()?;
-            let places = vec![row.as_str(); rows.len()].join(", ");
-            Ok(json!({ "sql": format!("{insert}{places}"), "args": args, "want_rows": false }))
+            let mut args = Vec::with_capacity(rows.len() * width);
+            let mut sql = insert.to_owned();
+            for (index, row) in rows.iter().enumerate() {
+                sql.push_str(if index > 0 { ", (" } else { "(" });
+                for (at, value) in row.iter().enumerate() {
+                    sql.push_str(if at > 0 { ", " } else { "" });
+                    // The server loses the last digit of some numbers in JSON, but not in text.
+                    let mut arg = encode(value)?;
+                    if let Value::Float(number) = value {
+                        sql.push_str("CAST(? AS REAL)");
+                        arg = json!({ "type": "text", "value": format!("{number:?}") });
+                    } else {
+                        sql.push('?');
+                    }
+                    args.push(arg);
+                }
+                sql.push(')');
+            }
+            Ok(json!({ "sql": sql, "args": args, "want_rows": false }))
         })
         .collect()
 }

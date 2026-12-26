@@ -24,6 +24,8 @@ const ROWS: i64 = 1234;
 mod common;
 #[path = "common/transaction.rs"]
 mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 fn mysql_url() -> Option<String> {
     std::env::var("CASTORDB_MYSQL_URL")
@@ -548,6 +550,30 @@ async fn a_design_creates_and_changes_a_table() {
         driver.as_ref(),
         None,
         ["VARCHAR(20)", "BIGINT", "varchar(50)"],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() {
+    let url = require_mysql!();
+    for database in ["castor_copy", "castor_copy2"] {
+        fixture(&url, database).await.close().await;
+    }
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, big BIGINT UNSIGNED, flag TINYINT(1),
+                 kind ENUM('a', 'b'), kinds SET('x', 'y'), made YEAR, at TIMESTAMP(3) NULL, clock TIME, doc JSON, raw BINARY(3),
+                 price DECIMAL(30, 10), note TINYTEXT, ratio FLOAT);;
+               INSERT INTO castor_copy_own VALUES
+                 (1, 18446744073709551615, 1, 'b', 'x,y', 2026, '2026-01-02 03:04:05.678', '12:00:00', '{\"a\": 1}', 'abc',
+                  12345678901234567890.0123456789, 'x', 0.5),
+                 (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)";
+    let config = |database| ConnectionConfig::MySql(config(&url, database));
+    transfer::exercise(
+        config("castor_copy"),
+        None,
+        [drop, own],
+        Some((config("castor_copy2"), None, drop)),
     )
     .await;
 }

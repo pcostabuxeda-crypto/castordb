@@ -288,10 +288,12 @@ impl DatabaseDriver for ClickHouseDriver {
             // Names in `setup` are quoted with `DriverKind::quote`.
             self.client.rows(&setup).await?;
         }
-        let names: Vec<_> = columns.iter().map(|name| self.kind().quote(name)).collect();
-        let insert = format!("INSERT INTO {name} ({}) FORMAT TabSeparated", names.join(", "));
         let mut written = 0;
-        let result = self.insert_all(&insert, &mut rows, cancel, &mut written).await;
+        let result = async {
+            let insert = self.insert(table, columns).await?;
+            self.insert_all(&insert, &mut rows, cancel, &mut written).await
+        }
+        .await;
         match result {
             Ok(()) => Ok(written),
             Err(error) => {
@@ -314,6 +316,44 @@ impl DatabaseDriver for ClickHouseDriver {
 }
 
 impl ClickHouseDriver {
+    /// The statement that reads the rows. The server loses the last digit of some
+    /// floats when it reads them from the data, but not when it converts a text.
+    async fn insert(&self, table: &TableRef, columns: &[String]) -> Result<String, DbError> {
+        let quote = |name: &String| self.kind().quote(name);
+        let names = columns.iter().map(quote).collect::<Vec<_>>().join(", ");
+        let insert = format!("INSERT INTO {} ({names})", table.sql_name_for(self.kind()));
+        // Old servers do not have the setting, and refuse those they do not know.
+        let types = self
+            .client
+            .rows(&format!(
+                "SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = {} \
+                 AND (SELECT count() FROM system.settings WHERE name = 'precise_float_parsing') > 0",
+                name_literal(table)?
+            ))
+            .await?;
+        let of = |name: &String| types.iter().find(|row| text(row, 0) == *name);
+        let types: Option<Vec<_>> = columns.iter().map(|name| Some(text(of(name)?, 1))).collect();
+        let is_float = |data_type: &str| data_type.trim_start_matches("Nullable(").starts_with("Float");
+        let Some(types) = types.filter(|types| types.iter().any(|it| is_float(it))) else {
+            return Ok(format!("{insert} FORMAT TabSeparated"));
+        };
+        let (mut values, mut input) = (Vec::new(), Vec::new());
+        for (at, data_type) in types.iter().enumerate() {
+            if is_float(data_type) {
+                values.push(format!("CAST(c{at} AS {data_type})"));
+                input.push(format!("c{at} Nullable(String)"));
+            } else {
+                values.push(format!("c{at}"));
+                input.push(format!("c{at} {data_type}"));
+            }
+        }
+        let input = literal(self.kind(), &input.join(", ")).map_err(|error| DbError::Import(error.into()))?;
+        Ok(format!(
+            "{insert} SELECT {} FROM input({input}) SETTINGS precise_float_parsing = 1 FORMAT TabSeparated",
+            values.join(", ")
+        ))
+    }
+
     /// `written` counts the rows the server has confirmed.
     async fn insert_all(
         &self,
