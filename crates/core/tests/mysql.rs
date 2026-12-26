@@ -22,6 +22,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
 #[path = "common/transaction.rs"]
 mod transaction;
 
@@ -549,4 +551,26 @@ async fn a_design_creates_and_changes_a_table() {
         ["VARCHAR(20)", "BIGINT", "varchar(50)"],
     )
     .await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() {
+    let driver = fixture(&require_mysql!(), "castor_routines").await;
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function add one",
+                "CREATE FUNCTION `add one`(a INT) RETURNS INT DETERMINISTIC RETURN a + 1",
+                "DROP FUNCTION `add one`",
+            ),
+            (
+                "procedure tidy",
+                "CREATE PROCEDURE tidy(IN n INT) BEGIN DECLARE x INT; SET x = n; SELECT x; END",
+                "DROP PROCEDURE tidy",
+            ),
+        ],
+    )
+    .await
+    .expect("routines");
 }

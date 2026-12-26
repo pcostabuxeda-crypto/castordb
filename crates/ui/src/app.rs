@@ -55,7 +55,7 @@ use crate::query_tab::{ExportChoice, QueryTab};
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 use crate::structure;
-use crate::{backup, designer, value_search};
+use crate::{backup, designer, routines, value_search};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
@@ -69,6 +69,7 @@ pub enum Message {
     Diagram(diagram::Action),
     Structure(structure::Action),
     Activity(activity::Action),
+    Routines(routines::Action),
     ValueSearch(value_search::Action),
     Backup(backup::Action),
     Designer(designer::Action),
@@ -233,6 +234,8 @@ pub struct App {
     diagram: Option<Diagram>,
     structure: Option<structure::View>,
     activity: Option<activity::View>,
+    /// Functions and procedures, while their list is open in the explorer.
+    routines: Option<routines::List>,
     value_search: value_search::View,
     backup: backup::View,
     designer: Option<designer::View>,
@@ -400,6 +403,7 @@ impl App {
             diagram: None,
             structure: None,
             activity: None,
+            routines: None,
             value_search: Default::default(),
             backup: Default::default(),
             designer: None,
@@ -827,6 +831,10 @@ impl App {
             Message::ValueSearch(action) => self.value_search_action(action),
             Message::Backup(action) => self.backup_action(action),
             Message::Designer(action) => self.designer_action(action),
+            Message::Routines(action) => {
+                self.routines_action(action);
+                Task::none()
+            }
             Message::Activity(action) => {
                 self.activity_action(action);
                 Task::none()
@@ -1735,6 +1743,22 @@ impl App {
         Task::none()
     }
 
+    fn routines_action(&mut self, action: routines::Action) {
+        match action {
+            routines::Action::Toggle if self.routines.is_some() => self.routines = None,
+            routines::Action::Toggle => {
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                if self.send(Request::ListRoutines { id }) {
+                    self.routines = Some(routines::List { id, result: None });
+                }
+            }
+            routines::Action::Open(routine) => {
+                self.send(Request::LoadRoutine(routine));
+            }
+        }
+    }
+
     fn activity_action(&mut self, action: activity::Action) {
         let ConnectionState::Connected { kind, .. } = self.connection else {
             return;
@@ -2000,6 +2024,23 @@ impl App {
                     self.activity_action(activity::Action::Refresh);
                 }
             }
+            Event::RoutinesListed { id, result } => {
+                if let Some(list) = self.routines.as_mut().filter(|list| list.id == id) {
+                    list.result = Some(result);
+                }
+            }
+            Event::RoutineLoaded { name, result } => match result {
+                Ok(code) => {
+                    let mut tab = QueryTab::new(self.next_tab_number);
+                    self.next_tab_number += 1;
+                    tab.title = name;
+                    tab.editor = text_editor::Content::with_text(&code);
+                    tab.saved_text = tab.editor.text();
+                    self.tabs.push(tab);
+                    return self.select_tab(self.tabs.len() - 1);
+                }
+                Err(error) => self.notice = Some(format!("Could not open {name}. {error}")),
+            },
             Event::StructureLoaded { id, result } => {
                 if let Some(view) = self.structure.as_mut().filter(|view| view.id == id) {
                     view.loaded(result);
@@ -2034,6 +2075,7 @@ impl App {
                 // Give the schema tree the room once connected.
                 self.form_open = false;
                 self.tables = tables.into_iter().map(TableNode::new).collect();
+                self.routines = None;
             }
             Event::ConnectFailed(error) => {
                 self.connection = ConnectionState::Disconnected;
@@ -2062,6 +2104,7 @@ impl App {
                 self.close_idle_import();
                 self.connection = ConnectionState::Disconnected;
                 self.tables.clear();
+                self.routines = None;
                 self.notice = Some(String::from("Disconnected"));
             }
             Event::Tables(tables) => {
@@ -2071,6 +2114,9 @@ impl App {
                 self.notice = Some(changed.unwrap_or_else(|| format!("{} objects", tables.len())));
                 self.tables = tables.into_iter().map(TableNode::new).collect();
                 self.keys = Keys::default();
+                if self.routines.take().is_some() {
+                    self.routines_action(routines::Action::Toggle);
+                }
                 if self.tabs.iter().any(|tab| tab.preview_of.is_some()) {
                     self.load_keys();
                 }
@@ -3411,6 +3457,7 @@ impl App {
                 state: &self.connection,
                 tables: &self.tables,
                 filter: &self.filter,
+                routines: self.routines.as_ref(),
                 preview: self.tab().preview_of.as_ref().filter(|_| !self.home),
                 history: &self.history,
                 history_open: self.history_open,
@@ -3937,6 +3984,47 @@ mod tests {
 
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn code_opens_in_its_own_tab_and_a_late_list_is_ignored() {
+        let (mut app, _) = App::with_startup(None);
+        let connected = || {
+            Message::Engine(Event::Connected {
+                kind: castordb_core::DriverKind::Postgres,
+                label: "sample".into(),
+                tables: Vec::new(),
+            })
+        };
+        let _ = app.update(connected());
+        let id = 7;
+        app.routines = Some(routines::List { id, result: None });
+        let listed = |id, error: &str| {
+            Message::Engine(Event::RoutinesListed {
+                id,
+                result: Err(error.into()),
+            })
+        };
+        let _ = app.update(listed(id + 1, "late"));
+        assert!(app.routines.as_ref().is_some_and(|list| list.result.is_none()));
+        let _ = app.update(listed(id, "now"));
+        assert!(app.routines.as_ref().is_some_and(|list| list.result.is_some()));
+
+        let loaded = |result| {
+            Message::Engine(Event::RoutineLoaded {
+                name: "tidy".into(),
+                result,
+            })
+        };
+        let _ = app.update(loaded(Err("no permission".into())));
+        assert_eq!(app.tabs.len(), 1);
+        let _ = app.update(loaded(Ok("CREATE PROCEDURE tidy".into())));
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tab().title, "tidy");
+        assert!(!app.tab().dirty);
+
+        let _ = app.update(connected());
+        assert!(app.routines.is_none());
     }
 
     #[test]

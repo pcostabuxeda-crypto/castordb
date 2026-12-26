@@ -21,6 +21,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
 #[path = "common/transaction.rs"]
 mod transaction;
 
@@ -845,4 +847,32 @@ async fn a_design_creates_and_changes_a_table() {
     while cursor.next_page().await.expect("setup").is_some() {}
     let types = ["varchar(20)", "bigint", "character varying(50)"];
     common::a_design_creates_and_changes_a_table(driver.as_ref(), Some("castor_design".into()), types).await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() {
+    let driver = driver(&require_pg!()).await;
+    let mut cursor = driver.execute(
+        "DROP SCHEMA IF EXISTS castor_code CASCADE; CREATE SCHEMA castor_code".into(),
+        QueryOptions::new(10),
+    );
+    while cursor.next_page().await.expect("schema").is_some() {}
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function castor_code.Add One(a integer)",
+                "CREATE FUNCTION castor_code.\"Add One\"(a int) RETURNS int LANGUAGE plpgsql
+                 AS $$ BEGIN a := a; RETURN a + 1; END $$",
+                "DROP FUNCTION castor_code.\"Add One\"(int)",
+            ),
+            (
+                "procedure castor_code.tidy(IN note text)",
+                "CREATE PROCEDURE castor_code.tidy(note text) LANGUAGE sql AS 'SELECT 1; SELECT note'",
+                "DROP PROCEDURE castor_code.tidy(text)",
+            ),
+        ],
+    )
+    .await
+    .expect("routines");
 }
