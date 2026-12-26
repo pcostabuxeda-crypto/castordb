@@ -19,6 +19,7 @@ pub mod plan;
 pub mod query;
 pub mod sample;
 pub mod schema;
+pub mod search;
 pub mod sql;
 pub mod structure;
 pub mod transaction;

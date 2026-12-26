@@ -202,6 +202,14 @@ impl Palette {
                 Message::Diagram(crate::diagram::Action::Open),
             );
         }
+        if connected {
+            command(
+                "Find a value in every table",
+                Icon::Search,
+                "Explorer",
+                Message::ValueSearch(crate::value_search::Action::Open),
+            );
+        }
         if matches!(app.connection, ConnectionState::Connected { kind, .. } if crate::activity::available(kind))
         {
             command(

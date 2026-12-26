@@ -713,4 +713,24 @@ pub async fn rows_match_another_engine(
     let mut changed: Vec<_> = report.differences.iter().map(|d| d.changed.clone()).collect();
     changed.sort();
     assert_eq!(changed, [vec![], vec![], vec![1], vec![3]], "{report:#?}");
+
+    // The same tables have most types, so look for values in them too.
+    for side in &sides {
+        for (text, expected) in [
+            ("o'nEIL", vec![(1, 1)]),
+            ("a000000-0000", vec![(6, 5)]),
+            ("%", vec![]),
+        ] {
+            let found = castordb_core::search::count(
+                side.engine.clone(),
+                side.kind,
+                side.table.clone(),
+                side.columns.clone(),
+                text.into(),
+            )
+            .await
+            .expect("search");
+            assert_eq!(found, expected, "{:?} {text}", side.kind);
+        }
+    }
 }

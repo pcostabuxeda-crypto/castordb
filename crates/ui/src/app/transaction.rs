@@ -92,6 +92,7 @@ impl App {
                     .tabs
                     .iter()
                     .any(|tab| tab.is_busy() || tab.exporting.is_some())
+                    || self.value_search.running()
                 {
                     self.notice = Some("Wait for queries and exports to finish or cancel them first.".into());
                     return;

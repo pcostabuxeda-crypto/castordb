@@ -55,6 +55,7 @@ use crate::query_tab::{ExportChoice, QueryTab};
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 use crate::structure;
+use crate::value_search;
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
@@ -68,6 +69,7 @@ pub enum Message {
     Diagram(diagram::Action),
     Structure(structure::Action),
     Activity(activity::Action),
+    ValueSearch(value_search::Action),
     Transaction(transaction::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
@@ -221,6 +223,7 @@ pub struct App {
     diagram: Option<Diagram>,
     structure: Option<structure::View>,
     activity: Option<activity::View>,
+    value_search: value_search::View,
     files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
@@ -382,6 +385,7 @@ impl App {
             diagram: None,
             structure: None,
             activity: None,
+            value_search: Default::default(),
             files: Default::default(),
             editing: None,
             pending_edit: None,
@@ -667,6 +671,27 @@ impl App {
                 _ => return Task::none(),
             }
         }
+        if self.value_search.open {
+            match message {
+                Message::ValueSearch(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                Message::Cancel => return self.value_search_action(value_search::Action::Close),
+                Message::CloseWindow(id) => {
+                    self.value_search.stop();
+                    self.value_search.open = false;
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                _ => return Task::none(),
+            }
+        }
         // Editing owns the active preview. Global shortcuts cannot run a
         // hidden editor, change tabs or replace the connection underneath it.
         if let Some(editing) = &self.editing {
@@ -738,6 +763,7 @@ impl App {
                 }
                 Task::none()
             }
+            Message::ValueSearch(action) => self.value_search_action(action),
             Message::Activity(action) => {
                 self.activity_action(action);
                 Task::none()
@@ -1627,6 +1653,65 @@ impl App {
         }
     }
 
+    fn engine_and_kind(&self) -> Option<(EngineHandle, castordb_core::DriverKind)> {
+        match (&self.engine, &self.connection) {
+            (Some(engine), ConnectionState::Connected { kind, .. }) => Some((engine.clone(), *kind)),
+            _ => None,
+        }
+    }
+
+    fn value_search_action(&mut self, action: value_search::Action) -> Task<Message> {
+        use value_search::Action;
+        let Some((engine, kind)) = self.engine_and_kind() else {
+            return Task::none();
+        };
+        match action {
+            Action::Open => {
+                if self.import.is_some() || self.blocked_by_transaction() {
+                    return Task::none();
+                }
+                self.pending_edit = None;
+                self.value_search.open = true;
+                iced::widget::operation::focus(value_search::INPUT)
+            }
+            Action::Close => {
+                self.value_search.stop();
+                self.value_search.open = false;
+                self.tab().grid.restore_scroll()
+            }
+            Action::Edit(text) => {
+                self.value_search.edit(text);
+                Task::none()
+            }
+            Action::Start => {
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                if self.value_search.text().is_some() && self.send(Request::LoadSchema { id }) {
+                    self.value_search.start(id);
+                }
+                Task::none()
+            }
+            Action::Stop => {
+                self.value_search.stop();
+                Task::none()
+            }
+            Action::Counted(id, table, counts) => self.value_search.counted(id, table, counts, engine, kind),
+            Action::Show(table, column) => {
+                let Some(found) = self.value_search.target(table, column) else {
+                    return Task::none();
+                };
+                self.value_search.open = false;
+                let view = Browse {
+                    column: Some(found.column),
+                    value: found.text,
+                    ..Browse::default()
+                };
+                self.home = false;
+                self.open_filtered(found.table, found.columns, view)
+            }
+        }
+    }
+
     fn on_engine_event(&mut self, event: Event) -> Task<Message> {
         if matches!(
             event,
@@ -1636,6 +1721,7 @@ impl App {
             self.diagram = None;
             self.structure = None;
             self.activity = None;
+            self.value_search = Default::default();
             self.transaction = None;
             self.leaving = None;
             self.keys = Keys::default();
@@ -1655,6 +1741,12 @@ impl App {
                 }
             }
             Event::SchemaLoaded { id, result } => {
+                if let Some((engine, kind)) = self.engine_and_kind() {
+                    let task = self.value_search.loaded(id, result.clone(), engine, kind);
+                    if self.value_search.waits_for(id) {
+                        return task;
+                    }
+                }
                 let requested = matches!(self.keys, Keys::Loading(request) if request == id);
                 if requested || self.diagram.as_ref().is_some_and(|d| d.id == id) {
                     match &result {
@@ -1963,14 +2055,19 @@ impl App {
 
     /// Opens the table a foreign key points to in a new tab, showing only that row.
     fn open_reference(&mut self, reference: Reference) -> Task<Message> {
-        let ConnectionState::Connected { kind, .. } = self.connection else {
-            return Task::none();
-        };
         let view = Browse {
             key: reference.key,
             ..Browse::default()
         };
-        let sql = match view.sql(&reference.table, kind, &[]) {
+        self.open_filtered(reference.table, Vec::new(), view)
+    }
+
+    /// Opens a table in a new tab with a filter.
+    fn open_filtered(&mut self, table: TableRef, columns: Vec<ColumnMeta>, view: Browse) -> Task<Message> {
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            return Task::none();
+        };
+        let sql = match view.sql(&table, kind, &columns) {
             Ok(sql) => sql,
             Err(error) => {
                 self.notice = Some(error.into());
@@ -1983,9 +2080,9 @@ impl App {
             open: true,
             draft: view.clone(),
             active: view,
-            ..Filters::default()
+            columns: columns.into(),
         };
-        self.show_preview(self.tabs.len() - 1, reference.table, sql, filters)
+        self.show_preview(self.tabs.len() - 1, table, sql, filters)
     }
 
     fn show_preview(
@@ -3003,6 +3100,9 @@ impl App {
         }
         if let Some(activity) = &self.activity {
             return activity.view();
+        }
+        if self.value_search.open {
+            return self.value_search.view();
         }
         if let Some(editing) = &self.editing {
             return editing.view(&self.tab().grid);

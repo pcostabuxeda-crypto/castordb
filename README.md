@@ -165,6 +165,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
+- **[Find a value](#find-a-value)**. In the next release, look for an email or a code in every table and
+  column at once.
 - **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
   triggers and SQL definition.
 - **[Compare rows](#compare-rows)**. Find the rows that are missing, extra or
@@ -436,6 +438,19 @@ leaves out comments, permissions and options such as storage parameters, so use 
 tools for backups. Unique keys are listed with the keys. The other indexes have their own section.
 
 ![The keys, indexes and SQL definition of order_items in the sample database](docs/assets/workspace-structure.png)
+
+### Find a value
+
+In the next release, click **Find a value** in the explorer to see which tables and columns have a text, such as
+an email or an order code. CastorDB counts the matching rows of each column. Click
+a column to open those rows in a new tab, and **Find a value** again to go back to the results.
+
+The search ignores case and also finds the text inside longer values, numbers and dates, written as
+the server writes them. It skips views and binary columns. It reads every table whole, one at a time,
+so it takes a while in a big database: **Stop** or **Esc** cancels it and keeps what it found. Tables that
+you cannot read are listed with their error. End an open transaction first.
+
+![The tables and columns of the sample database that have a text](docs/assets/workspace-value-search.png)
 
 ### Active queries
 

@@ -1915,3 +1915,95 @@ SELECT id, name, email FROM customers ORDER BY id DESC;",
     app.notice = None;
     capture(&app, &mut renderer, "transaction")
 }
+
+/// Looks for `text` in the sample database, as the runtime would.
+async fn value_search(app: &mut App, temp: &std::path::Path, text: &str) -> Result<()> {
+    use crate::value_search::Action;
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle.clone()));
+    receive(app, &mut events).await?; // SamplePrepared
+    receive(app, &mut events).await?; // Connected
+    let _ = app.update(Message::ValueSearch(Action::Open));
+    let _ = app.update(Message::ValueSearch(Action::Edit(text.into())));
+    let _ = app.update(Message::ValueSearch(Action::Start));
+    let (id, schema) = loop {
+        let event = events.recv().await.ok_or("Sample engine closed")?;
+        let found = match &event {
+            Event::SchemaLoaded { id, result } if app.value_search.waits_for(*id) => {
+                Some((*id, Arc::clone(result.as_ref().map_err(Clone::clone)?)))
+            }
+            _ => None,
+        };
+        let _ = app.update(Message::Engine(event));
+        if let Some(found) = found {
+            break found;
+        }
+    };
+    for (index, entity) in schema.tables.iter().enumerate() {
+        assert!(app.value_search.running());
+        let counts = castordb_core::search::count(
+            handle.clone(),
+            castordb_core::DriverKind::Sqlite,
+            entity.table.clone(),
+            entity.columns.clone(),
+            text.into(),
+        );
+        let counts = counts.await.map_err(|error| error.to_string());
+        let _ = app.update(Message::ValueSearch(Action::Counted(id, index, counts)));
+    }
+    assert!(!app.value_search.running());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_found_value_opens_its_rows_and_keeps_the_search() -> Result<()> {
+    use crate::value_search::Action;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    value_search(&mut app, temp.path(), "CUSTOMER42@example.com").await?;
+    // Late counts and an unknown column change nothing.
+    let _ = app.update(Message::ValueSearch(Action::Counted(0, 0, Ok(vec![(0, 9)]))));
+    let _ = app.update(Message::ValueSearch(Action::Show(99, 0)));
+    assert!(app.value_search.open);
+    let schema = app.value_search.schema().ok_or("schema")?;
+    let table = schema
+        .tables
+        .iter()
+        .position(|entity| entity.table.name == "customers")
+        .ok_or("customers")?;
+    let column = schema.tables[table]
+        .columns
+        .iter()
+        .position(|column| column.name == "email")
+        .ok_or("email")?;
+    let _ = app.update(Message::ValueSearch(Action::Show(table, column)));
+    assert!(!app.value_search.open);
+    assert_eq!(app.tab().title, "customers");
+    let sql = app.tab().editor.text();
+    assert!(
+        sql.contains("\"email\"") && sql.contains("'CUSTOMER42@example.com'"),
+        "{sql}"
+    );
+    // The results are still there to look at the next one.
+    let _ = app.update(Message::ValueSearch(Action::Open));
+    assert!(app.value_search.target(table, column).is_some());
+    let _ = app.update(Message::Cancel);
+    assert!(!app.value_search.open);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_value_search() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    value_search(&mut app, temp.path(), "99").await?;
+    app.notice = None;
+    capture(&app, &mut renderer, "value-search")
+}
