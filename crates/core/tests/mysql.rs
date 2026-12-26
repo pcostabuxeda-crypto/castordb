@@ -22,6 +22,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/transaction.rs"]
+mod transaction;
 
 fn mysql_url() -> Option<String> {
     std::env::var("CASTORDB_MYSQL_URL")
@@ -497,4 +499,11 @@ async fn rows_match_another_engine() {
         "DOUBLE",
     ];
     common::rows_match_another_engine(ConnectionConfig::MySql(config), None, types, "").await;
+}
+
+#[tokio::test]
+async fn transactions() {
+    let url = require_mysql!();
+    fixture(&url, "castor_tx").await.close().await;
+    transaction::exercise(ConnectionConfig::MySql(config(&url, "castor_tx"))).await;
 }

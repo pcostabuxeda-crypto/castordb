@@ -211,6 +211,29 @@ impl Palette {
                 Message::Activity(crate::activity::Action::Open),
             );
         }
+        use super::transaction::Action as Transaction;
+        if app.can_begin() {
+            command(
+                "Begin transaction",
+                Icon::Commit,
+                "Commit by hand",
+                Message::Transaction(Transaction::Begin),
+            );
+        }
+        if app.in_transaction() {
+            command(
+                "Commit transaction",
+                Icon::Commit,
+                "Save changes",
+                Message::Transaction(Transaction::Commit),
+            );
+            command(
+                "Roll back transaction",
+                Icon::Commit,
+                "Undo changes",
+                Message::Transaction(Transaction::RollBack),
+            );
+        }
         let tab = app.tab();
         if !app.home {
             if tab.chart.is_some() {

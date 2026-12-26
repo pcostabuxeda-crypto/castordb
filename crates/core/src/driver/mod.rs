@@ -33,6 +33,7 @@ use crate::config::{ConnectionConfig, DriverKind};
 use crate::error::DbError;
 use crate::import::ImportBatch;
 use crate::query::{QueryCursor, QueryOptions};
+use crate::transaction::Session;
 use crate::types::{ColumnInfo, TableInfo, TableRef};
 
 /// Operations every database engine must provide.
@@ -90,6 +91,14 @@ pub trait DatabaseDriver: Send + Sync + 'static {
     async fn stop_query(&self, _id: &str) -> Result<(), DbError> {
         Err(DbError::InvalidConfig(
             "Active queries are unavailable for this driver.".into(),
+        ))
+    }
+
+    /// Opens a transaction on a connection of its own, which never returns to
+    /// the pool. See [`crate::transaction`].
+    async fn begin(&self) -> Result<Box<dyn Session>, DbError> {
+        Err(DbError::InvalidConfig(
+            "Transactions are unavailable for this driver.".into(),
         ))
     }
 

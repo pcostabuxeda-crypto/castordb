@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/transaction.rs"]
+mod transaction;
 
 use castordb_core::{
     connect, driver::connect_with_access, import::ImportBatch, ConnectionConfig, DatabaseDriver, DbError,
@@ -339,4 +341,9 @@ async fn insert_export_rebuilds_the_table() -> Result<(), DbError> {
     )
     .await;
     Ok(())
+}
+
+#[tokio::test]
+async fn transactions() {
+    transaction::exercise(config(":memory:")).await;
 }

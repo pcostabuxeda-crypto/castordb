@@ -274,11 +274,13 @@ pub enum Icon {
     Shrink,
     Star,
     Format,
+    Commit,
 }
 
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Self::Commit => "M2 12H8M16 12H22M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0",
             Self::Columns => "M4 4H20V20H4ZM9 4V20M15 4V20",
             Self::Diagram => "M3 3H10V9H3ZM14 15H21V21H14ZM6 9V18H14M14 3H21V9H14ZM17 9V15",
             Self::Function => "M4 9H13M4 20Q8 21 9 14L10 7Q11 2 15 4M14 13L20 20M20 13L14 20",

@@ -413,7 +413,7 @@ impl ResultGrid {
         self.loading = false;
     }
 
-    /// Called when the query cursor was fully consumed elsewhere (CSV export).
+    /// Called when the query cursor was closed or consumed elsewhere (CSV export).
     pub fn mark_complete(&mut self) {
         self.has_more = false;
         self.loading = false;

@@ -24,6 +24,7 @@ use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
 use crate::structure::{self, Item, Structure};
+use crate::transaction::{self, Session, State, SAVEPOINT};
 use crate::types::{quote_identifier, ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
@@ -35,6 +36,7 @@ const APPLICATION_NAME: &str = "castordb";
 const CODEC: RowCodec<Postgres> = RowCodec {
     decode_row,
     rows_affected,
+    describe: true,
 };
 
 /// Driver for PostgreSQL servers.
@@ -445,6 +447,22 @@ impl DatabaseDriver for PostgresDriver {
         Ok(out)
     }
 
+    async fn begin(&self) -> Result<Box<dyn Session>, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        let mut conn = self.pool.acquire().await?.detach();
+        let backend_pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut conn)
+            .await?;
+        sqlx::raw_sql("BEGIN").execute(&mut conn).await?;
+        Ok(Box::new(Open {
+            conn,
+            backend_pid,
+            pool: self.pool.clone(),
+        }))
+    }
+
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
         if self.read_only {
             return Err(DbError::ReadOnly);
@@ -541,6 +559,74 @@ async fn copy_all(
     }
 }
 
+/// The connection of an open transaction.
+struct Open {
+    conn: PgConnection,
+    backend_pid: i32,
+    /// To cancel from another connection.
+    pool: PgPool,
+}
+
+impl Open {
+    async fn command(&mut self, sql: String) -> Result<(), DbError> {
+        // Only fixed commands reach this.
+        sqlx::raw_sql(AssertSqlSafe(sql)).execute(&mut self.conn).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Session for Open {
+    async fn run(
+        &mut self,
+        sql: &str,
+        page_size: usize,
+        pages: &PageSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        self.command(format!("SAVEPOINT {SAVEPOINT}")).await?;
+        let codec = RowCodec {
+            // A script cannot be prepared, and here that error aborts the transaction.
+            describe: crate::sql::read_only_statement(DriverKind::Postgres, sql).is_ok(),
+            ..CODEC
+        };
+        let never = CancellationToken::new();
+        transaction::interruptible(
+            query::run_query::<Postgres>(&mut self.conn, sql, page_size, pages, &never, &codec),
+            cancel,
+            cancel_backend(&self.pool, self.backend_pid),
+        )
+        .await
+    }
+
+    async fn settle(&mut self, keep: bool) -> State {
+        let undo = if keep {
+            String::new()
+        } else {
+            format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}; ")
+        };
+        // Without a transaction there is no savepoint either.
+        match self.command(format!("{undo}RELEASE SAVEPOINT {SAVEPOINT}")).await {
+            Ok(()) => State::Open,
+            Err(_) => State::Over,
+        }
+    }
+
+    async fn end(&mut self, commit: bool) -> Result<(), DbError> {
+        self.command(if commit { "COMMIT" } else { "ROLLBACK" }.into())
+            .await
+    }
+}
+
+/// Asks the server to abort the statement, from another pooled connection.
+/// Best effort: if this fails the statement simply runs to completion.
+async fn cancel_backend(pool: &PgPool, backend_pid: i32) {
+    let _ = sqlx::query("SELECT pg_cancel_backend($1)")
+        .bind(backend_pid)
+        .execute(pool)
+        .await;
+}
+
 async fn run(
     pool: &PgPool,
     sql: &str,
@@ -581,13 +667,8 @@ async fn run(
     };
 
     if result.as_ref().is_err_and(DbError::is_cancelled) {
-        // Dropping the stream only stops reading on our side: ask the server
-        // to abort the statement too, from another pooled connection.
-        // Best effort: if this fails the statement simply runs to completion.
-        let _ = sqlx::query("SELECT pg_cancel_backend($1)")
-            .bind(backend_pid)
-            .execute(pool)
-            .await;
+        // Dropping the stream only stops reading on our side.
+        cancel_backend(pool, backend_pid).await;
     }
     result
 }

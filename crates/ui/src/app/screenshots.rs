@@ -1885,3 +1885,33 @@ async fn render_active_queries() -> Result<()> {
         .ok_or("Missing headless renderer")?;
     capture(&active_queries(false)?, &mut renderer, "active-queries")
 }
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_transaction() -> Result<()> {
+    use super::transaction::Action;
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    let _ = app.update(Message::Transaction(Action::Begin));
+    receive(&mut app, &mut events).await?; // Transaction
+    for sql in [
+        "INSERT INTO customers (name, email, country, signup_date) VALUES ('Ada', 'ada@example.com', 'ES', '2026-12-26')",
+        "-- Look at the change before saving it
+SELECT id, name, email FROM customers ORDER BY id DESC;",
+    ] {
+        query(&mut app, sql);
+        receive(&mut app, &mut events).await?;
+    }
+    app.notice = None;
+    capture(&app, &mut renderer, "transaction")
+}

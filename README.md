@@ -142,8 +142,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   Use absolute paths for files outside the working directory. Only run trusted SQL and open
   trusted files. [DuckDB can access local files](https://duckdb.org/docs/current/operations_manual/securing_duckdb/overview).
   The engine includes Parquet and JSON support and disables automatic extension downloads.
-  In-memory tables disappear on disconnect. Run statements that share temporary tables
-  or a transaction in one script, as each submission gets its own connection.
+  In-memory tables disappear on disconnect. Run statements that share temporary tables in one
+  script or [in a transaction](#transactions), as each submission gets its own connection.
 - **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
@@ -173,6 +173,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   a single statement or a script. The status bar shows elapsed time and row counts.
   Cancelling stops the row stream and requests server-side cancellation on
   PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle and libSQL.
+- **[Transactions](#transactions)**. In the next release, run changes, look at the result and then commit them or
+  roll them back.
 - **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
   cells. A tinted background and italics distinguish `NULL` from text.
 - **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
@@ -458,6 +460,32 @@ What you see depends on your user:
 | Oracle | the `SELECT_CATALOG_ROLE` role; without it you see an error. Stopping needs `ALTER SYSTEM` and Oracle 18c or later |
 
 ![Four active queries on a PostgreSQL server, two of them blocked](docs/assets/workspace-active-queries.png)
+
+### Transactions
+
+By default every run is saved at once. In the next release, to decide later, click **Begin transaction**
+in the tab bar or find it in the command palette. From then on, every tab of that connection runs in the same
+transaction: you see your changes and other users do not. **Commit** saves them and **Roll back** undoes
+them. Disconnecting, or closing the workspace or the window, asks for one of the two first. If the
+connection is lost, the server rolls back.
+
+If a run fails or you cancel it, only that run is undone. Some engines behave differently, and a bar above
+the editor says so when it happens:
+
+| Engine | Difference |
+|---|---|
+| DuckDB | Any error, or cancelling a run that may write, ends the transaction and undoes all of it |
+| MySQL, MariaDB and Oracle | `CREATE`, `ALTER`, `DROP` and other definitions commit what came before |
+| SQL Server | Some errors, such as a deadlock, end the whole transaction |
+| SQLite | Beginning closes the results that are still loading rows |
+| ClickHouse, Turso and libSQL | Not available |
+
+A transaction runs one query at a time, so a new run closes the previous result: the rows already loaded stay,
+but to see more you run it again. Grid edits and CSV imports have their own transaction
+and wait until you end yours. Read-only connections have nothing to commit. An open transaction
+can block other users, so do not leave one waiting.
+
+![A new customer inside an open transaction, with Commit and Roll back](docs/assets/workspace-transaction.png)
 
 ### Follow a foreign key
 

@@ -16,6 +16,8 @@ use tokio::sync::Mutex;
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/transaction.rs"]
+mod transaction;
 
 #[tokio::test]
 async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
@@ -747,5 +749,14 @@ async fn insert_export_rebuilds_the_table() {
            FROM (WITH RECURSIVE r(n) AS (SELECT 5 UNION ALL SELECT n + 1 FROM r WHERE n < 1200) SELECT n FROM r);",
         copy,
     )
+    .await;
+}
+
+#[tokio::test]
+async fn transactions() {
+    let fx = fixture().await;
+    transaction::exercise(ConnectionConfig::Sqlite {
+        path: fx.path.clone(),
+    })
     .await;
 }

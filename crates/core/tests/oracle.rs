@@ -23,6 +23,8 @@ const ROWS: i64 = 1234;
 const PASSWORD: &str = "Castor_db1";
 
 mod common;
+#[path = "common/transaction.rs"]
+mod transaction;
 
 fn oracle_url() -> Option<String> {
     std::env::var("CASTORDB_ORACLE_URL")
@@ -787,5 +789,13 @@ async fn rows_match_another_engine() -> Result<(), DbError> {
         "BINARY_DOUBLE",
     ];
     common::rows_match_another_engine(user(&url, "CASTOR_DIFF"), Some("CASTOR_DIFF"), types, "").await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn transactions() -> Result<(), DbError> {
+    let url = require_oracle!();
+    schema(&url, "CASTOR_TX").await?;
+    transaction::exercise(user(&url, "CASTOR_TX")).await;
     Ok(())
 }

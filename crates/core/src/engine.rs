@@ -21,6 +21,7 @@ use crate::export::{self, Output};
 use crate::import::{self, ImportPlan, ImportProgress};
 use crate::query::{QueryCursor, QueryOptions};
 use crate::sample;
+use crate::transaction::{Status, Transaction};
 use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableRef};
 
 /// Identifier chosen by the front-end for each query it runs. Events of stale
@@ -80,6 +81,11 @@ pub enum Request {
         id: QueryId,
         sql: String,
     },
+    /// Opens a transaction: from now on, [`Request::Execute`] runs in it, one
+    /// query at a time. See [`crate::transaction`] and [`Event::Transaction`].
+    Begin,
+    Commit,
+    Rollback,
     /// Asks for the next page of query `id`.
     FetchMore {
         id: QueryId,
@@ -180,6 +186,7 @@ pub enum Event {
     QueryCancelled {
         id: QueryId,
     },
+    Transaction(Status),
     /// Rows of export `id` written so far.
     ExportProgress {
         id: QueryId,
@@ -249,12 +256,15 @@ pub fn spawn(page_size: usize) -> (EngineHandle, mpsc::UnboundedReceiver<Event>)
         driver: None,
         generation: 0,
         active: HashMap::new(),
+        transaction: None,
         imports: HashMap::new(),
         exports: HashMap::new(),
     };
     tokio::spawn(engine.run(request_rx));
     (EngineHandle { requests: request_tx }, event_rx)
 }
+
+const OPEN_TRANSACTION: &str = "Commit or roll back the open transaction first.";
 
 /// Rows per page of [`Request::Stream`].
 const STREAM_ROWS: usize = 1_000;
@@ -282,6 +292,10 @@ enum Internal {
     ExportDone {
         id: QueryId,
     },
+    Transaction {
+        generation: u64,
+        status: Status,
+    },
 }
 
 type InternalSender = mpsc::UnboundedSender<Internal>;
@@ -290,10 +304,13 @@ struct Engine {
     events: mpsc::UnboundedSender<Event>,
     page_size: usize,
     driver: Option<Arc<dyn DatabaseDriver>>,
-    /// Bumped on every connect/disconnect so late connection results are dropped.
+    /// Bumped on every connect, disconnect and new transaction, so that late
+    /// results of the previous one are dropped.
     generation: u64,
     /// Open queries, kept so that pages can be fetched on demand.
     active: HashMap<QueryId, ActiveQuery>,
+    /// The open transaction, and the number that tells it from earlier ones.
+    transaction: Option<(u64, Arc<Transaction>)>,
     /// Running imports, to cancel them.
     imports: HashMap<QueryId, CancellationToken>,
     /// Running exports, to cancel them.
@@ -313,6 +330,7 @@ impl Engine {
             }
         }
         self.cancel_all();
+        self.transaction = None;
         if let Some(driver) = self.driver.take() {
             driver.close().await;
         }
@@ -422,6 +440,29 @@ impl Engine {
                         result: result.map_err(|error| error.to_string()),
                     });
                 });
+            }
+            Request::ApplyEdits { id, .. } if self.transaction.is_some() => {
+                self.emit(Event::EditsApplied {
+                    id,
+                    result: Err(OPEN_TRANSACTION.into()),
+                });
+            }
+            Request::Import { id, .. } if self.transaction.is_some() => {
+                self.emit(Event::ImportFailed {
+                    id,
+                    error: OPEN_TRANSACTION.into(),
+                });
+            }
+            Request::Begin => self.begin(internal.clone()),
+            Request::Commit => {
+                if let Some((_, transaction)) = self.transaction.clone() {
+                    tokio::spawn(async move { transaction.commit().await });
+                }
+            }
+            Request::Rollback => {
+                if let Some((_, transaction)) = self.transaction.clone() {
+                    tokio::spawn(async move { transaction.rollback().await });
+                }
             }
             Request::ApplyEdits { id, plan } => {
                 // Release the preview's read lock before writing to SQLite.
@@ -560,6 +601,18 @@ impl Engine {
             Internal::ExportDone { id } => {
                 self.exports.remove(&id);
             }
+            Internal::Transaction { generation, status } => {
+                if self
+                    .transaction
+                    .as_ref()
+                    .is_some_and(|(current, _)| *current == generation)
+                {
+                    if status.is_closed() {
+                        self.transaction = None;
+                    }
+                    self.emit(Event::Transaction(status));
+                }
+            }
             Internal::QueryFinished { id } => {
                 // Finished: nothing left to cancel, just free the cursor.
                 self.active.remove(&id);
@@ -612,6 +665,8 @@ impl Engine {
     fn drop_connection(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.cancel_all();
+        // Dropping it rolls back.
+        self.transaction = None;
         if let Some(driver) = self.driver.take() {
             tokio::spawn(async move { driver.close().await });
         }
@@ -670,9 +725,42 @@ impl Engine {
             page_size: self.page_size,
             cancel: cancel.clone(),
         };
-        let cursor = Arc::new(Mutex::new(driver.execute(sql, options)));
+        let cursor = match &self.transaction {
+            Some((_, transaction)) => transaction.execute(sql, options),
+            None => driver.execute(sql, options),
+        };
+        let cursor = Arc::new(Mutex::new(cursor));
         tokio::spawn(fetch_page(id, Arc::clone(&cursor), self.events.clone(), internal));
         self.active.insert(id, ActiveQuery { cursor, cancel });
+    }
+
+    fn begin(&mut self, internal: InternalSender) {
+        if self.transaction.is_some() {
+            return;
+        }
+        let Some(driver) = self.driver.clone() else {
+            return self.emit(Event::Transaction(Status::Failed(
+                DbError::NotConnected.to_string(),
+            )));
+        };
+        if !self.imports.is_empty() {
+            return self.emit(Event::Transaction(Status::Failed(
+                "Wait for the import to finish first.".into(),
+            )));
+        }
+        if driver.kind() == DriverKind::Sqlite {
+            // An open result keeps a read lock, and the commit would wait for it.
+            for (id, active) in self.active.drain() {
+                active.cancel.cancel();
+                let _ = self.events.send(Event::QueryCancelled { id });
+            }
+        }
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        let report = move |status| {
+            let _ = internal.send(Internal::Transaction { generation, status });
+        };
+        self.transaction = Some((generation, Arc::new(Transaction::begin(driver, report))));
     }
 
     fn import(&mut self, id: QueryId, plan: ImportPlan, internal: InternalSender) {
