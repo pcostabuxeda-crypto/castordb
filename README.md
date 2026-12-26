@@ -171,6 +171,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   keys and indexes, and see the SQL before it runs.
 - **[Back up to a SQL file](#back-up-to-a-sql-file)**. In the next release, save the tables you choose, with their
   rows, in one file that creates them again.
+- **[Functions and procedures](#functions-and-procedures)**. In the next release, see the ones in your
+  database and open their code to change it.
 - **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
   triggers and SQL definition.
 - **[Compare rows](#compare-rows)**. Find the rows that are missing, extra or
@@ -449,6 +451,26 @@ leaves out comments, permissions and options such as storage parameters, so use 
 tools for backups. Unique keys are listed with the keys. The other indexes have their own section.
 
 ![The keys, indexes and SQL definition of order_items in the sample database](docs/assets/workspace-structure.png)
+
+### Functions and procedures
+
+This will be part of the next release. Open **Functions and procedures** in the explorer to list the
+ones in your database. The filter above the list finds them by name. Click one to open its code in a new
+query tab, change it and click **Run**. Nothing changes on the server until then.
+
+| Engine | What the list has |
+| --- | --- |
+| PostgreSQL | Functions and procedures, without aggregates or those of extensions |
+| MySQL and MariaDB | Functions and procedures of the current database |
+| SQL Server | Functions and procedures written in T-SQL |
+| Oracle | Functions, procedures and packages, with the body of a package apart |
+| ClickHouse | Functions created with SQL |
+| DuckDB | Macros. Their code does not show the default values of parameters, so add them again before you run it |
+
+SQLite and libSQL cannot store functions. For SQL Server, change `CREATE` to `ALTER` or
+`CREATE OR ALTER` before you run the code of one that exists. For ClickHouse, change it to
+`CREATE OR REPLACE`. MySQL has no way to replace one, so drop it first.
+If the server does not show the code, it is encrypted or your user needs another permission.
 
 ### Find a value
 

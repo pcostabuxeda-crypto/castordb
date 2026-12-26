@@ -15,6 +15,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   type choice and single transaction as CSV. **Import CSV** is now **Import file**.
 - The core API adds `import::Format`, `import::Options` and `import::local_literal`, and renames
   `import_csv` to `import_file` and `CsvPreview` to `Preview`.
+- **Functions and procedures** in the explorer lists the ones in the database and opens their code
+  in a query tab. It works on PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse and DuckDB.
+- The core API adds the `routines` module, `Request::ListRoutines`, `Request::LoadRoutine`,
+  `Event::RoutinesListed` and `Event::RoutineLoaded`.
 - Transactions for SQLite, DuckDB, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle. Click
   **Begin transaction**, run your changes, look at the result and then **Commit** or **Roll back**.
   A run that fails undoes only itself where the engine allows it. Disconnecting or closing
@@ -38,6 +42,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Run** takes the whole of a SQL Server procedure, function or trigger, and of a MySQL one between
+  `DELIMITER` lines, instead of stopping at its first `;`.
 - A script that fails after its own `BEGIN` no longer leaves the transaction open, which could
   lock a SQLite file or make later PostgreSQL queries fail.
 - The window closes even if the session recovery copy cannot be saved, unless there are

@@ -22,6 +22,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
 #[path = "common/transaction.rs"]
 mod transaction;
 
@@ -675,4 +677,26 @@ async fn a_design_creates_and_changes_a_table() {
         ["NVARCHAR(20)", "BIGINT", "nvarchar(50)"],
     )
     .await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() {
+    let driver = fixture(&require_mssql!(), "castor_routines").await;
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function dbo.add one",
+                "CREATE FUNCTION dbo.[add one](@a int) RETURNS int AS BEGIN SET @a = @a + 1; RETURN @a; END",
+                "DROP FUNCTION dbo.[add one]",
+            ),
+            (
+                "procedure dbo.tidy",
+                "-- Tidies up; nothing else.\nCREATE PROCEDURE dbo.tidy AS SELECT 1; SELECT 2",
+                "DROP PROCEDURE dbo.tidy",
+            ),
+        ],
+    )
+    .await
+    .expect("routines");
 }
