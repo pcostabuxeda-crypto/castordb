@@ -384,3 +384,15 @@ async fn a_failed_script_leaves_no_transaction() -> Result<(), DbError> {
     common::a_failed_script_leaves_no_transaction(db.as_ref(), "BEGIN", "people").await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    common::a_design_creates_and_changes_a_table(
+        db.as_ref(),
+        Some("main".into()),
+        ["VARCHAR", "BIGINT", "BLOB"],
+    )
+    .await;
+    Ok(())
+}

@@ -663,3 +663,14 @@ async fn a_failed_script_leaves_no_transaction() {
     let driver = fixture(&require_mssql!(), "castor_failed").await;
     common::a_failed_script_leaves_no_transaction(driver.as_ref(), "BEGIN TRANSACTION", "people").await;
 }
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() {
+    let driver = fixture(&require_mssql!(), "castor_design").await;
+    common::a_design_creates_and_changes_a_table(
+        driver.as_ref(),
+        Some("dbo".into()),
+        ["NVARCHAR(20)", "BIGINT", "nvarchar(50)"],
+    )
+    .await;
+}

@@ -15,10 +15,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   asks first.
 - **Find a value** looks for a text in every table and column of a database, counts the rows
   that have it and opens them with one click.
+- Create and modify tables with a form for columns, types, keys and indexes that always shows
+  the SQL before it runs.
 - **Back up** saves the tables and views you choose, with their rows, in one SQL file that
   creates them again on the same engine.
 - Scripts for MySQL can have `DELIMITER` lines, as in files made by `mysqldump`.
 - The core API adds the `search` module.
+- The core API adds the `design` module.
 - The core API adds the `backup` module, `Request::Backup`, `Event::Backup` and `Structure::parts`.
 - The core API adds the `transaction` module, `DatabaseDriver::begin`, `Request::Begin`,
   `Request::Commit`, `Request::Rollback` and `Event::Transaction`.

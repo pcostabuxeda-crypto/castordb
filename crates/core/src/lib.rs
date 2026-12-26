@@ -6,6 +6,7 @@ pub mod activity;
 pub mod backup;
 pub mod browse;
 pub mod config;
+pub mod design;
 pub mod diff;
 pub mod driver;
 pub mod edits;

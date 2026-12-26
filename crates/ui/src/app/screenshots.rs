@@ -2087,3 +2087,145 @@ async fn render_backup() -> Result<()> {
     app.backup.update(7, Status::Running(progress));
     capture(&app, &mut renderer, "backup")
 }
+
+/// Opens the sample database, ready to change its tables.
+async fn sample(
+    app: &mut App,
+    temp: &std::path::Path,
+) -> Result<tokio::sync::mpsc::UnboundedReceiver<Event>> {
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(app, &mut events).await?; // SamplePrepared
+    receive(app, &mut events).await?; // Connected
+    Ok(events)
+}
+
+/// Runs what the form says, as its button does, and waits for the tables.
+async fn run_design(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Result<()> {
+    use crate::designer::Action;
+    let engine = app.engine.clone().ok_or("engine")?;
+    let script = app.designer.as_ref().and_then(|view| view.design());
+    let script = script.ok_or("design")?.script()?;
+    let _ = app.update(Message::Designer(Action::Run));
+    assert!(app.designer.as_ref().is_some_and(|view| view.running()));
+    let result = castordb_core::design::run(engine, script).await;
+    let result = result.map_err(|error| error.to_string());
+    let _ = app.update(Message::Designer(Action::Done(result)));
+    // The sample opens a query of its own, which can still be sending.
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(30), events.recv()).await?;
+        let event = event.ok_or("Sample engine closed")?;
+        let tables = matches!(event, Event::Tables(_));
+        let _ = app.update(Message::Engine(event));
+        if tables {
+            return Ok(());
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_form_creates_a_table_and_changes_it() -> Result<()> {
+    use crate::designer::{Action, Edit};
+    let edit = |app: &mut App, edit| {
+        let _ = app.update(Message::Designer(Action::Edit(edit)));
+    };
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let mut events = sample(&mut app, temp.path()).await?;
+    let _ = app.update(Message::Designer(Action::Create));
+    receive(&mut app, &mut events).await?; // SchemaLoaded
+
+    // Nothing runs without a name, and Escape loses no work.
+    let _ = app.update(Message::Designer(Action::Run));
+    assert!(app.designer.as_ref().is_some_and(|view| !view.running()));
+    edit(&mut app, Edit::Table("notes".into()));
+    edit(&mut app, Edit::AddColumn);
+    edit(&mut app, Edit::Name(1, "body".into()));
+    edit(&mut app, Edit::AddIndex);
+    edit(&mut app, Edit::IndexName(0, "bodies".into()));
+    edit(&mut app, Edit::IndexAdd(0, 1));
+    let _ = app.update(Message::Cancel);
+    assert!(app.designer.is_some());
+    run_design(&mut app, &mut events).await?;
+    assert!(app.designer.is_none());
+    assert_eq!(app.notice.as_deref(), Some("Created notes"));
+
+    // Its structure opens the form again with what it has.
+    let table = app.tables.iter().map(|node| node.info.table.clone());
+    let table = table
+        .into_iter()
+        .find(|table| table.name == "notes")
+        .ok_or("notes")?;
+    let open = Message::Structure(structure::Action::Open(table.clone()));
+    let _ = app.update(open);
+    let structure = loop {
+        let event = events.recv().await.ok_or("engine closed")?;
+        if let Event::StructureLoaded { result, .. } = &event {
+            break result.clone()?;
+        }
+    };
+    let _ = app.update(Message::Designer(Action::Modify(table, structure)));
+    receive(&mut app, &mut events).await?; // SchemaLoaded
+    edit(&mut app, Edit::Name(1, "text".into()));
+    edit(&mut app, Edit::DropIndex(0, true));
+    run_design(&mut app, &mut events).await?;
+    assert_eq!(app.notice.as_deref(), Some("Changed notes"));
+
+    // A failure keeps the form and says why.
+    let _ = app.update(Message::Designer(Action::Create));
+    receive(&mut app, &mut events).await?; // SchemaLoaded
+    edit(&mut app, Edit::Table("notes".into()));
+    run_design(&mut app, &mut events).await?;
+    assert!(app.designer.as_ref().is_some_and(|view| !view.running()));
+
+    // A read-only connection offers no form.
+    let _ = app.update(Message::Designer(Action::Close));
+    app.safety.read_only = true;
+    let _ = app.update(Message::Designer(Action::Create));
+    assert!(app.designer.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_designer() -> Result<()> {
+    use crate::designer::{Action, Edit};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let mut events = sample(&mut app, temp.path()).await?;
+    let _ = app.update(Message::Designer(Action::Create));
+    receive(&mut app, &mut events).await?; // SchemaLoaded
+    let link = app
+        .designer
+        .as_ref()
+        .and_then(|view| view.link("customers"))
+        .ok_or("customers")?;
+    for edit in [
+        Edit::Table("invoices".into()),
+        Edit::AddColumn,
+        Edit::Name(1, "customer_id".into()),
+        Edit::Type(1, "INTEGER".into()),
+        Edit::Nullable(1, false),
+        Edit::References(1, link),
+        Edit::AddColumn,
+        Edit::Name(2, "code".into()),
+        Edit::Nullable(2, false),
+        Edit::AddColumn,
+        Edit::Name(3, "status".into()),
+        Edit::Default(3, "'draft'".into()),
+        Edit::AddIndex,
+        Edit::IndexName(0, "invoice_codes".into()),
+        Edit::IndexUnique(0, true),
+        Edit::IndexAdd(0, 1),
+        Edit::IndexAdd(0, 2),
+    ] {
+        let _ = app.update(Message::Designer(Action::Edit(edit)));
+    }
+    capture(&app, &mut renderer, "table-form")
+}

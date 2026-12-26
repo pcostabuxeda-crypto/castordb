@@ -837,3 +837,13 @@ async fn a_failed_script_leaves_no_transaction() {
     while cursor.next_page().await.expect("setup").is_some() {}
     common::a_failed_script_leaves_no_transaction(driver.as_ref(), "BEGIN", "castor_failed.people").await;
 }
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() {
+    let driver = driver(&require_pg!()).await;
+    let setup = "DROP SCHEMA IF EXISTS castor_design CASCADE; CREATE SCHEMA castor_design";
+    let mut cursor = driver.execute(setup.into(), QueryOptions::new(1));
+    while cursor.next_page().await.expect("setup").is_some() {}
+    let types = ["varchar(20)", "bigint", "character varying(50)"];
+    common::a_design_creates_and_changes_a_table(driver.as_ref(), Some("castor_design".into()), types).await;
+}

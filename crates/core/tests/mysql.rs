@@ -540,3 +540,14 @@ async fn a_failed_script_leaves_no_transaction() {
     let driver = fixture(&require_mysql!(), "castor_failed").await;
     common::a_failed_script_leaves_no_transaction(driver.as_ref(), "START TRANSACTION", "people").await;
 }
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() {
+    let driver = fixture(&require_mysql!(), "castor_design").await;
+    common::a_design_creates_and_changes_a_table(
+        driver.as_ref(),
+        None,
+        ["VARCHAR(20)", "BIGINT", "varchar(50)"],
+    )
+    .await;
+}

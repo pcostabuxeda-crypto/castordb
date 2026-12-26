@@ -1,6 +1,7 @@
 //! Full-window view of one table's keys, indexes, triggers and SQL.
 use crate::app::Message;
 use crate::design::{self as ui, Icon};
+use crate::designer;
 use crate::highlighter::{self, SqlHighlighter};
 use castordb_core::structure::{Item, Structure};
 use castordb_core::TableRef;
@@ -22,7 +23,9 @@ fn msg(action: Action) -> Message {
 
 pub struct View {
     pub id: u64,
-    name: String,
+    table: TableRef,
+    /// Views have no form.
+    is_table: bool,
     result: Option<Result<Arc<Structure>, String>>,
     /// Holds the SQL so that part of it can be selected and copied.
     sql: text_editor::Content,
@@ -30,10 +33,11 @@ pub struct View {
 }
 
 impl View {
-    pub fn loading(id: u64, table: &TableRef) -> Self {
+    pub fn loading(id: u64, table: TableRef, is_table: bool) -> Self {
         Self {
             id,
-            name: table.display_name(),
+            table,
+            is_table,
             result: None,
             sql: text_editor::Content::new(),
             copied: false,
@@ -61,11 +65,11 @@ impl View {
         Task::none()
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
+    pub fn view(&self, can_write: bool) -> Element<'_, Message> {
         let mut bar = row![
             Icon::Columns.draw(20.0, ui::ACCENT),
             text("Structure").font(ui::BOLD).size(17),
-            text(&self.name).size(15).color(ui::SOFT),
+            text(self.table.display_name()).size(15).color(ui::SOFT),
             space().width(Fill)
         ]
         .align_y(Center)
@@ -74,6 +78,12 @@ impl View {
             None => note("Loading keys, indexes and triggers…"),
             Some(Err(error)) => note(error),
             Some(Ok(structure)) => {
+                if self.is_table && can_write {
+                    let modify = designer::Action::Modify(self.table.clone(), Arc::clone(structure));
+                    bar = bar.push(
+                        ui::action(Icon::Edit, "Modify", Message::Designer(modify)).style(ui::secondary),
+                    );
+                }
                 bar = bar.push(
                     ui::action(
                         Icon::Copy,
