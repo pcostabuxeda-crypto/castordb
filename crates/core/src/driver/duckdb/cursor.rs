@@ -7,9 +7,9 @@ use crate::{
 use async_trait::async_trait;
 use duckdb::arrow::{
     array::{
-        Array, AsArray, BinaryArray, BooleanArray, Decimal128Array, Float32Array, Float64Array, Int16Array,
-        Int32Array, Int64Array, Int8Array, LargeBinaryArray, StringArray, UInt16Array, UInt32Array,
-        UInt64Array, UInt8Array,
+        Array, ArrayRef, AsArray, BinaryArray, BooleanArray, Decimal128Array, Float32Array, Float64Array,
+        Int16Array, Int32Array, Int64Array, Int8Array, LargeBinaryArray, StringArray,
+        TimestampMicrosecondArray, UInt16Array, UInt32Array, UInt64Array, UInt8Array,
     },
     datatypes::DataType,
     util::display::{ArrayFormatter, FormatOptions},
@@ -222,21 +222,26 @@ fn stream(
         columns = Some(meta.clone());
         for batch in &mut stream {
             let batch = batch?;
-            let formatters = batch
-                .columns()
+            let columns: Vec<_> = batch.columns().iter().map(in_utc).collect();
+            let formatters = columns
                 .iter()
-                .map(|c| ArrayFormatter::try_new(c.as_ref(), &format))
+                .map(|c| {
+                    // `nested` writes these, and Arrow would refuse a time zone inside them.
+                    let formatter = !c.data_type().is_nested();
+                    formatter
+                        .then(|| ArrayFormatter::try_new(c.as_ref(), &format))
+                        .transpose()
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| DbError::Internal(e.to_string()))?;
             for row in 0..batch.num_rows() {
                 if options.cancel.is_cancelled() {
                     return Err(DbError::Cancelled);
                 }
-                let values = batch
-                    .columns()
+                let values = columns
                     .iter()
                     .enumerate()
-                    .map(|(i, array)| cell(array.as_ref(), &formatters[i], types.get(i), row))
+                    .map(|(i, array)| cell(array.as_ref(), formatters[i].as_ref(), types.get(i), row))
                     .collect::<Result<_, _>>()?;
                 buffer.push(values);
                 if buffer.len() >= size {
@@ -257,11 +262,23 @@ fn stream(
     ))
 }
 
+/// Arrow does not know zones by name, not even `UTC`. The values are in UTC
+/// whatever the name says.
+fn in_utc(array: &ArrayRef) -> ArrayRef {
+    match (array.data_type(), array.as_any().downcast_ref()) {
+        (DataType::Timestamp(_, Some(_)), Some(times)) => {
+            let times: &TimestampMicrosecondArray = times;
+            Arc::new(times.clone().with_timezone("+00:00"))
+        }
+        _ => Arc::clone(array),
+    }
+}
+
 // Keep exact decimals, temporal values and nested data in Arrow's text format.
 // In particular, never route 128-bit quantities through a float.
 fn cell(
     array: &dyn Array,
-    formatter: &ArrayFormatter<'_>,
+    formatter: Option<&ArrayFormatter<'_>>,
     logical: Option<&LogicalTypeId>,
     row: usize,
 ) -> Result<Value, DbError> {
@@ -309,6 +326,7 @@ fn cell(
         _ => {
             let mut text = String::new();
             formatter
+                .ok_or_else(|| DbError::Internal("DuckDB result type changed.".into()))?
                 .value(row)
                 .write(&mut text)
                 .map_err(|e| DbError::Internal(e.to_string()))?;
@@ -361,9 +379,10 @@ fn nested(array: &dyn Array, row: usize, out: &mut String) -> Result<(), DbError
             return Ok(());
         }
         _ => {
-            let formatter = ArrayFormatter::try_new(array, &FormatOptions::default())
+            let array = in_utc(&array.slice(row, 1));
+            let formatter = ArrayFormatter::try_new(array.as_ref(), &FormatOptions::default())
                 .map_err(|e| DbError::Internal(e.to_string()))?;
-            quote(&formatter.value(row).to_string(), out);
+            quote(&formatter.value(0).to_string(), out);
             return Ok(());
         }
     };

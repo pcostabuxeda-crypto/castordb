@@ -24,6 +24,7 @@ use crate::query::{QueryCursor, QueryOptions};
 use crate::routines::{self, Routine};
 use crate::sample;
 use crate::transaction::{Status, Transaction};
+use crate::transfer;
 use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableRef};
 
 /// Identifier chosen by the front-end for each query it runs. Events of stale
@@ -112,6 +113,13 @@ pub enum Request {
         id: QueryId,
         path: PathBuf,
         tables: Vec<TableInfo>,
+    },
+    /// Copies tables from the database of `source` to this one, reporting
+    /// [`Event::Copy`]. [`Request::Cancel`] stops it.
+    Copy {
+        id: QueryId,
+        source: EngineHandle,
+        plan: Arc<transfer::Plan>,
     },
     /// Imports a file as planned, in one transaction. Reports
     /// [`Event::ImportProgress`], then `ImportFinished`, `ImportFailed` or
@@ -213,6 +221,10 @@ pub enum Event {
     Backup {
         id: QueryId,
         status: backup::Status,
+    },
+    Copy {
+        id: QueryId,
+        status: transfer::Status,
     },
     /// Rows of export `id` written so far.
     ExportProgress {
@@ -512,6 +524,10 @@ impl Engine {
                 let status = backup::Status::Failed(OPEN_TRANSACTION.into());
                 self.emit(Event::Backup { id, status });
             }
+            Request::Copy { id, .. } if self.transaction.is_some() => {
+                self.emit(copy_failed(id, OPEN_TRANSACTION.into()));
+            }
+            Request::Copy { id, source, plan } => self.copy(id, source, plan, internal.clone()),
             Request::Backup { id, path, tables } => self.backup(id, path, tables, internal.clone()),
             Request::Begin => self.begin(internal.clone()),
             Request::Commit => {
@@ -816,6 +832,31 @@ impl Engine {
         });
     }
 
+    fn copy(
+        &mut self,
+        id: QueryId,
+        source: EngineHandle,
+        plan: Arc<transfer::Plan>,
+        internal: InternalSender,
+    ) {
+        let Some(driver) = self.driver.clone() else {
+            return self.emit(copy_failed(id, DbError::NotConnected.to_string()));
+        };
+        let events = self.events.clone();
+        let cancel = CancellationToken::new();
+        self.imports.insert(id, cancel.clone());
+        tokio::spawn(async move {
+            let progress = |progress| {
+                let status = transfer::Status::Running(progress);
+                let _ = events.send(Event::Copy { id, status });
+            };
+            let outcome = transfer::run(driver.as_ref(), &source, &plan, &cancel, progress).await;
+            let _ = internal.send(Internal::ImportDone { id });
+            let status = transfer::Status::Done(Arc::new(outcome));
+            let _ = events.send(Event::Copy { id, status });
+        });
+    }
+
     fn begin(&mut self, internal: InternalSender) {
         if self.transaction.is_some() {
             return;
@@ -827,7 +868,7 @@ impl Engine {
         };
         if !self.imports.is_empty() {
             return self.emit(Event::Transaction(Status::Failed(
-                "Wait for the import to finish first.".into(),
+                "Wait for the import or copy to finish first.".into(),
             )));
         }
         if driver.kind() == DriverKind::Sqlite {
@@ -888,6 +929,14 @@ impl Engine {
         // A closed channel means the front-end is shutting down.
         let _ = self.events.send(event);
     }
+}
+
+fn copy_failed(id: QueryId, error: String) -> Event {
+    let status = transfer::Status::Done(Arc::new(transfer::Outcome {
+        failed: vec![error],
+        ..transfer::Outcome::default()
+    }));
+    Event::Copy { id, status }
 }
 
 async fn fetch_page(

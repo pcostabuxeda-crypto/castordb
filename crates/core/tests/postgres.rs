@@ -25,6 +25,8 @@ mod common;
 mod routines;
 #[path = "common/transaction.rs"]
 mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 #[tokio::test]
 async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
@@ -847,6 +849,28 @@ async fn a_design_creates_and_changes_a_table() {
     while cursor.next_page().await.expect("setup").is_some() {}
     let types = ["varchar(20)", "bigint", "character varying(50)"];
     common::a_design_creates_and_changes_a_table(driver.as_ref(), Some("castor_design".into()), types).await;
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() {
+    let url = require_pg!();
+    let config = || ConnectionConfig::Postgres(PostgresConfig::from_url(&url).expect("url"));
+    let clean = |schema: &str| {
+        format!("DROP SCHEMA IF EXISTS {schema} CASCADE;; DROP TYPE IF EXISTS castor_mood;; CREATE SCHEMA {schema}")
+    };
+    let own = "CREATE TABLE castor_here.castor_copy_own (id serial PRIMARY KEY, code char(3), price numeric, span interval,
+                 tags text[], doc jsonb, at timestamptz(3), clock timetz, ip inet, place point, bits bit(4), small smallint);;
+               INSERT INTO castor_here.castor_copy_own VALUES
+                 (1, 'ab', 1234567890.0123456789, '1 day 02:03', '{a,\"b c\",NULL}', '{\"b\": [1, null]}',
+                  '2026-01-02 03:04:05.678+05:30', '03:04:05+02', '10.0.0.1/8', '(1.5,2)', '1010', 7),
+                 (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)";
+    transfer::exercise(
+        config(),
+        Some("castor_here"),
+        [&clean("castor_here"), own],
+        Some((config(), Some("castor_there"), &clean("castor_there"))),
+    )
+    .await;
 }
 
 #[tokio::test]

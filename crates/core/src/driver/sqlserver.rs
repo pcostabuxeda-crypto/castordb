@@ -630,8 +630,9 @@ impl SqlServerDriver {
 /// of `INFORMATION_SCHEMA.COLUMNS c`.
 const COLUMNS: &str = "c.COLUMN_NAME, \
     c.DATA_TYPE + CASE \
+      WHEN c.DATA_TYPE IN ('text', 'ntext', 'image', 'xml') THEN '' \
       WHEN c.CHARACTER_MAXIMUM_LENGTH = -1 THEN '(max)' \
-      WHEN c.CHARACTER_MAXIMUM_LENGTH IS NOT NULL AND c.DATA_TYPE NOT IN ('text', 'ntext', 'image', 'xml') \
+      WHEN c.CHARACTER_MAXIMUM_LENGTH IS NOT NULL \
         THEN '(' + CAST(c.CHARACTER_MAXIMUM_LENGTH AS varchar(10)) + ')' \
       WHEN c.DATA_TYPE IN ('decimal', 'numeric') \
         THEN '(' + CAST(c.NUMERIC_PRECISION AS varchar(10)) + ',' + CAST(c.NUMERIC_SCALE AS varchar(10)) + ')' \
@@ -1001,6 +1002,11 @@ async fn stream(
 }
 
 /// One parameterized `INSERT` per row inside the transaction.
+/// The most parameters that a request can have.
+const MAX_PARAMETERS: usize = 2_000;
+/// Rows in one request.
+const INSERT_ROWS: usize = 100;
+
 async fn insert_all(
     client: &mut Connection,
     table: &TableRef,
@@ -1008,26 +1014,55 @@ async fn insert_all(
     rows: &mut mpsc::Receiver<ImportBatch>,
     cancel: &CancellationToken,
 ) -> Result<u64, DbError> {
+    let target = table.sql_name_for(DriverKind::SqlServer);
     let names: Vec<String> = columns
         .iter()
         .map(|name| DriverKind::SqlServer.quote(name))
         .collect();
-    let placeholders: Vec<String> = (1..=columns.len()).map(|i| format!("@P{i}")).collect();
-    let sql = format!(
-        "INSERT INTO {} ({}) VALUES ({})",
-        table.sql_name_for(DriverKind::SqlServer),
-        names.join(", "),
-        placeholders.join(", ")
-    );
+    let names = names.join(", ");
+    let mut described = client
+        .query(format!("SELECT TOP 0 {names} FROM {target}"), &[])
+        .await?;
+    // NULL is sent as text, which these types take only when it is converted.
+    let binary: Vec<bool> = described.columns().await?.map_or(Vec::new(), |columns| {
+        let binary = |column: &tiberius::Column| {
+            use ColumnType::{BigBinary, BigVarBin, Image};
+            matches!(column.column_type(), BigBinary | BigVarBin | Image)
+        };
+        columns.iter().map(binary).collect()
+    });
+    described.into_results().await?;
+    // One statement per row, because rows in the same one must agree on their types.
+    let insert = |rows: usize| -> String {
+        let width = columns.len();
+        let row = |row: usize| {
+            let place = |at: usize| {
+                let parameter = format!("@P{}", row * width + at + 1);
+                match binary.get(at) {
+                    Some(true) => format!("CONVERT(varbinary(max), {parameter})"),
+                    _ => parameter,
+                }
+            };
+            let places: Vec<String> = (0..width).map(place).collect();
+            format!("INSERT INTO {target} ({names}) VALUES ({});", places.join(", "))
+        };
+        (0..rows).map(row).collect::<Vec<_>>().join("\n")
+    };
+    let many = (MAX_PARAMETERS / columns.len().max(1)).clamp(1, INSERT_ROWS);
+    let full = insert(many);
     let mut written = 0;
     loop {
         match import::recv_batch(rows, cancel).await? {
             Next::Rows(batch) => {
-                for row in batch {
-                    let params: Vec<Param> = row.into_iter().map(Param).collect();
-                    let refs: Vec<&dyn ToSql> = params.iter().map(|p| p as &dyn ToSql).collect();
-                    client.execute(sql.as_str(), &refs).await?;
-                    written += 1;
+                for rows in batch.chunks(many) {
+                    let params: Vec<Param> = rows.iter().flatten().map(Param).collect();
+                    let params: Vec<&dyn ToSql> = params.iter().map(|p| p as &dyn ToSql).collect();
+                    let sql = match rows.len() {
+                        rows if rows == many => full.clone(),
+                        rows => insert(rows),
+                    };
+                    client.execute(sql, &params).await?;
+                    written += rows.len() as u64;
                 }
             }
             Next::Commit => return Ok(written),
@@ -1035,11 +1070,11 @@ async fn insert_all(
     }
 }
 
-struct Param(Value);
+struct Param<'a>(&'a Value);
 
-impl ToSql for Param {
+impl ToSql for Param<'_> {
     fn to_sql(&self) -> ColumnData<'_> {
-        match &self.0 {
+        match self.0 {
             // An untyped NULL converts to any column type.
             Value::Null => ColumnData::String(None),
             Value::Bool(v) => ColumnData::Bit(Some(*v)),

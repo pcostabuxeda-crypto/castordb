@@ -949,34 +949,47 @@ fn insert_all(
         let Next::Rows(batch) = next()? else {
             return Ok(written);
         };
-        let batch: Vec<Vec<Option<String>>> = batch
+        // Every row must send the same type to a column, also for NULL.
+        let binary: Vec<bool> = (0..columns.len())
+            .map(|at| {
+                batch
+                    .iter()
+                    .any(|row| matches!(row.get(at), Some(Value::Bytes(_))))
+            })
+            .collect();
+        let batch: Vec<Vec<Box<dyn ToDbValue>>> = batch
             .into_iter()
             .map(|row| {
                 row.into_iter()
-                    .zip(&moments)
-                    .map(|(value, moment)| match value {
-                        Value::Null => None,
-                        Value::Bool(value) => Some(u8::from(value).to_string()),
-                        Value::Text(text) => Some(match moment {
-                            Some(moment) => moment.write(&text),
-                            None => text,
-                        }),
-                        Value::Int(value) => Some(value.to_string()),
-                        Value::Float(value) => Some(value.to_string()),
-                        // A CSV file holds no bytes.
-                        Value::Bytes(_) => None,
-                    })
+                    .zip(moments.iter().zip(&binary))
+                    .map(|(value, (moment, binary))| bind(value, *moment, *binary))
                     .collect()
             })
             .collect();
         let cells: Vec<Vec<&dyn ToDbValue>> = batch
             .iter()
-            .map(|row| row.iter().map(|cell| cell as &dyn ToDbValue).collect())
+            .map(|row| row.iter().map(|cell| cell.as_ref()).collect())
             .collect();
         let rows: Vec<&[&dyn ToDbValue]> = cells.iter().map(Vec::as_slice).collect();
         conn.execute_batch(&sql, rows.as_slice())?;
         written += batch.len() as u64;
     }
+}
+
+fn bind(value: Value, moment: Option<Moment>, binary: bool) -> Box<dyn ToDbValue> {
+    let text = match value {
+        Value::Null if binary => return Box::new(None::<Vec<u8>>),
+        Value::Bytes(bytes) => return Box::new(Some(bytes)),
+        Value::Null => None,
+        Value::Bool(value) => Some(u8::from(value).to_string()),
+        Value::Text(text) => Some(match moment {
+            Some(moment) => moment.write(&text),
+            None => text,
+        }),
+        Value::Int(value) => Some(value.to_string()),
+        Value::Float(value) => Some(value.to_string()),
+    };
+    Box::new(text)
 }
 
 /// What a date column can hold.

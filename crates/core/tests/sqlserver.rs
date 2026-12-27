@@ -26,6 +26,8 @@ mod common;
 mod routines;
 #[path = "common/transaction.rs"]
 mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 fn mssql_url() -> Option<String> {
     std::env::var("CASTORDB_MSSQL_URL")
@@ -677,6 +679,27 @@ async fn a_design_creates_and_changes_a_table() {
         ["NVARCHAR(20)", "BIGINT", "nvarchar(50)"],
     )
     .await;
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() {
+    let url = require_mssql!();
+    for database in ["castor_copy", "castor_copy2"] {
+        fixture(&url, database).await.close().await;
+    }
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id INT IDENTITY PRIMARY KEY, tiny TINYINT, cash MONEY, at DATETIMEOFFSET(3),
+                 old DATETIME, small SMALLDATETIME, clock TIME(3), code NCHAR(3), doc XML, raw VARBINARY(9), who UNIQUEIDENTIFIER,
+                 price DECIMAL(30, 10), note TEXT, ratio REAL);;
+               SET IDENTITY_INSERT castor_copy_own ON;
+               INSERT INTO castor_copy_own (id, tiny, cash, at, old, small, clock, code, doc, raw, who, price, note, ratio) VALUES
+                 (1, 255, 12.3456, '2026-01-02 03:04:05.678 +05:30', '2026-01-02 03:04:05.997', '2026-01-02 03:04', '03:04:05.678',
+                  N'ñ', '<a/>', 0x00FF, '0a000000-0000-0000-0000-00000000000b', 12345678901234567890.0123456789, 'x', 0.5),
+                 (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+               SET IDENTITY_INSERT castor_copy_own OFF";
+    let config = |database| ConnectionConfig::SqlServer(config(&url, database));
+    let other = (config("castor_copy2"), Some("dbo"), drop);
+    transfer::exercise(config("castor_copy"), Some("dbo"), [drop, own], Some(other)).await;
 }
 
 #[tokio::test]

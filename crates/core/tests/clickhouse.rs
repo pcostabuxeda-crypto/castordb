@@ -27,6 +27,8 @@ const ROWS: i64 = 1234;
 mod common;
 #[path = "common/routines.rs"]
 mod routines;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 fn url() -> Option<String> {
     let url = std::env::var("CASTORDB_CLICKHOUSE_URL").ok();
@@ -723,6 +725,29 @@ async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
         driver.as_ref(),
         None,
         ["String", "Nullable(UInt64)", "LowCardinality(String)"],
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    for database in ["castor_copy", "castor_copy2"] {
+        fixture(&url, database).await?.close().await;
+    }
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id UInt64, tiny Int8, name LowCardinality(Nullable(String)), kind Enum8('a' = 1),
+                 at DateTime64(3, 'UTC'), day Date, price Decimal64(4), who UUID, tags Array(String), flag Bool, ratio Float32)
+                 ENGINE = MergeTree ORDER BY id;;
+               INSERT INTO castor_copy_own VALUES (18446744073709551615, -1, NULL, 'a', '2026-01-02 03:04:05.678', '2026-01-02',
+                 12.3456, '0a000000-0000-0000-0000-00000000000b', ['a', 'b'], true, 0.5)";
+    let config = |database| config(&url, database);
+    transfer::exercise(
+        config("castor_copy"),
+        None,
+        [drop, own],
+        Some((config("castor_copy2"), None, drop)),
     )
     .await;
     Ok(())

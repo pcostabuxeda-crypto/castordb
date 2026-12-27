@@ -15,8 +15,6 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// Shows the rows view, or goes back to the schemas.
-    Show(bool),
     Table(usize, Choice),
     Key(usize, bool),
     Run,
@@ -53,7 +51,6 @@ enum Progress {
 
 #[derive(Default)]
 pub(super) struct Data {
-    pub(super) shown: bool,
     tables: [Option<TableRef>; 2],
     common: Vec<Common>,
     progress: Progress,
@@ -82,7 +79,6 @@ impl Data {
             tables.swap(0, 1);
         }
         Self {
-            shown: self.shown,
             run: self.run,
             tables,
             ..Self::default()
@@ -184,11 +180,6 @@ impl Comparison {
         sources: Option<[(EngineHandle, DriverKind); 2]>,
     ) -> Task<Action> {
         match event {
-            Event::Show(shown) => {
-                self.data.shown = shown;
-                self.filter = None;
-                self.limit = PAGE;
-            }
             Event::Table(side, Choice(table)) if side < 2 => {
                 if let Some(schemas) = &self.schemas {
                     self.data.choose(side, table, schemas);

@@ -31,10 +31,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the SQL before it runs.
 - **Back up** saves the tables and views you choose, with their rows, in one SQL file that
   creates them again on the same engine.
+- **Copy tables** takes tables with their rows, primary keys and foreign keys from one
+  connection to another, even to a different engine. The **Compare** button is now called
+  **Compare or copy**.
 - Scripts for MySQL can have `DELIMITER` lines, as in files made by `mysqldump`.
 - The core API adds the `search` module.
 - The core API adds the `design` module.
 - The core API adds the `backup` module, `Request::Backup`, `Event::Backup` and `Structure::parts`.
+- The core API adds the `transfer` module, `Request::Copy` and `Event::Copy`.
 - The core API adds the `transaction` module, `DatabaseDriver::begin`, `Request::Begin`,
   `Request::Commit`, `Request::Rollback` and `Event::Transaction`.
 - The Windows executable shows its product name, description and version under
@@ -42,8 +46,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A [code signing policy](CODE_SIGNING.md) with the privacy policy, and
   uninstall instructions in the README. Releases are not signed yet.
 
+### Changed
+
+- Imports into DuckDB, MySQL, MariaDB and SQL Server write many rows at a time and take
+  much less.
+
 ### Fixed
 
+- **Compare rows** no longer lists the same moment as changed when the two engines write its
+  time zone in different ways.
+- DuckDB columns of type `TIMESTAMPTZ` can be read. Every query with one failed.
+- Imports into ClickHouse and libSQL no longer lose the last digit of some decimal numbers.
+- SQL Server columns of type `xml` no longer show as `xml(max)`.
 - **Run** takes the whole of a SQL Server procedure, function or trigger, and of a MySQL one between
   `DELIMITER` lines, instead of stopping at its first `;`.
 - A script that fails after its own `BEGIN` no longer leaves the transaction open, which could

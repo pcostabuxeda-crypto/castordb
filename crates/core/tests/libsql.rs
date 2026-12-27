@@ -23,6 +23,8 @@ use tokio::sync::{Mutex, MutexGuard};
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 static DATABASE: Mutex<()> = Mutex::const_new(());
 
@@ -544,5 +546,15 @@ async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
         ["TEXT", "INTEGER", "VARCHAR(50)"],
     )
     .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id INTEGER PRIMARY KEY, raw BLOB, untyped);;
+               INSERT INTO castor_copy_own VALUES (1, x'00ff', 'x'), (2, NULL, NULL)";
+    transfer::exercise(fx.config.clone(), None, [drop, own], None).await;
     Ok(())
 }

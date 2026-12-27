@@ -569,6 +569,11 @@ fn column_info(row: &MySqlRow) -> Result<ColumnInfo, DbError> {
 }
 
 /// One prepared `INSERT` per row inside the transaction; values keep their parsed types.
+/// Rows in one `INSERT`, and the values and bytes that a server takes in one.
+const INSERT_ROWS: usize = 500;
+const MAX_PARAMETERS: usize = 65_535;
+const MAX_INSERT_BYTES: usize = 1 << 20;
+
 async fn insert_all(
     conn: &mut MySqlConnection,
     table: &TableRef,
@@ -577,35 +582,51 @@ async fn insert_all(
     cancel: &CancellationToken,
 ) -> Result<u64, DbError> {
     let names: Vec<String> = columns.iter().map(|name| DriverKind::MySql.quote(name)).collect();
-    let placeholders = vec!["?"; columns.len()].join(", ");
-    let sql = format!(
-        "INSERT INTO {} ({}) VALUES ({placeholders})",
+    let row = format!("({})", vec!["?"; columns.len()].join(", "));
+    let head = format!(
+        "INSERT INTO {} ({}) VALUES ",
         table.sql_name_for(DriverKind::MySql),
         names.join(", ")
     );
-    // Table and column names are quoted; values are bound.
-    let sql = sqlx::SqlSafeStr::into_sql_str(AssertSqlSafe(sql));
     let mut written = 0;
     loop {
         match import::recv_batch(rows, cancel).await? {
             Next::Rows(batch) => {
-                for row in batch {
-                    let query = row
-                        .into_iter()
-                        .fold(sqlx::query(sql.clone()), |query, value| match value {
+                // Many rows in each trip to the server, unless a packet might get too big.
+                let size: usize = batch.iter().flatten().map(value_size).sum();
+                let many = if size > MAX_INSERT_BYTES {
+                    1
+                } else {
+                    (MAX_PARAMETERS / columns.len().max(1)).clamp(1, INSERT_ROWS)
+                };
+                for rows in batch.chunks(many) {
+                    // Table and column names are quoted; values are bound.
+                    let sql = format!("{head}{}", vec![row.as_str(); rows.len()].join(", "));
+                    let query = rows.iter().flatten().fold(
+                        sqlx::query(AssertSqlSafe(sql)),
+                        |query, value| match value {
                             Value::Null => query.bind(None::<String>),
                             Value::Bool(b) => query.bind(b),
                             Value::Int(i) => query.bind(i),
                             Value::Float(f) => query.bind(f),
                             Value::Text(text) => query.bind(text),
                             Value::Bytes(bytes) => query.bind(bytes),
-                        });
+                        },
+                    );
                     query.execute(&mut *conn).await?;
-                    written += 1;
+                    written += rows.len() as u64;
                 }
             }
             Next::Commit => return Ok(written),
         }
+    }
+}
+
+fn value_size(value: &Value) -> usize {
+    match value {
+        Value::Text(text) => text.len(),
+        Value::Bytes(bytes) => bytes.len(),
+        _ => 8,
     }
 }
 

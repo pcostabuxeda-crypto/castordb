@@ -18,6 +18,8 @@ const ROWS: i64 = 1234;
 mod common;
 #[path = "common/transaction.rs"]
 mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 #[tokio::test]
 async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
@@ -828,5 +830,28 @@ async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
     let driver = connect(&ConnectionConfig::Sqlite { path }).await?;
     common::a_design_creates_and_changes_a_table(driver.as_ref(), None, ["TEXT", "INTEGER", "VARCHAR(50)"])
         .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
+    let dir = tempfile::tempdir()?;
+    let config = |name: &str| -> Result<ConnectionConfig, DbError> {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "")?;
+        Ok(ConnectionConfig::Sqlite { path })
+    };
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id INTEGER PRIMARY KEY, code VARCHAR(2), price DECIMAL(4, 1), flag BOOLEAN,
+                 at DATETIME, raw BLOB, ratio REAL, untyped);;
+               INSERT INTO castor_copy_own VALUES (1, 'longer', 12345.678, 1, '2026-01-02T03:04:05', x'00ff', 0.1, 'x'),
+                 (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL)";
+    transfer::exercise(
+        config("a.db")?,
+        None,
+        [drop, own],
+        Some((config("b.db")?, None, drop)),
+    )
+    .await;
     Ok(())
 }
