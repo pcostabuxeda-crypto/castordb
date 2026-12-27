@@ -380,6 +380,7 @@
         <h3 class="text-xl font-bold">Zeilen vergleichen <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Neu</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Wähle je eine Tabelle in zwei Verbindungen und finde fehlende, zusätzliche oder geänderte Zeilen, mit dem alten und neuen Wert jeder Änderung. Die beiden Tabellen können in verschiedenen Datenbanksystemen liegen.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Zeilen werden über den Primärschlüssel oder die von dir gewählten Spalten zugeordnet. In keine der beiden Datenbanken wird etwas geschrieben.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> <strong>SQL to match baseline</strong> schreibt das Skript, das der zweiten Tabelle die Zeilen der ersten gibt, bis zu 10.000 Änderungen. Es öffnet sich in einem Tab, und nichts ändert sich, bis du es ausführst. ClickHouse-Tabellen erhalten nur die fehlenden Zeilen.</p>
       </figcaption>
     </figure>
 
@@ -428,10 +429,43 @@
     </figure>
 
     <figure class="grid items-center gap-6 lg:grid-cols-5">
-      <img src="/assets/workspace-charts.png" width="1920" height="1230" loading="lazy"
-           alt="Lagerbestand nach Kategorie in der Beispieldatenbank"
+      <img src="/assets/workspace-results.png" width="1920" height="1230" loading="lazy"
+           alt="Ein Skript mit drei Abfragen und einem Tab für jedes Ergebnis"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
       <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Alle Ergebnisse eines Skripts <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Führe ein Skript mit mehreren Abfragen aus und erhalte unter dem Editor einen Tab für jedes Ergebnis. Jeder behält seine Filter, Sortierung und Auswahl, und das angezeigte Ergebnis kannst du als Diagramm darstellen oder exportieren.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Schlägt eine Anweisung fehl, öffnet sich ihr Fehler in einem letzten Tab, und die Ergebnisse davor bleiben erhalten. Das letzte Ergebnis lädt beim Scrollen weitere Zeilen. Die anderen behalten jeweils bis zu 10.000 Zeilen, und die Statusleiste weist darauf hin, wenn es mehr gibt.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-copy-tables.png" width="1920" height="1230" loading="lazy"
+           alt="Auswahl von drei Tabellen eines Shops zum Kopieren in einen anderen"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Tabellen zwischen Datenbanken kopieren <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Übertrage Tabellen mit ihren Zeilen, Primär- und Fremdschlüsseln von einer Verbindung zu einer anderen, sogar in ein anderes Datenbanksystem, etwa von MySQL zu PostgreSQL. Neue Tabellen werden für dich erstellt, und bei einer vorhandenen Tabelle werden die Zeilen hinzugefügt.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Ein Wert, der nicht passt, ist ein Fehler und wird nie gerundet oder gekürzt. Jede Tabelle wird ganz oder gar nicht kopiert, außer bei ClickHouse, das keine Transaktionen hat. Standardwerte, Prüfbedingungen, Trigger und andere Indizes werden nicht kopiert.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-test-data.png" width="1920" height="1230" loading="lazy"
+           alt="Beispiele für erfundene Namen, E-Mails, Länder und Datumsangaben für eine Kundentabelle"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Testdaten <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Fülle eine Tabelle mit bis zu 1.000.000 erfundenen Zeilen, die echt aussehen, um deine Abfragen mit vielen Daten zu testen. CastorDB wählt Namen, E-Mails, Städte, Datumsangaben oder Preise nach Name und Typ jeder Spalte, und du kannst etwas anderes wählen.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Eindeutige Spalten wiederholen sich nicht, und Fremdschlüssel zeigen auf vorhandene Zeilen. Öffne die <strong>Structure</strong> einer Tabelle und wähle <strong>Test data</strong>. Zeilen, die schon in der Tabelle sind, ändern sich nicht.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-charts.png" width="1920" height="1230" loading="lazy"
+           alt="Lagerbestand nach Kategorie in der Beispieldatenbank"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
         <h3 class="text-xl font-bold">Diagramme auf Knopfdruck</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Wähle <strong>Chart</strong> in der Ergebnisleiste und stelle geladene Zeilen als Balken, Linien, Kreis oder Punkte dar, ohne das SQL erneut auszuführen. Fahre mit der Maus darüber, um Werte zu sehen, und speichere mit <strong>Export PNG</strong> ein Bild mit 1440 × 810 Pixeln.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Markiere zwei oder mehr Zellen, um Anzahl, NULL-Werte, Summe, Durchschnitt, Minimum und Maximum zu sehen, ohne eine weitere Abfrage auszuführen.</p>
@@ -441,8 +475,8 @@
     <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="/assets/workspace-formatter.png" width="1920" height="1230" loading="lazy"
            alt="Eine formatierte Abfrage mit CTE, Joins und CASE-Ausdruck, daneben die Optionen des Formatierers"
-           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
-      <figcaption class="lg:order-1 lg:col-span-2">
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">SQL-Formatierer</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Wähle <strong>Format</strong>, starte ihn über die Befehlspalette oder drücke <kbd class="rounded border border-line bg-white px-1.5 text-sm">Shift+Alt+F</kbd>. Klauseln, Joins, CTEs, CASE-Zweige und Unterabfragen kommen auf eingerückte Zeilen. Zeichenketten, Kommentare und Namen in Anführungszeichen bleiben unverändert, nichts wird an die Datenbank gesendet, und <kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl+Z</kbd> macht alles in einem Schritt rückgängig.</p>
       </figcaption>
@@ -451,8 +485,8 @@
     <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="/assets/workspace-safety.png" width="1920" height="1230" loading="lazy"
            alt="Produktionsverbindung im Nur-Lese-Modus mit Beispielprodukten"
-           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
-      <figcaption class="lg:col-span-2">
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
         <h3 class="text-xl font-bold">Sichere Verbindungen</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Kennzeichne jede Verbindung als <strong>Development</strong>, <strong>Staging</strong> oder <strong>Production</strong> und gib ihr eine Farbe. Production schaltet den Nur-Lese-Modus ein: Bearbeiten in der Tabelle und CSV-Import sind deaktiviert, SQLite öffnet mit <code>query_only</code>, PostgreSQL und MySQL nutzen Nur-Lese-Transaktionen, und SQL Server lässt ein einzelnes geprüftes <code>SELECT</code> durch und rollt es zurück. Bei Verbindungen mit Schreibzugriff fragt CastorDB nach, bevor SQL mit <code>DELETE</code>, <code>UPDATE</code>, <code>DROP</code> oder <code>TRUNCATE</code> läuft.</p>
       </figcaption>
@@ -461,8 +495,8 @@
     <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="/assets/workspace-plan.png" width="1920" height="1230" loading="lazy"
            alt="Ein Scan der Kunden und eine Indexsuche der Bestellungen in der Beispieldatenbank"
-           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
-      <figcaption class="lg:order-1 lg:col-span-2">
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">Abfragepläne</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Markiere eine Anweisung und wähle <strong>Explain</strong>, um ihren geschätzten Plan zu sehen, ohne sie auszuführen. Klappe Zweige auf, um Indexsuchen in Blaugrün und Tabellenscans in Orange zu finden. PostgreSQL, MySQL und SQL Server zeigen auch geschätzte Zeilen und relative Kosten.</p>
       </figcaption>
@@ -522,6 +556,7 @@
         <h3 class="mt-4 font-semibold">Schemas vergleichen</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Vergleiche Tabellen, Spalten, Typen, NULL-Zulässigkeit, Primär- und Fremdschlüssel zweier Verbindungen, sogar SQLite mit PostgreSQL, und exportiere die Unterschiede als JSON.</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">Sieh, wie viele Tabellen und Spalten hinzugefügt, entfernt oder geändert wurden, und speichere einen lesbaren Markdown-Bericht mit allen oder nur den gefilterten Unterschieden.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Nächste Version</span> Erzeuge das SQL, das einer Datenbank die Tabellen und Spalten der anderen gibt, und prüfe es vor dem Ausführen. Was Daten löschen würde, bleibt als Kommentar stehen.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
