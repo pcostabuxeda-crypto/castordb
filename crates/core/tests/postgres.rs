@@ -21,6 +21,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
 #[path = "common/transaction.rs"]
 mod transaction;
 #[path = "common/transfer.rs"]
@@ -900,4 +902,32 @@ async fn a_script_gives_a_database_the_tables_of_another() {
     let new = new.replace("PRIMARY KEY (a, b)", "PRIMARY KEY (b, a)");
     let there = "CREATE TABLE castor_sync_many (id INT NOT NULL, a INT, PRIMARY KEY (id));; INSERT INTO castor_sync_many VALUES (1, NULL)";
     transfer::match_own(config("castor_sync"), config("castor_sync2"), [&new, there], &[]).await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() {
+    let driver = driver(&require_pg!()).await;
+    let mut cursor = driver.execute(
+        "DROP SCHEMA IF EXISTS castor_code CASCADE; CREATE SCHEMA castor_code".into(),
+        QueryOptions::new(10),
+    );
+    while cursor.next_page().await.expect("schema").is_some() {}
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function castor_code.Add One(a integer)",
+                "CREATE FUNCTION castor_code.\"Add One\"(a int) RETURNS int LANGUAGE plpgsql
+                 AS $$ BEGIN a := a; RETURN a + 1; END $$",
+                "DROP FUNCTION castor_code.\"Add One\"(int)",
+            ),
+            (
+                "procedure castor_code.tidy(IN note text)",
+                "CREATE PROCEDURE castor_code.tidy(note text) LANGUAGE sql AS 'SELECT 1; SELECT note'",
+                "DROP PROCEDURE castor_code.tidy(text)",
+            ),
+        ],
+    )
+    .await
+    .expect("routines");
 }

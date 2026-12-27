@@ -22,6 +22,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
 #[path = "common/transaction.rs"]
 mod transaction;
 #[path = "common/transfer.rs"]
@@ -716,4 +718,26 @@ async fn a_script_gives_a_database_the_tables_of_another() {
         CREATE TRIGGER castor_sync_t ON castor_sync_many AFTER INSERT AS SELECT 1";
     let there = "CREATE TABLE castor_sync_many (a INT, price DECIMAL(5, 2));; INSERT INTO castor_sync_many VALUES (NULL, 1)";
     transfer::match_own(config("castor_sync"), config("castor_sync2"), [new, there], &[]).await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() {
+    let driver = fixture(&require_mssql!(), "castor_routines").await;
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function dbo.add one",
+                "CREATE FUNCTION dbo.[add one](@a int) RETURNS int AS BEGIN SET @a = @a + 1; RETURN @a; END",
+                "DROP FUNCTION dbo.[add one]",
+            ),
+            (
+                "procedure dbo.tidy",
+                "-- Tidies up; nothing else.\nCREATE PROCEDURE dbo.tidy AS SELECT 1; SELECT 2",
+                "DROP PROCEDURE dbo.tidy",
+            ),
+        ],
+    )
+    .await
+    .expect("routines");
 }

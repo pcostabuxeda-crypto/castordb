@@ -22,6 +22,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
 #[path = "common/transaction.rs"]
 mod transaction;
 #[path = "common/transfer.rs"]
@@ -595,4 +597,26 @@ async fn a_script_gives_a_database_the_tables_of_another() {
     let there =
         "CREATE TABLE castor_sync_many (price DECIMAL(5, 2));; INSERT INTO castor_sync_many VALUES (1)";
     transfer::match_own(config("castor_sync"), config("castor_sync2"), [new, there], &[]).await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() {
+    let driver = fixture(&require_mysql!(), "castor_routines").await;
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function add one",
+                "CREATE FUNCTION `add one`(a INT) RETURNS INT DETERMINISTIC RETURN a + 1",
+                "DROP FUNCTION `add one`",
+            ),
+            (
+                "procedure tidy",
+                "CREATE PROCEDURE tidy(IN n INT) BEGIN DECLARE x INT; SET x = n; SELECT x; END",
+                "DROP PROCEDURE tidy",
+            ),
+        ],
+    )
+    .await
+    .expect("routines");
 }
