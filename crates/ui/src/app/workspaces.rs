@@ -253,6 +253,8 @@ impl Desktop {
                 message,
                 Message::ProfilesLoaded(_)
                     | Message::ProfilesSaved(_)
+                    | Message::ProfilesPicked(_)
+                    | Message::ProfilesExported(_)
                     | Message::HistoryLoaded(_)
                     | Message::HistorySaved(_)
             ) =>

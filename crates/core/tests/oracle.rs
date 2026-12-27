@@ -23,6 +23,8 @@ const ROWS: i64 = 1234;
 const PASSWORD: &str = "Castor_db1";
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
 #[path = "common/transaction.rs"]
 mod transaction;
 #[path = "common/transfer.rs"]
@@ -860,4 +862,30 @@ async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
     )
     .await;
     Ok(())
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
+    let driver = fixture(&require_oracle!(), "CASTOR_ROUTINES").await?;
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function CASTOR_ROUTINES.add one",
+                "CREATE FUNCTION \"add one\"(a NUMBER) RETURN NUMBER IS\nb NUMBER;\nBEGIN\nb := a + 1;\nRETURN b;\nEND;",
+                "DROP FUNCTION \"add one\"",
+            ),
+            (
+                "procedure CASTOR_ROUTINES.TIDY",
+                "CREATE PROCEDURE tidy IS BEGIN NULL; END;",
+                "DROP PROCEDURE tidy",
+            ),
+            (
+                "package CASTOR_ROUTINES.TOOLS",
+                "CREATE PACKAGE tools AS\nFUNCTION one RETURN NUMBER;\nEND;",
+                "DROP PACKAGE tools",
+            ),
+        ],
+    )
+    .await
 }

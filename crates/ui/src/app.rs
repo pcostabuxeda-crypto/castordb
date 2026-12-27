@@ -55,7 +55,7 @@ use crate::query_tab::{ExportChoice, QueryTab};
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 use crate::structure;
-use crate::{backup, designer, value_search};
+use crate::{backup, designer, routines, value_search};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
@@ -69,6 +69,7 @@ pub enum Message {
     Diagram(diagram::Action),
     Structure(structure::Action),
     Activity(activity::Action),
+    Routines(routines::Action),
     ValueSearch(value_search::Action),
     Backup(backup::Action),
     Designer(designer::Action),
@@ -124,6 +125,13 @@ pub enum Message {
     SaveProfile,
     /// Updated list, plus a warning if the password could not be stored.
     ProfilesSaved(Result<(Vec<Profile>, Option<String>), String>),
+    /// Opens or closes a folder of saved connections.
+    ToggleProfileFolder(String),
+    ImportProfiles,
+    /// The connections of the chosen file; `None` if the dialog was closed.
+    ProfilesPicked(Result<Option<Vec<Profile>>, String>),
+    ExportProfiles,
+    ProfilesExported(Result<Option<usize>, String>),
     DeleteProfile(String),
     ConfirmDeleteProfile(String),
     CancelDeleteProfile,
@@ -226,6 +234,8 @@ pub struct App {
     diagram: Option<Diagram>,
     structure: Option<structure::View>,
     activity: Option<activity::View>,
+    /// Functions and procedures, while their list is open in the explorer.
+    routines: Option<routines::List>,
     value_search: value_search::View,
     backup: backup::View,
     designer: Option<designer::View>,
@@ -240,6 +250,7 @@ pub struct App {
     engine: Option<EngineHandle>,
     store: Option<ProfileStore>,
     profiles: Vec<Profile>,
+    closed_folders: std::collections::HashSet<String>,
     pending_delete: Option<String>,
     history: History,
     history_open: bool,
@@ -392,6 +403,7 @@ impl App {
             diagram: None,
             structure: None,
             activity: None,
+            routines: None,
             value_search: Default::default(),
             backup: Default::default(),
             designer: None,
@@ -408,6 +420,7 @@ impl App {
             engine: None,
             store,
             profiles: Vec::new(),
+            closed_folders: Default::default(),
             pending_delete: None,
             history,
             history_open: false,
@@ -818,6 +831,10 @@ impl App {
             Message::ValueSearch(action) => self.value_search_action(action),
             Message::Backup(action) => self.backup_action(action),
             Message::Designer(action) => self.designer_action(action),
+            Message::Routines(action) => {
+                self.routines_action(action);
+                Task::none()
+            }
             Message::Activity(action) => {
                 self.activity_action(action);
                 Task::none()
@@ -1195,6 +1212,59 @@ impl App {
             }
             Message::ProfilesSaved(Err(error)) => {
                 self.notice = Some(format!("Could not save connections: {error}"));
+                Task::none()
+            }
+            Message::ToggleProfileFolder(folder) => {
+                if !self.closed_folders.remove(&folder) {
+                    self.closed_folders.insert(folder);
+                }
+                Task::none()
+            }
+            Message::ImportProfiles => Task::perform(
+                async {
+                    let Some(file) = profile_dialog().pick_file().await else {
+                        return Ok(None);
+                    };
+                    let store = ProfileStore::at(file.path().to_owned());
+                    profiles::run_blocking(move || store.load().map(Some)).await
+                },
+                Message::ProfilesPicked,
+            ),
+            Message::ProfilesPicked(Ok(None)) | Message::ProfilesExported(Ok(None)) => Task::none(),
+            Message::ProfilesPicked(Ok(Some(imported))) => self.merge_profiles(&imported),
+            Message::ProfilesPicked(Err(error)) => {
+                self.notice = Some(format!("Could not import connections: {error}"));
+                Task::none()
+            }
+            Message::ExportProfiles => {
+                let profiles = self.profiles.clone();
+                let own = self.store.as_ref().map(|store| store.path().to_owned());
+                Task::perform(
+                    async move {
+                        let dialog = profile_dialog().set_file_name("castordb-connections.toml");
+                        let Some(file) = dialog.save_file().await else {
+                            return Ok(None);
+                        };
+                        let path = file.path().to_owned();
+                        if Some(&path) == own.as_ref() {
+                            return Err(
+                                "CastorDB keeps your connections in that file. Choose another name.".into(),
+                            );
+                        }
+                        let count = profiles.len();
+                        profiles::run_blocking(move || profiles::export(path, &profiles))
+                            .await
+                            .map(|()| Some(count))
+                    },
+                    Message::ProfilesExported,
+                )
+            }
+            Message::ProfilesExported(Ok(Some(count))) => {
+                self.notice = Some(format!("Exported {count} connections, without passwords"));
+                Task::none()
+            }
+            Message::ProfilesExported(Err(error)) => {
+                self.notice = Some(format!("Could not export connections: {error}"));
                 Task::none()
             }
             Message::DeleteProfile(id) => {
@@ -1673,6 +1743,22 @@ impl App {
         Task::none()
     }
 
+    fn routines_action(&mut self, action: routines::Action) {
+        match action {
+            routines::Action::Toggle if self.routines.is_some() => self.routines = None,
+            routines::Action::Toggle => {
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                if self.send(Request::ListRoutines { id }) {
+                    self.routines = Some(routines::List { id, result: None });
+                }
+            }
+            routines::Action::Open(routine) => {
+                self.send(Request::LoadRoutine(routine));
+            }
+        }
+    }
+
     fn activity_action(&mut self, action: activity::Action) {
         let ConnectionState::Connected { kind, .. } = self.connection else {
             return;
@@ -1938,6 +2024,23 @@ impl App {
                     self.activity_action(activity::Action::Refresh);
                 }
             }
+            Event::RoutinesListed { id, result } => {
+                if let Some(list) = self.routines.as_mut().filter(|list| list.id == id) {
+                    list.result = Some(result);
+                }
+            }
+            Event::RoutineLoaded { name, result } => match result {
+                Ok(code) => {
+                    let mut tab = QueryTab::new(self.next_tab_number);
+                    self.next_tab_number += 1;
+                    tab.title = name;
+                    tab.editor = text_editor::Content::with_text(&code);
+                    tab.saved_text = tab.editor.text();
+                    self.tabs.push(tab);
+                    return self.select_tab(self.tabs.len() - 1);
+                }
+                Err(error) => self.notice = Some(format!("Could not open {name}. {error}")),
+            },
             Event::StructureLoaded { id, result } => {
                 if let Some(view) = self.structure.as_mut().filter(|view| view.id == id) {
                     view.loaded(result);
@@ -1972,6 +2075,7 @@ impl App {
                 // Give the schema tree the room once connected.
                 self.form_open = false;
                 self.tables = tables.into_iter().map(TableNode::new).collect();
+                self.routines = None;
             }
             Event::ConnectFailed(error) => {
                 self.connection = ConnectionState::Disconnected;
@@ -2000,6 +2104,7 @@ impl App {
                 self.close_idle_import();
                 self.connection = ConnectionState::Disconnected;
                 self.tables.clear();
+                self.routines = None;
                 self.notice = Some(String::from("Disconnected"));
             }
             Event::Tables(tables) => {
@@ -2009,6 +2114,9 @@ impl App {
                 self.notice = Some(changed.unwrap_or_else(|| format!("{} objects", tables.len())));
                 self.tables = tables.into_iter().map(TableNode::new).collect();
                 self.keys = Keys::default();
+                if self.routines.take().is_some() {
+                    self.routines_action(routines::Action::Toggle);
+                }
                 if self.tabs.iter().any(|tab| tab.preview_of.is_some()) {
                     self.load_keys();
                 }
@@ -2561,6 +2669,28 @@ impl App {
                     .err()
                     .map(|error| format!("Saved, but the password was not stored: {error}"));
                 Ok((updated, warning))
+            }),
+            Message::ProfilesSaved,
+        )
+    }
+
+    /// Saves the connections of a shared file that are not here yet.
+    fn merge_profiles(&mut self, imported: &[Profile]) -> Task<Message> {
+        let Some(store) = self.store.clone() else {
+            self.notice = Some(String::from("Saved connections are unavailable on this system"));
+            return Task::none();
+        };
+        let mut updated = self.profiles.clone();
+        let added = profiles::merge(&mut updated, imported);
+        if added == 0 {
+            self.notice = Some(String::from("The file has no new connections"));
+            return Task::none();
+        }
+        let notice = format!("Imported {added} connections. Type their passwords when you connect");
+        Task::perform(
+            profiles::run_blocking(move || {
+                store.save(&updated)?;
+                Ok((updated, Some(notice)))
             }),
             Message::ProfilesSaved,
         )
@@ -3335,12 +3465,14 @@ impl App {
             let sidebar = SidebarView {
                 safety: &self.safety,
                 profiles: &self.profiles,
+                closed_folders: &self.closed_folders,
                 pending_delete: self.pending_delete.as_deref(),
                 form: &self.form,
                 form_open: self.form_open,
                 state: &self.connection,
                 tables: &self.tables,
                 filter: &self.filter,
+                routines: self.routines.as_ref(),
                 preview: self.tab().preview_of.as_ref().filter(|_| !self.home),
                 history: &self.history,
                 history_open: self.history_open,
@@ -3642,6 +3774,10 @@ fn is_sql_file(path: &std::path::Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
 }
 
+fn profile_dialog() -> rfd::AsyncFileDialog {
+    rfd::AsyncFileDialog::new().add_filter("CastorDB connections", &["toml"])
+}
+
 /// Runs file I/O on tokio's blocking pool; errors become display strings
 /// because Iced messages must be `Clone`.
 async fn run_io<T, F>(work: F) -> Result<T, String>
@@ -3863,6 +3999,47 @@ mod tests {
 
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn code_opens_in_its_own_tab_and_a_late_list_is_ignored() {
+        let (mut app, _) = App::with_startup(None);
+        let connected = || {
+            Message::Engine(Event::Connected {
+                kind: castordb_core::DriverKind::Postgres,
+                label: "sample".into(),
+                tables: Vec::new(),
+            })
+        };
+        let _ = app.update(connected());
+        let id = 7;
+        app.routines = Some(routines::List { id, result: None });
+        let listed = |id, error: &str| {
+            Message::Engine(Event::RoutinesListed {
+                id,
+                result: Err(error.into()),
+            })
+        };
+        let _ = app.update(listed(id + 1, "late"));
+        assert!(app.routines.as_ref().is_some_and(|list| list.result.is_none()));
+        let _ = app.update(listed(id, "now"));
+        assert!(app.routines.as_ref().is_some_and(|list| list.result.is_some()));
+
+        let loaded = |result| {
+            Message::Engine(Event::RoutineLoaded {
+                name: "tidy".into(),
+                result,
+            })
+        };
+        let _ = app.update(loaded(Err("no permission".into())));
+        assert_eq!(app.tabs.len(), 1);
+        let _ = app.update(loaded(Ok("CREATE PROCEDURE tidy".into())));
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tab().title, "tidy");
+        assert!(!app.tab().dirty);
+
+        let _ = app.update(connected());
+        assert!(app.routines.is_none());
     }
 
     #[test]

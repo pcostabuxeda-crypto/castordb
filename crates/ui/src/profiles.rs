@@ -39,6 +39,9 @@ pub struct Profile {
     /// Stable identifier, also used as the key in the credential store.
     pub id: String,
     pub name: String,
+    /// Groups connections in the list. Empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
     #[serde(flatten)]
     pub target: Target,
     /// Whether the password is kept in the OS credential store.
@@ -189,6 +192,29 @@ impl Profile {
             Target::Oracle { .. } => DriverKind::Oracle,
             Target::Libsql { .. } => DriverKind::LibSql,
         }
+    }
+
+    /// The connection for a file that other people or computers can read.
+    /// It has nothing that belongs to this one: neither the key of its stored
+    /// passwords nor the trust in its SSH server.
+    fn portable(&self) -> Self {
+        let mut profile = self.clone();
+        profile.id = String::new();
+        profile.save_password = false;
+        match &mut profile.target {
+            Target::Postgres { ssh, .. }
+            | Target::Mysql { ssh, .. }
+            | Target::Sqlserver { ssh, .. }
+            | Target::Clickhouse { ssh, .. }
+            | Target::Oracle { ssh, .. }
+            | Target::Libsql { ssh, .. } => {
+                if let Some(ssh) = ssh {
+                    ssh.host_key = None;
+                }
+            }
+            Target::Sqlite { .. } | Target::DuckDb { .. } => {}
+        }
+        profile
     }
 
     /// Short, password-free description shown under the name.
@@ -390,6 +416,28 @@ pub fn new_id() -> String {
     format!("c{nanos:x}")
 }
 
+/// Writes the connections to a file to share, without passwords.
+pub fn export(path: PathBuf, profiles: &[Profile]) -> Result<(), ProfileError> {
+    let profiles: Vec<Profile> = profiles.iter().map(Profile::portable).collect();
+    ProfileStore::at(path).save(&profiles)
+}
+
+/// Adds the connections of a shared file that are not in `profiles` yet and
+/// returns how many. Each one gets its own identifier: with the one in the
+/// file it could take the stored password of another connection.
+pub fn merge(profiles: &mut Vec<Profile>, imported: &[Profile]) -> usize {
+    let before = profiles.len();
+    let id = new_id();
+    for profile in imported {
+        let profile = profile.portable();
+        if !profiles.iter().any(|known| known.portable() == profile) {
+            let id = format!("{id}-{}", profiles.len());
+            profiles.push(Profile { id, ..profile });
+        }
+    }
+    profiles.len() - before
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct ProfileFile {
     #[serde(default, rename = "connection")]
@@ -414,7 +462,6 @@ impl ProfileStore {
         Self { path }
     }
 
-    #[cfg(test)]
     pub fn path(&self) -> &std::path::Path {
         &self.path
     }
@@ -515,6 +562,7 @@ mod tests {
                 id: "c1".into(),
                 safety: Default::default(),
                 name: "Local file".into(),
+                folder: String::new(),
                 target: Target::Sqlite {
                     path: PathBuf::from("C:/data/app.db"),
                 },
@@ -528,6 +576,7 @@ mod tests {
                     read_only: true,
                 },
                 name: "Staging".into(),
+                folder: "Work".into(),
                 target: Target::Postgres {
                     host: "db.example.com".into(),
                     port: 6543,
@@ -549,6 +598,7 @@ mod tests {
                 id: "c3".into(),
                 safety: Default::default(),
                 name: "Shop".into(),
+                folder: String::new(),
                 target: Target::Mysql {
                     host: "mysql.example.com".into(),
                     port: 3306,
@@ -570,6 +620,7 @@ mod tests {
                 id: "c4".into(),
                 safety: Default::default(),
                 name: "Warehouse".into(),
+                folder: String::new(),
                 target: Target::Sqlserver {
                     host: "sql.example.com".into(),
                     port: 1433,
@@ -585,6 +636,7 @@ mod tests {
                 id: "c5".into(),
                 safety: Default::default(),
                 name: "Logs".into(),
+                folder: String::new(),
                 target: Target::Clickhouse {
                     host: "logs.example.com".into(),
                     port: 8443,
@@ -600,6 +652,7 @@ mod tests {
                 id: "c6".into(),
                 safety: Default::default(),
                 name: "Billing".into(),
+                folder: String::new(),
                 target: Target::Oracle {
                     host: "ora.example.com".into(),
                     port: 1521,
@@ -615,6 +668,7 @@ mod tests {
                 id: "c7".into(),
                 safety: Default::default(),
                 name: "Edge".into(),
+                folder: String::new(),
                 target: Target::Libsql {
                     host: "shop-acme.turso.io".into(),
                     port: 443,
@@ -704,6 +758,39 @@ mod tests {
         ));
         assert!(!profiles[0].save_password);
         assert_eq!(profiles[0].safety, crate::safety::Safety::default());
+    }
+
+    #[test]
+    fn a_shared_file_adds_new_connections_without_secrets() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("shared.toml");
+        export(path.clone(), &samples()).expect("export");
+        let text = std::fs::read_to_string(&path).expect("read");
+        for private in ["c2", "SHA256", "save_password = true"] {
+            assert!(!text.contains(private), "{private}\n{text}");
+        }
+        assert!(text.contains("folder = \"Work\""), "{text}");
+
+        let shared = ProfileStore::at(path).load().expect("load");
+        let mut same = samples();
+        assert_eq!(merge(&mut same, &shared), 0);
+        assert_eq!(same, samples());
+
+        // A file made by hand cannot take the password stored for `c2`.
+        let mut forged = samples();
+        forged[1].name = "Other".into();
+        let mut profiles = samples();
+        assert_eq!(merge(&mut profiles, &forged), 1);
+        assert_eq!(profiles[..samples().len()], samples());
+        let added = &profiles[samples().len()];
+        assert_eq!((added.name.as_str(), added.folder.as_str()), ("Other", "Work"));
+        assert!(!added.save_password && added.id != "c2");
+        assert!(added.ssh().is_some_and(|ssh| ssh.host_key.is_none()));
+
+        let mut empty = Vec::new();
+        assert_eq!(merge(&mut empty, &shared), samples().len());
+        let ids: std::collections::HashSet<_> = empty.iter().map(|profile| &profile.id).collect();
+        assert_eq!(ids.len(), samples().len());
     }
 
     #[test]

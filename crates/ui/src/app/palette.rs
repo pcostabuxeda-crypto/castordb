@@ -397,6 +397,20 @@ impl Palette {
                 Message::SetRenderer(crate::rendering::Renderer::Software),
             ),
         }
+        command(
+            "Import connections",
+            Icon::Upload,
+            "Connections",
+            Message::ImportProfiles,
+        );
+        if !app.profiles.is_empty() {
+            command(
+                "Export connections",
+                Icon::Download,
+                "Connections",
+                Message::ExportProfiles,
+            );
+        }
         if connected {
             command(
                 "Refresh tables and views",
