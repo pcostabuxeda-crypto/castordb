@@ -41,6 +41,8 @@ pub struct View {
     status: Option<Status>,
     /// Some rows were added.
     pub added: bool,
+    /// Escape does not close a form with choices.
+    pub touched: bool,
 }
 
 impl View {
@@ -55,6 +57,7 @@ impl View {
             rows: "1000".into(),
             status: None,
             added: false,
+            touched: false,
         }
     }
 
@@ -76,6 +79,7 @@ impl View {
             Action::Choose(at, maker) => {
                 if let Some(field) = self.plan.as_mut().ok().and_then(|plan| plan.fields.get_mut(at)) {
                     field.maker = maker;
+                    self.touched = true;
                 }
                 self.write();
             }

@@ -55,8 +55,7 @@ use crate::query_tab::{ExportChoice, QueryTab};
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 use crate::structure;
-use crate::{backup, designer, routines, value_search};
-use crate::{backup, designer, test_data, value_search};
+use crate::{backup, designer, routines, test_data, value_search};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
@@ -699,6 +698,7 @@ impl App {
                 | Message::ProfilesLoaded(_)
                 | Message::RendererSaved(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                Message::Cancel if filling.touched => return Task::none(),
                 Message::Cancel => return self.test_data_action(test_data::Action::Close),
                 Message::CloseWindow(id) if !filling.running() => {
                     self.test_data = None;

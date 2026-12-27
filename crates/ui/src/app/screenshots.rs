@@ -2343,6 +2343,11 @@ async fn the_form_adds_invented_rows() -> Result<()> {
     let customer = plan.fields.iter().find(|field| field.name == "customer_id");
     assert_eq!(customer.ok_or("customer_id")?.maker, Maker::Reference);
 
+    // Escape closes an open list of choices, not the form with what was chosen.
+    let _ = app.update(Message::TestData(Action::Choose(3, Maker::Words)));
+    let _ = app.update(Message::Cancel);
+    assert!(app.test_data.is_some());
+
     let _ = app.update(Message::TestData(Action::Run));
     assert!(app.test_data.as_ref().is_some_and(|view| view.running()));
     // It stays until it ends.
@@ -2362,7 +2367,7 @@ async fn the_form_adds_invented_rows() -> Result<()> {
     };
     assert_eq!(status, Status::Done(1500));
     assert!(app.test_data.as_ref().is_some_and(|view| view.added));
-    let _ = app.update(Message::Cancel);
+    let _ = app.update(Message::TestData(Action::Close));
     assert!(app.test_data.is_none());
 
     // A read-only connection offers no form.
