@@ -18,6 +18,7 @@ fn grid(types: &[&str], rows: Vec<Row>) -> ResultGrid {
         rows,
         done: true,
         rows_affected: None,
+        ..castordb_core::Page::default()
     });
     grid
 }
@@ -131,6 +132,7 @@ fn filtered_sorted_rows_and_pinned_visible_columns_define_the_range() {
         rows: vec![vec![Int(4), Int(40), Int(400), Text("keep".into())]],
         done: true,
         rows_affected: None,
+        ..castordb_core::Page::default()
     });
     assert!(g.stats.is_none());
     click(&mut g, Modifiers::empty(), 1, None);

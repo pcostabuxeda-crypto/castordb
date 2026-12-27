@@ -627,3 +627,16 @@ async fn routines_are_listed_and_created_again() {
     .await
     .expect("routines");
 }
+
+#[tokio::test]
+async fn a_script_returns_every_result() {
+    let driver = fixture(&require_mysql!(), "castor_results").await;
+    let change = "UPDATE people SET small = 0";
+    common::a_script_returns_every_result(driver.as_ref(), "people", change).await;
+    // The answers of a routine cannot be told from the ones of the script.
+    let script = "CREATE PROCEDURE two_results() BEGIN SELECT 1; SELECT 2; END; CALL two_results(); SELECT 3";
+    let pages = run_all(&driver, script, 10).await.expect("procedure");
+    let rows: Vec<_> = pages.iter().flat_map(|page| page.rows.clone()).collect();
+    assert_eq!(rows, [1, 2, 3].map(|n| vec![Value::Int(n)]));
+    assert_eq!(pages.last().map(|page| (page.result, page.done)), Some((2, true)));
+}

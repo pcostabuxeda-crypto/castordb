@@ -1,7 +1,7 @@
 use super::{blocking, session, Anchor};
 use crate::transaction::{self, Session, State};
 use crate::{
-    query::{self, PageSender},
+    query::{self, PageSender, Results},
     sql, ColumnMeta, DbError, DriverKind, Page, QueryCursor, QueryOptions, Value,
 };
 use async_trait::async_trait;
@@ -136,24 +136,15 @@ fn stream(
     } else {
         sql
     };
-    let size = options.page_size.max(1);
-    let mut buffer = Vec::new();
-    let mut columns: Option<Arc<[ColumnMeta]>> = None;
+    let mut results = Results::new(options.page_size);
     let mut affected = 0u64;
-    let send = |columns, rows, done: bool| {
-        tokio::runtime::Handle::current().block_on(query::send_page(
-            tx,
-            &options.cancel,
-            Page {
-                columns,
-                rows,
-                done,
-                rows_affected: None,
-            },
-        ))
+    let send = |page: Option<Page>| {
+        tokio::runtime::Handle::current().block_on(query::send(tx, &options.cancel, page))
     };
     let format = FormatOptions::default().with_null("NULL");
-    for range in sql::split_statements(sql) {
+    let statements = sql::split_statements(sql);
+    let count = statements.len();
+    for (index, range) in statements.into_iter().enumerate() {
         if options.cancel.is_cancelled() {
             return Err(DbError::Cancelled);
         }
@@ -197,15 +188,6 @@ fn stream(
             .map(|i| stmt.column_logical_type(i).id())
             .collect::<Vec<_>>();
         let mut stream = stmt.stream_arrow([])?;
-        if columns.is_some() {
-            for batch in stream {
-                batch?;
-                if options.cancel.is_cancelled() {
-                    return Err(DbError::Cancelled);
-                }
-            }
-            continue;
-        }
         let schema = stream.get_schema();
         let meta: Arc<[ColumnMeta]> = schema
             .fields()
@@ -219,8 +201,11 @@ fn stream(
                     .unwrap_or_else(|| f.data_type().to_string()),
             })
             .collect();
-        columns = Some(meta.clone());
+        send(results.begin(meta, index + 1 == count))?;
         for batch in &mut stream {
+            if results.is_cut() {
+                break;
+            }
             let batch = batch?;
             let columns: Vec<_> = batch.columns().iter().map(in_utc).collect();
             let formatters = columns
@@ -243,23 +228,12 @@ fn stream(
                     .enumerate()
                     .map(|(i, array)| cell(array.as_ref(), formatters[i].as_ref(), types.get(i), row))
                     .collect::<Result<_, _>>()?;
-                buffer.push(values);
-                if buffer.len() >= size {
-                    send(meta.clone(), std::mem::take(&mut buffer), false)?;
-                }
+                send(results.push(values))?;
             }
         }
+        send(results.end_statement())?;
     }
-    tokio::runtime::Handle::current().block_on(query::send_page(
-        tx,
-        &options.cancel,
-        Page {
-            columns: columns.unwrap_or_default(),
-            rows: buffer,
-            done: true,
-            rows_affected: Some(affected),
-        },
-    ))
+    send(Some(results.finish(Some(affected))))
 }
 
 /// Arrow does not know zones by name, not even `UTC`. The values are in UTC

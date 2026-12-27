@@ -244,15 +244,24 @@ pub async fn exercise(config: ConnectionConfig) {
     assert_eq!(db.ids().await, [1, 2, 3, 4, 5, 6]);
     assert_eq!(db.ask(Request::Begin).await, Status::Opened);
     db.run(insert(7)).await.expect("insert");
+    let mut status = None;
     if savepoints {
-        db.run(script(1)).await.expect("first page");
-        let status = db.ask(Request::Commit).await;
-        assert!(
-            matches!(&status, Status::NotCommitted { open: true, .. }),
-            "{status:?}"
-        );
+        let open = db.start(script(1));
+        db.answer(open).await.expect("first page");
+        // The script goes on alone: its error comes before the commit or with it.
+        match db.ask(Request::Commit).await {
+            Status::NotCommitted { open: true, .. } => {}
+            ended => {
+                db.answer(open).await.expect_err("the error of the script");
+                status = Some(ended);
+            }
+        }
     }
-    assert_eq!(db.ask(Request::Commit).await, Status::Committed);
+    let status = match status {
+        Some(status) => status,
+        None => db.ask(Request::Commit).await,
+    };
+    assert_eq!(status, Status::Committed);
     assert_eq!(db.ids().await, [1, 2, 3, 4, 5, 6, 7]);
 
     // Cancelling undoes the run, and the rest stays.

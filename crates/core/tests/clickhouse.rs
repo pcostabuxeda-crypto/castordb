@@ -218,13 +218,14 @@ async fn scripts_share_a_session_and_keep_inline_data() -> Result<(), DbError> {
     let pages = run_all(
         &driver,
         "SET max_threads = 1; CREATE TEMPORARY TABLE t (a Int32, b String);
-         INSERT INTO t VALUES (1, 'it\\'s; x'), (2, 'y'); SELECT * FROM t ORDER BY a; SELECT 'not shown'",
+         INSERT INTO t VALUES (1, 'it\\'s; x'), (2, 'y'); SELECT * FROM t ORDER BY a; SELECT 'later'",
         10,
     )
     .await?;
-    assert_eq!(pages.len(), 1);
+    assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].rows[0][1], Value::Text("it's; x".into()));
-    assert_eq!(pages[0].rows_affected, Some(2));
+    assert_eq!(pages[1].rows[0], [Value::Text("later".into())]);
+    assert_eq!(pages[1].rows_affected, Some(2));
     let current = run_all(&driver, "SELECT 1 WHERE 0; SELECT 1; USE system", 10).await?;
     assert!(current[0].rows.is_empty());
     for (script, database) in [
@@ -784,4 +785,13 @@ async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
         )],
     )
     .await
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_results").await?;
+    let change = "INSERT INTO people SELECT * FROM people WHERE 0";
+    common::a_script_returns_every_result(driver.as_ref(), "people", change).await;
+    Ok(())
 }

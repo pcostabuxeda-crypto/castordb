@@ -211,7 +211,7 @@ async fn results_arrive_in_pages_with_decoded_types() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("Invalid object name"), "{error}");
-    // Later result sets are read but not shown; variables live for the batch.
+    // Variables live for the batch.
     let pages = run_all(
         &driver,
         "DECLARE @n INT = 7; SELECT @n AS n; SELECT 2 AS other",
@@ -220,6 +220,7 @@ async fn results_arrive_in_pages_with_decoded_types() {
     .await
     .expect("batch");
     assert_eq!(pages[0].rows, [vec![Value::Int(7)]]);
+    assert_eq!(pages[1].rows, [vec![Value::Int(2)]]);
 }
 
 #[tokio::test]
@@ -747,4 +748,11 @@ async fn routines_are_listed_and_created_again() {
     )
     .await
     .expect("routines");
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() {
+    let driver = fixture(&require_mssql!(), "castor_results").await;
+    let change = "UPDATE people SET small = 0";
+    common::a_script_returns_every_result(driver.as_ref(), "people", change).await;
 }

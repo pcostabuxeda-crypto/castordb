@@ -947,3 +947,10 @@ async fn routines_are_listed_and_created_again() {
     .await
     .expect("routines");
 }
+
+#[tokio::test]
+async fn a_script_returns_every_result() {
+    let driver = fixture(&require_pg!(), "castor_results").await;
+    let change = "UPDATE castor_results.people SET active = true";
+    common::a_script_returns_every_result(driver.as_ref(), "castor_results.people", change).await;
+}

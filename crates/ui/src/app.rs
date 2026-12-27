@@ -186,6 +186,8 @@ pub enum Message {
     Filter(Action),
     GridScrolled(Viewport),
     LoadMore,
+    /// Shows another result of the script.
+    ShowResult(usize),
     GridSelect(Selection),
     Grid(crate::grid::GridAction),
     OpenInspector,
@@ -1476,6 +1478,11 @@ impl App {
                 }
                 task
             }
+            Message::ShowResult(index) => {
+                let tab = self.tab_mut();
+                tab.show_result(index);
+                tab.grid.restore_scroll()
+            }
             Message::LoadMore => {
                 if self.tab_mut().grid.begin_fetch() {
                     self.fetch_more();
@@ -2285,13 +2292,18 @@ impl App {
                 cursor_drained,
                 cells_truncated,
             } => {
+                let mut cut = false;
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.exporting = None;
+                    cut = tab.export_cut;
                     if cursor_drained {
-                        tab.grid.mark_complete();
+                        tab.close_results();
                     }
                 }
                 let mut notice = format!("Exported {rows_written} rows to {}", path.display());
+                if cut {
+                    notice.push_str(". The result has more: run its statement alone to export them all");
+                }
                 if cells_truncated > 0 {
                     notice.push_str(&format!(
                         " ({cells_truncated} cells cut to Excel's 32,767-character limit)"
@@ -3236,6 +3248,10 @@ impl App {
     /// Adds a history entry when a query run from the editor reports back.
     fn record_history(&mut self, event: &Event) -> bool {
         match event {
+            Event::Page { id, page } if page.complete && !page.done => {
+                self.history.add_rows(*id, page.rows.len());
+                false
+            }
             Event::Page { id, page } => self.history.finish(
                 *id,
                 Outcome::Page {
@@ -3458,6 +3474,8 @@ impl App {
         };
         let request = Request::Export {
             id,
+            // The rows that are left can only be the ones of this result.
+            rest: tab.grid.has_more(),
             path,
             output,
             columns: Arc::clone(tab.grid.columns()),
@@ -3466,6 +3484,7 @@ impl App {
         if self.send(request) {
             if let Some(tab) = self.tab_of_query(id) {
                 tab.exporting = Some(0);
+                tab.export_cut = tab.cut;
             }
             self.notice = Some(String::from("Exporting…"));
         }
@@ -4417,6 +4436,7 @@ mod tests {
             rows: vec![vec![castordb_core::Value::Int(7)]],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         let _ = app.update(Message::Chart(crate::chart::Action::Open));
         assert!(app.tab().chart.is_some());
@@ -4452,6 +4472,7 @@ mod tests {
             ],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         app.tab_mut().filters.columns = app.tab().grid.columns().clone();
         // A press and release on the same header sorts by it.
@@ -4536,6 +4557,7 @@ mod tests {
             ],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         }));
         app.keys = Keys::Loading(8);
         assert!(menu_references(&mut app, 0, 1).is_empty());
@@ -4661,6 +4683,7 @@ mod tests {
             rows: vec![vec![Value::Int(1)]],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         grid.select(Selection::Row(0));
         let _ = app.update(copy.clone());
@@ -4720,6 +4743,7 @@ mod tests {
             rows: vec![],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         }));
         let mut columns = [ColumnInfo {
             name: "id".into(),
@@ -4824,6 +4848,7 @@ mod tests {
             rows: vec![vec![Value::Int(1)], vec![Value::Int(2)]],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         }));
         let edit = text_editor::Edit::Paste(Arc::new("DELETE FROM items RETURNING id".into()));
         let _ = app.update(Message::EditorAction(text_editor::Action::Edit(edit)));

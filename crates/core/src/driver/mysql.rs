@@ -34,6 +34,7 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 const CODEC: RowCodec<MySql> = RowCodec {
+    kind: DriverKind::MySql,
     decode_row,
     rows_affected,
     describe: true,
