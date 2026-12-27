@@ -147,13 +147,14 @@ async fn local_formats_are_bundled() -> Result<(), DbError> {
 }
 
 #[tokio::test]
-async fn memory_sessions_are_isolated_and_scripts_keep_the_first_result() -> Result<(), DbError> {
+async fn memory_sessions_are_isolated_and_scripts_keep_their_order() -> Result<(), DbError> {
     let one = connect(&config(":memory:")).await?;
     let two = connect(&config(":memory:")).await?;
     let mut script=one.execute("CREATE TABLE t(id INTEGER); INSERT INTO t VALUES (1),(2); SELECT * FROM t ORDER BY id; SELECT 3; INSERT INTO t VALUES (4)".into(),QueryOptions::new(10));
     let page = script.next_page().await?.unwrap();
     assert_eq!(page.rows, vec![vec![Value::Int(1)], vec![Value::Int(2)]]);
-    assert_eq!(page.rows_affected, Some(3));
+    assert_eq!(script.next_page().await?.unwrap().rows, vec![vec![Value::Int(3)]]);
+    assert_eq!(script.next_page().await?.unwrap().rows_affected, Some(3));
     assert_eq!(one.list_tables().await?.len(), 1);
     assert!(two.list_tables().await?.is_empty());
     let mut empty = one.execute("SELECT id FROM t WHERE false".into(), QueryOptions::new(10));
@@ -506,4 +507,14 @@ async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
         ],
     )
     .await
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    let setup = "CREATE TABLE people AS SELECT range AS id FROM range(1, 100)";
+    query(db.as_ref(), setup).await?;
+    let change = "UPDATE people SET id = id";
+    common::a_script_returns_every_result(db.as_ref(), "people", change).await;
+    Ok(())
 }

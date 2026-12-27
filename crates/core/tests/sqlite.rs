@@ -855,3 +855,82 @@ async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
     .await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_script_returns_every_result() {
+    let fx = fixture().await;
+    let change = "UPDATE people SET score = 1";
+    common::a_script_returns_every_result(fx.driver.as_ref(), "people", change).await;
+
+    // A long result does not hold back the statement after it.
+    let long =
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10001) SELECT i FROM n";
+    let sql = format!("{long}; SELECT 2");
+    let mut cursor = fx.driver.execute(sql, QueryOptions::new(10));
+    let page = cursor.next_page().await.expect("page").expect("first");
+    assert!(page.cut && page.complete && page.rows.len() == castordb_core::KEPT_ROWS);
+    let page = cursor.next_page().await.expect("page").expect("second");
+    assert!(page.done && page.result == 1);
+}
+
+#[tokio::test]
+async fn engine_sends_every_result_and_exports_one() {
+    let fx = fixture().await;
+    let (handle, mut events) = engine::spawn(10);
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await
+            .expect("event in time")
+            .expect("engine alive")
+    };
+    let send = |request| handle.send(request).expect("send");
+    let path = fx.path.clone();
+    send(Request::Connect(ConnectionConfig::Sqlite { path }));
+    assert!(matches!(next().await, Event::Connected { .. }));
+
+    let sql = "SELECT 1 AS a; SELECT 2 AS b; SELECT id FROM people ORDER BY id".into();
+    send(Request::Execute { id: 1, sql });
+    let mut pages = Vec::new();
+    for _ in 0..3 {
+        match next().await {
+            Event::Page { id: 1, page } => pages.push(page),
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!(
+        pages.iter().map(|page| page.result).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+
+    // Exporting the first result leaves the last one open.
+    let csv = fx.path.with_extension("csv");
+    send(Request::Export {
+        id: 1,
+        rest: false,
+        path: csv.clone(),
+        output: castordb_core::ExportFormat::Csv.into(),
+        columns: Arc::clone(&pages[0].columns),
+        loaded: Arc::new(pages[0].rows.clone()),
+    });
+    loop {
+        match next().await {
+            Event::ExportProgress { .. } => {}
+            Event::ExportFinished {
+                rows_written,
+                cursor_drained,
+                ..
+            } => {
+                assert!(rows_written == 1 && !cursor_drained);
+                break;
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    let text = std::fs::read_to_string(csv).expect("csv");
+    assert_eq!(text.lines().collect::<Vec<_>>(), ["a", "1"]);
+    send(Request::FetchMore { id: 1 });
+    match next().await {
+        Event::Page { id: 1, page } => assert_eq!(page.rows[0], [Value::Int(11)]),
+        other => panic!("unexpected event: {other:?}"),
+    }
+}

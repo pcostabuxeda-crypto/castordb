@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A script with several queries shows every result, each in its own tab under the editor. Before,
+  only the first one was shown. If a statement fails, the results before it stay.
+- The core API adds `Page::result`, `Page::complete`, `Page::cut`, `KEPT_ROWS` and the `rest` field
+  of `Request::Export`. A page that is `complete` but not `done` is followed by the next result.
 - Folders for saved connections. **Import connections** and **Export connections** move them between
   computers in a file that never has passwords.
 - Zoom the whole window from 80% to 200% with **Ctrl/Cmd and +**, **Ctrl/Cmd and -** and
@@ -61,6 +65,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - DuckDB columns of type `TIMESTAMPTZ` can be read. Every query with one failed.
 - Imports into ClickHouse and libSQL no longer lose the last digit of some decimal numbers.
 - SQL Server columns of type `xml` no longer show as `xml(max)`.
+- A script no longer waits until you have scrolled through a long result to run the statements
+  after it.
 - **Run** takes the whole of a SQL Server procedure, function or trigger, and of a MySQL one between
   `DELIMITER` lines, instead of stopping at its first `;`.
 - A script that fails after its own `BEGIN` no longer leaves the transaction open, which could

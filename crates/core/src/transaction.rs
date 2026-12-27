@@ -265,7 +265,7 @@ impl Run {
         let cancel = &self.options.cancel;
         let (inner, mut pages) = mpsc::channel(1);
         let interrupt = CancellationToken::new();
-        // The first page has been delivered, and some page has been thrown away.
+        // The user has the first page of the last result, and some page has been thrown away.
         let (mut answered, mut closed) = (false, false);
         let result = {
             let run = session.run(&self.sql, self.options.page_size, &inner, &interrupt);
@@ -283,13 +283,15 @@ impl Run {
                     Some(page) = pages.recv() => {
                         // shortcut: a script or a query with function calls is read to its end
                         // even if nobody wants the rest; use server-side cursors if that gets slow.
+                        // Between two results the script is still busy, and can be stopped.
+                        let busy = page.as_ref().is_ok_and(|page| page.complete && !page.done);
                         tokio::select! {
                             biased;
                             _ = self.stop.cancelled() => closed = true,
                             _ = cancel.cancelled() => closed = true,
                             _ = self.superseded.cancelled(), if answered => closed = true,
                             sent = tx.send(page), if !closed => match sent {
-                                Ok(()) => answered = true,
+                                Ok(()) => answered = !busy,
                                 Err(_) => closed = true,
                             },
                         }

@@ -367,8 +367,8 @@ impl ResultGrid {
                 self.refresh_single_stats();
             }
         }
-        self.has_more = !page.done;
-        self.complete = page.done;
+        self.complete = page.complete || page.done;
+        self.has_more = !self.complete;
         self.loading = false;
         // An open profile covers the newly loaded rows too.
         if self.inspector.as_ref().is_some_and(|i| i.profile.is_some()) {
@@ -1518,6 +1518,7 @@ mod tests {
             ],
             done: false,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         // Needs an open inspector and a cell, not a row.
         let _ = grid.profile(true);
@@ -1551,6 +1552,7 @@ mod tests {
             rows: vec![vec![Value::Int(4), Value::Null]],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         let id = profile(&grid);
         assert_eq!(id.rows, 4);
@@ -1593,6 +1595,7 @@ mod tests {
             rows: vec![],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         assert_eq!(grid.widths()[1], 520.0);
         let _ = grid.auto_fit();
@@ -1607,6 +1610,7 @@ mod tests {
             rows: vec![],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         assert_eq!(grid.widths().len(), 1);
         assert!(grid.manual.is_none());
@@ -1636,6 +1640,7 @@ mod tests {
             rows: vec![vec![Value::Int(1), Value::Text("blue".into())]],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         assert_eq!(grid.local.as_ref().unwrap().1.as_slice(), [3, 1, 0]);
         assert_eq!(grid.selected_text().unwrap().0, "2");
@@ -1661,6 +1666,7 @@ mod tests {
             rows,
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         grid
     }
@@ -1797,6 +1803,7 @@ mod tests {
             rows,
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         grid
     }
@@ -1921,6 +1928,7 @@ mod tests {
             rows: vec![row.clone(), row],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         let _ = grid.apply(GridAction::Pressed(keyboard::Modifiers::empty()));
         let _ = grid.apply(GridAction::Click {
@@ -2008,6 +2016,7 @@ mod tests {
             rows: vec![],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         assert_eq!(grid.layout.display(), [1, 0, 2]);
         assert_eq!(grid.hidden_columns(), 1);
@@ -2020,6 +2029,7 @@ mod tests {
             rows: vec![],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         assert_eq!(grid.layout.display(), [0]);
         assert!(!grid.layout_customized());

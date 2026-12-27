@@ -596,6 +596,39 @@ ORDER BY units DESC;";
 
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
+async fn render_results() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(
+        &mut app,
+        "SELECT country, COUNT(*) AS customers FROM customers
+GROUP BY country ORDER BY customers DESC;
+
+SELECT status, COUNT(*) AS orders FROM orders GROUP BY status;
+
+SELECT * FROM products ORDER BY price DESC;",
+    );
+    while app.tab().is_busy() {
+        receive(&mut app, &mut events).await?;
+    }
+    assert!(app.tab().grid.row_count() > 0);
+    let _ = app.update(Message::ShowResult(1));
+    app.notice = None;
+    capture(&app, &mut renderer, "results")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
 async fn render_profile() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await

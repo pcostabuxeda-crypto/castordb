@@ -152,7 +152,8 @@ pub async fn export(
             };
             match page {
                 Ok(Some(page)) => {
-                    let done = page.done;
+                    // Another result may follow, which is not part of this file.
+                    let done = page.done || page.complete;
                     // A send error means the writer failed; its error is reported below.
                     if tx.send(page.rows).await.is_err() {
                         break;
@@ -423,6 +424,7 @@ mod tests {
                     rows: vec![vec![Value::Int(2)]],
                     done: false,
                     rows_affected: None,
+                    ..crate::Page::default()
                 }))
                 .await;
             let _ = tx
@@ -457,6 +459,7 @@ mod tests {
                     rows: (0..rows).map(|i| vec![Value::Int(page * rows + i)]).collect(),
                     done: false,
                     rows_affected: None,
+                    ..crate::Page::default()
                 };
                 if tx.send(Ok(page)).await.is_err() {
                     break;
@@ -515,6 +518,7 @@ mod tests {
                     rows: vec![vec![Value::Text("later text".into())]],
                     done: true,
                     rows_affected: None,
+                    ..crate::Page::default()
                 }))
                 .await;
         });

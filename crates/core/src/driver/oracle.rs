@@ -32,7 +32,7 @@ use crate::config::{DriverKind, OracleConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::plan::PlanRow;
-use crate::query::{self, PageSender, QueryCursor, QueryOptions};
+use crate::query::{self, PageSender, QueryCursor, QueryOptions, Results};
 use crate::structure::Structure;
 use crate::transaction::{State, SAVEPOINT};
 use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableRef, Value};
@@ -511,12 +511,11 @@ struct Pages {
 }
 
 impl Pages {
-    fn send(&self, page: Page) -> Result<(), DbError> {
-        self.handle
-            .block_on(query::send_page(&self.tx, &self.cancel, page))
+    fn send(&self, page: Option<Page>) -> Result<(), DbError> {
+        self.handle.block_on(query::send(&self.tx, &self.cancel, page))
     }
 
-    /// Sends the full pages of a result and returns what is left for the last one.
+    /// Reads a result into `results`, sending its full pages.
     /// With `release`, commits before the first of them: the rest waits until the
     /// user scrolls, which must not hold locks. Errors in the first page still
     /// undo the script.
@@ -524,8 +523,10 @@ impl Pages {
         &self,
         conn: &Connection,
         sql: &str,
+        results: &mut Results,
+        last: bool,
         mut release: bool,
-    ) -> Result<(Arc<[ColumnMeta]>, Vec<Row>), DbError> {
+    ) -> Result<(), DbError> {
         let fetch = self.size.min(MAX_FETCH) as u32;
         let statement = conn.statement(sql)?.fetch_array_size(fetch).prefetch_rows(fetch);
         let cursor = statement.build()?.query(&[])?;
@@ -537,46 +538,39 @@ impl Pages {
                 type_name: column.data_type(),
             })
             .collect();
-        let mut rows = Vec::new();
+        self.send(results.begin(columns, last))?;
         for row in cursor {
             if self.cancel.is_cancelled() {
                 return Err(DbError::Cancelled);
             }
             let row = row?;
-            rows.push(
-                row.columns()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, column)| decode(&row, index, column))
-                    .collect::<Result<Row, _>>()?,
-            );
-            if rows.len() == self.size {
+            let values = row
+                .columns()
+                .iter()
+                .enumerate()
+                .map(|(index, column)| decode(&row, index, column))
+                .collect::<Result<Row, _>>()?;
+            if let Some(page) = results.push(values) {
                 if std::mem::take(&mut release) {
                     conn.commit()?;
                 }
-                self.send(Page {
-                    columns: Arc::clone(&columns),
-                    rows: std::mem::take(&mut rows),
-                    done: false,
-                    rows_affected: None,
-                })?;
+                self.send(Some(page))?;
+                if results.is_cut() {
+                    break;
+                }
             }
         }
-        Ok((columns, rows))
+        self.send(results.end_statement())
     }
 }
 
 fn run_protected(conn: &Connection, sql: &str, pages: &Pages) -> Result<(), DbError> {
     let statement = crate::sql::read_only_statement(DriverKind::Oracle, sql)?;
     conn.execute("SET TRANSACTION READ ONLY", &[])?;
-    let (columns, rows) = pages.stream(conn, statement, false)?;
+    let mut results = Results::new(pages.size);
+    pages.stream(conn, statement, &mut results, true, false)?;
     conn.rollback()?;
-    pages.send(Page {
-        columns,
-        rows,
-        done: true,
-        rows_affected: Some(0),
-    })
+    pages.send(Some(results.finish(Some(0))))
 }
 
 /// The session of an open transaction.
@@ -709,11 +703,11 @@ struct Done {
     affected: u64,
 }
 
-/// Runs the statements of a script in order and shows its first result.
+/// Runs the statements of a script in order and sends their results.
 /// Without `commit`, leaves the transaction open.
 fn run_script(conn: &Connection, sql: &str, pages: &Pages, commit: bool) -> Result<Done, DbError> {
     let statements = crate::params::statements(DriverKind::Oracle, sql);
-    let mut shown = None;
+    let mut results = Results::new(pages.size);
     let mut affected = 0u64;
     let mut ddl = false;
     // Such as "the password will expire", which says nothing of this script.
@@ -733,16 +727,10 @@ fn run_script(conn: &Connection, sql: &str, pages: &Pages, commit: bool) -> Resu
         let mut statement = conn.statement(text)?.build()?;
         if statement.is_query() {
             drop(statement);
-            if shown.is_some() {
-                conn.query(text, &[])?;
-                continue;
-            }
+            let last = index + 1 == statements.len();
             // The rows of `FOR UPDATE` cannot be read after a commit.
-            let release = commit
-                && index > 0
-                && index + 1 == statements.len()
-                && !text.to_uppercase().contains("UPDATE");
-            shown = Some(pages.stream(conn, text, release)?);
+            let release = commit && index > 0 && last && !text.to_uppercase().contains("UPDATE");
+            pages.stream(conn, text, &mut results, last, release)?;
             continue;
         }
         let dml = statement.is_dml();
@@ -758,13 +746,7 @@ fn run_script(conn: &Connection, sql: &str, pages: &Pages, commit: bool) -> Resu
     if commit {
         conn.commit()?;
     }
-    let (columns, rows) = shown.unwrap_or_else(|| (Arc::from(Vec::new()), Vec::new()));
-    pages.send(Page {
-        columns,
-        rows,
-        done: true,
-        rows_affected: Some(affected),
-    })?;
+    pages.send(Some(results.finish(Some(affected))))?;
     Ok(Done { ddl, affected })
 }
 
