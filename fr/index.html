@@ -345,6 +345,7 @@
         <h3 class="text-xl font-bold">Structure des tables <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Nouveau</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Faites un clic droit sur une table ou une vue et choisissez <strong>Structure</strong> pour voir ses clés, ses index et ses déclencheurs à côté du SQL qui la crée. <strong>Copy SQL</strong> copie le tout.</p>
         <p class="mt-3 leading-relaxed text-ink/80">PostgreSQL et SQL Server ne conservent pas ce SQL pour les tables : CastorDB l’écrit à partir du catalogue et vous le signale.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span> Ouvrez <strong>Functions and procedures</strong> dans l'explorateur pour en voir la liste. Cliquez sur une fonction ou une procédure pour lire son code dans un onglet, le modifier et l'exécuter. SQLite, Turso et libSQL ne peuvent pas en stocker.</p>
       </figcaption>
     </figure>
 
@@ -356,6 +357,7 @@
         <h3 class="text-xl font-bold">Thèmes clair et sombre <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Nouveau</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Choisissez <strong>Dark</strong>, <strong>Light</strong> ou <strong>System</strong> sur la page d’accueil ou dans la palette de commandes. Le changement est immédiat, et <strong>System</strong> suit le système d’exploitation tant que l’application est ouverte.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Les graphiques et les diagrammes sont exportés avec les couleurs affichées.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span> Agrandez ou réduisez toute la fenêtre, de 80 % à 200 %, avec <kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl</kbd> et <kbd class="rounded border border-line bg-white px-1.5 text-sm">+</kbd> ou <kbd class="rounded border border-line bg-white px-1.5 text-sm">-</kbd>. CastorDB retient la taille.</p>
       </figcaption>
     </figure>
 
@@ -378,6 +380,50 @@
         <h3 class="text-xl font-bold">Comparer les lignes <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Nouveau</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Choisissez une table sur chacune de deux connexions et trouvez les lignes manquantes, en trop ou modifiées, avec l'ancienne et la nouvelle valeur de chaque changement. Les deux tables peuvent être sur des moteurs différents.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Les lignes sont associées par clé primaire, ou par les colonnes de votre choix. Rien n'est écrit dans les deux bases de données.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-transaction.png" width="1920" height="1230" loading="lazy"
+           alt="Un nouveau client dans une transaction ouverte, avec Commit et Roll back"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Transactions <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Cliquez sur <strong>Begin transaction</strong>, exécutez vos modifications et regardez le résultat avant de l'enregistrer. <strong>Commit</strong> enregistre les modifications et <strong>Roll back</strong> les annule.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Tous les onglets de la connexion partagent la transaction, et CastorDB demande confirmation avant de déconnecter ou de fermer si une transaction est ouverte. Avec MySQL, MariaDB et Oracle, les instructions comme <code>CREATE</code> ou <code>DROP</code> sont validées d'elles-mêmes. Non disponible avec ClickHouse, Turso et libSQL.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-value-search.png" width="1920" height="1230" loading="lazy"
+           alt="Tables et colonnes de la base d'exemple qui contiennent le texte 99, avec leur nombre de lignes"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Trouver une valeur <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Vous ne savez pas quelle table contient cet e-mail ou ce code de commande ? <strong>Find a value</strong> cherche dans toutes les tables, compte les lignes trouvées dans chaque colonne et les ouvre en un clic.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">La casse est ignorée et le texte est aussi trouvé dans des valeurs plus longues, des nombres et des dates. Les vues et les colonnes binaires sont ignorées. Les tables sont lues en entier, donc une grande base prend du temps : arrêtez quand vous voulez et gardez ce qui a été trouvé.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-table-form.png" width="1920" height="1230" loading="lazy"
+           alt="Formulaire d'une nouvelle table de factures avec quatre colonnes, un index unique et le SQL exécuté"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Créer et modifier des tables <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Remplissez un formulaire avec colonnes, types, valeurs par défaut, clés et index. Le SQL reste toujours visible et rien ne s'exécute avant votre clic sur le bouton.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Pour modifier une table, ouvrez sa <strong>Structure</strong> et choisissez <strong>Modify</strong>. Vous voyez ce qui sera perdu avant de supprimer une colonne. Chaque moteur permet des modifications différentes.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-backup.png" width="1920" height="1230" loading="lazy"
+           alt="Sauvegarde des cinq tables et vues de la base d'exemple"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Sauvegarder dans un fichier SQL <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Choisissez des tables et des vues et enregistrez-les avec leurs lignes dans un seul fichier <code>.sql</code> qui les recrée sur le même moteur. Cela fonctionne aussi avec les connexions en lecture seule.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">En cas d'échec ou d'arrêt, le fichier que vous aviez déjà reste intact. Les utilisateurs, les droits et les procédures ne sont pas inclus. Pour une base très grande ou très active, utilisez l'outil de sauvegarde de son serveur.</p>
       </figcaption>
     </figure>
 
@@ -431,7 +477,7 @@
     <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
-        <h3 class="mt-4 font-semibold">Cinq moteurs de bases de données</h3>
+        <h3 class="mt-4 font-semibold">Huit moteurs de bases de données</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Déposez un fichier SQLite ou DuckDB sur la fenêtre, collez l’URL d’un serveur, ou saisissez l’hôte, le port, la base, l’utilisateur, le mot de passe et le mode SSL.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
@@ -450,6 +496,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m0 12l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
         <h3 class="mt-4 font-semibold">Import CSV transactionnel</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Détecte le séparateur, l’en-tête et les types de colonnes, affiche un aperçu de 100 lignes et importe tout le fichier en une transaction : si une valeur ne convient pas, rien n’est importé. Lit les fichiers UTF-8 et UTF-16.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span> Importez aussi des fichiers Excel, OpenDocument, JSON et Parquet, avec le même aperçu et le même choix de types, dans une table de n'importe quel moteur.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6M9 15h6"/></svg>
@@ -468,6 +515,7 @@
         <h3 class="mt-4 font-semibold">Plusieurs connexions</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Gardez plusieurs bases ouvertes dans une seule fenêtre. Chaque espace de travail a ses onglets, ses résultats et son explorateur, et les requêtes continuent quand vous passez de l’un à l’autre.</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">Activez la restauration de session pour retrouver vos onglets, fichiers et brouillons non enregistrés après un redémarrage. La copie de récupération est chiffrée et aucune requête ne s’exécute toute seule.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Prochaine version</span> Rangez les connexions enregistrées dans des dossiers et exportez-les dans un fichier pour changer d'ordinateur ou les partager avec votre équipe. Le fichier ne contient jamais de mots de passe.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>

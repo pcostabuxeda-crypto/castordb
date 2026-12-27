@@ -345,6 +345,7 @@
         <h3 class="text-xl font-bold">表结构 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">右键点击表或视图并选择 <strong>Structure</strong>，即可查看它的键、索引和触发器，旁边是创建它的 SQL。<strong>Copy SQL</strong> 可复制全部内容。</p>
         <p class="mt-3 leading-relaxed text-ink/80">PostgreSQL 和 SQL Server 不保存表的这段 SQL，因此 CastorDB 会根据系统目录生成，并给出提示。</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 在资源管理器中打开 <strong>Functions and procedures</strong> 即可列出函数和存储过程。点击其中一个，可在查询标签页中查看、修改并执行其代码。SQLite、Turso 和 libSQL 无法存储它们。</p>
       </figcaption>
     </figure>
 
@@ -356,6 +357,7 @@
         <h3 class="text-xl font-bold">浅色和深色主题 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">在主页或命令面板中选择 <strong>Dark</strong>、<strong>Light</strong> 或 <strong>System</strong>。更改立即生效，选择 <strong>System</strong> 时，应用打开期间会跟随操作系统。</p>
         <p class="mt-3 leading-relaxed text-ink/80">图表和关系图会按你看到的颜色导出。</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 使用 <kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl</kbd> 加 <kbd class="rounded border border-line bg-white px-1.5 text-sm">+</kbd> 或 <kbd class="rounded border border-line bg-white px-1.5 text-sm">-</kbd>，可将整个窗口从 80% 缩放到 200%。CastorDB 会记住缩放比例。</p>
       </figcaption>
     </figure>
 
@@ -378,6 +380,50 @@
         <h3 class="text-xl font-bold">比较行数据 <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">新增</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">在两个连接中各选一个表，找出缺少、多出或已更改的行，并显示每处更改的旧值和新值。两个表可以位于不同的数据库引擎中。</p>
         <p class="mt-3 leading-relaxed text-ink/80">行按主键或你选择的列配对。不会向任何一个数据库写入内容。</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-transaction.png" width="1920" height="1230" loading="lazy"
+           alt="打开的事务中新增的一位客户，以及 Commit 和 Roll back"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">事务 <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">点击 <strong>Begin transaction</strong>，执行更改，并在保存前查看结果。<strong>Commit</strong> 保存更改，<strong>Roll back</strong> 撤销更改。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">同一连接的所有标签页共用该事务；事务未结束时，断开连接或关闭前 CastorDB 会先询问。在 MySQL、MariaDB 和 Oracle 上，<code>CREATE</code> 或 <code>DROP</code> 等语句会自动提交。ClickHouse、Turso 和 libSQL 不支持此功能。</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-value-search.png" width="1920" height="1230" loading="lazy"
+           alt="示例数据库中包含文本 99 的表和列及其行数"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">查找值 <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">不确定某个邮箱或订单号在哪张表里？<strong>Find a value</strong> 会搜索所有表，统计每一列的匹配行数，点击一下即可打开这些行。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">搜索不区分大小写，也能在较长的值、数字和日期中找到文本。视图和二进制列会被跳过。由于会读取整张表，大型数据库需要一些时间：你可以随时停止，并保留已找到的结果。</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-table-form.png" width="1920" height="1230" loading="lazy"
+           alt="新建发票表的表单，包含四个列、一个唯一索引以及将要执行的 SQL"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">创建和修改表 <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">在表单中填写列、类型、默认值、键和索引。SQL 始终可见，点击按钮之前不会执行任何内容。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">要修改表，请打开它的 <strong>Structure</strong> 并选择 <strong>Modify</strong>。删除列之前会显示将丢失的内容。每种引擎允许的更改有所不同。</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-backup.png" width="1920" height="1230" loading="lazy"
+           alt="正在备份示例数据库的五个表和视图"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">备份到 SQL 文件 <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">选择表和视图，将它们连同行数据保存到一个 <code>.sql</code> 文件中，可在同一种引擎上重新创建。只读连接也可以使用。</p>
+        <p class="mt-3 leading-relaxed text-ink/80">如果失败或被你停止，已有的文件会保持原样。不包含用户、权限和存储过程。对于非常大或繁忙的数据库，请使用其服务器自带的备份工具。</p>
       </figcaption>
     </figure>
 
@@ -431,7 +477,7 @@
     <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
-        <h3 class="mt-4 font-semibold">五种数据库引擎</h3>
+        <h3 class="mt-4 font-semibold">八种数据库引擎</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">将 SQLite 或 DuckDB 文件拖到窗口中，粘贴服务器的 URL，或输入主机、端口、数据库、用户、密码和 SSL 模式。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
@@ -450,6 +496,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m0 12l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
         <h3 class="mt-4 font-semibold">事务性 CSV 导入</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">自动检测分隔符、表头和列类型，预览 100 行，并在一个事务中导入整个文件：只要有一个值不符合要求，就不会导入任何数据。支持 UTF-8 和 UTF-16 文件。</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 还可以导入 Excel、OpenDocument、JSON 和 Parquet 文件，同样提供预览和类型选择，可导入任何引擎的表。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6M9 15h6"/></svg>
@@ -468,6 +515,7 @@
         <h3 class="mt-4 font-semibold">多个连接</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">在一个窗口中同时打开多个数据库。每个工作区都有自己的标签页、结果和对象浏览器，切换时查询会继续运行。</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">启用会话恢复后，重启即可找回标签页、文件和未保存的草稿。恢复副本经过加密，也不会自动运行任何查询。</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">下一版本</span> 将已保存的连接整理到文件夹中，并导出为文件，以便更换电脑或与团队共享。该文件绝不包含密码。</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>

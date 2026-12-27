@@ -345,6 +345,7 @@
         <h3 class="text-xl font-bold">Estructura de las tablas <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Nuevo</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Haz clic derecho en una tabla o vista y elige <strong>Structure</strong> para ver sus claves, índices y disparadores junto al SQL que la crea. <strong>Copy SQL</strong> lo copia todo.</p>
         <p class="mt-3 leading-relaxed text-ink/80">PostgreSQL y SQL Server no guardan ese SQL para las tablas: CastorDB lo escribe a partir del catálogo y te lo indica.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span> Abre <strong>Functions and procedures</strong> en el explorador para ver la lista. Haz clic en una función o un procedimiento para leer su código en una pestaña, cambiarlo y ejecutarlo. SQLite, Turso y libSQL no pueden guardarlos.</p>
       </figcaption>
     </figure>
 
@@ -356,6 +357,7 @@
         <h3 class="text-xl font-bold">Temas claro y oscuro <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Nuevo</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Elige <strong>Dark</strong>, <strong>Light</strong> o <strong>System</strong> en la página de inicio o en la paleta de comandos. Cambia al instante, y <strong>System</strong> sigue al sistema operativo mientras la app está abierta.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Los gráficos y los diagramas se exportan con los colores que ves.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span> Haz toda la ventana más grande o más pequeña, del 80 % al 200 %, con <kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl</kbd> y <kbd class="rounded border border-line bg-white px-1.5 text-sm">+</kbd> o <kbd class="rounded border border-line bg-white px-1.5 text-sm">-</kbd>. CastorDB recuerda el tamaño.</p>
       </figcaption>
     </figure>
 
@@ -378,6 +380,50 @@
         <h3 class="text-xl font-bold">Comparar filas <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Nuevo</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Elige una tabla en cada una de dos conexiones y encuentra las filas que faltan, sobran o han cambiado, con el valor antiguo y el nuevo de cada cambio. Las dos tablas pueden ser de motores distintos.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Las filas se emparejan por clave primaria, o por las columnas que elijas. No se escribe nada en ninguna de las dos bases de datos.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-transaction.png" width="1920" height="1230" loading="lazy"
+           alt="Un cliente nuevo dentro de una transacción abierta, con Commit y Roll back"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Transacciones <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Haz clic en <strong>Begin transaction</strong>, ejecuta tus cambios y mira el resultado antes de guardarlo. <strong>Commit</strong> guarda los cambios y <strong>Roll back</strong> los deshace.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Todas las pestañas de la conexión comparten la transacción, y CastorDB pregunta antes de desconectar o cerrar con una abierta. En MySQL, MariaDB y Oracle, las sentencias como <code>CREATE</code> o <code>DROP</code> se confirman solas. No está disponible en ClickHouse, Turso ni libSQL.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-value-search.png" width="1920" height="1230" loading="lazy"
+           alt="Tablas y columnas de la base de datos de ejemplo que contienen el texto 99, con su número de filas"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Buscar un valor <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">¿No sabes en qué tabla está ese correo o ese código de pedido? <strong>Find a value</strong> busca en todas las tablas, cuenta las filas que coinciden en cada columna y las abre con un clic.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">No distingue mayúsculas y también encuentra texto dentro de valores más largos, números y fechas. Omite las vistas y las columnas binarias. Lee las tablas enteras, así que una base de datos grande tarda un rato: detenlo cuando quieras y conserva lo encontrado.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-table-form.png" width="1920" height="1230" loading="lazy"
+           alt="Formulario de una tabla nueva de facturas con cuatro columnas, un índice único y el SQL que se ejecuta"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Crear y modificar tablas <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Rellena un formulario con columnas, tipos, valores por defecto, claves e índices. El SQL siempre está a la vista y no se ejecuta nada hasta que haces clic en el botón.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Para cambiar una tabla, abre su <strong>Structure</strong> y elige <strong>Modify</strong>. Antes de eliminar una columna ves lo que se pierde. Cada motor permite cambios distintos.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-backup.png" width="1920" height="1230" loading="lazy"
+           alt="Copia de seguridad de las cinco tablas y vistas de la base de datos de ejemplo"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Copia de seguridad en un archivo SQL <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Elige tablas y vistas y guárdalas con sus filas en un solo archivo <code>.sql</code> que las vuelve a crear en el mismo motor. También funciona en conexiones de solo lectura.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Si falla o lo detienes, el archivo que ya tenías se queda como estaba. No incluye usuarios, permisos ni procedimientos. Para una base de datos muy grande o con mucha actividad, usa la herramienta de copia de seguridad de su servidor.</p>
       </figcaption>
     </figure>
 
@@ -431,7 +477,7 @@
     <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
-        <h3 class="mt-4 font-semibold">Cinco motores de bases de datos</h3>
+        <h3 class="mt-4 font-semibold">Ocho motores de bases de datos</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Suelta un archivo SQLite o DuckDB en la ventana, pega la URL de un servidor, o introduce host, puerto, base de datos, usuario, contraseña y modo SSL.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
@@ -450,6 +496,7 @@
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m0 12l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
         <h3 class="mt-4 font-semibold">Importación de CSV en una transacción</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Detecta el separador, el encabezado y los tipos de columna, muestra 100 filas de vista previa e importa todo el archivo en una transacción: si un valor no encaja, no se importa nada. Lee archivos UTF-8 y UTF-16.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span> Importa también archivos Excel, OpenDocument, JSON y Parquet, con la misma vista previa y elección de tipos, a una tabla de cualquier motor.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6M9 15h6"/></svg>
@@ -468,6 +515,7 @@
         <h3 class="mt-4 font-semibold">Varias conexiones</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Ten varias bases de datos abiertas en una ventana. Cada espacio de trabajo tiene sus pestañas, resultados y explorador, y las consultas siguen en marcha cuando cambias de uno a otro.</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">Activa la restauración de sesión para recuperar pestañas, archivos y borradores sin guardar al reiniciar. La copia de recuperación va cifrada y ninguna consulta se ejecuta sola.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span> Guarda las conexiones en carpetas y expórtalas a un archivo para cambiar de ordenador o compartirlas con tu equipo. El archivo nunca lleva contraseñas.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
