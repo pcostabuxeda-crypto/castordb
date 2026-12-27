@@ -18,6 +18,7 @@ use crate::safety::{Environment, Safety};
 #[derive(Debug, Clone)]
 pub enum FormMessage {
     Name(String),
+    Folder(String),
     Environment(Environment),
     Color(String),
     ReadOnly(bool),
@@ -71,6 +72,7 @@ pub struct ConnectionForm {
     /// The saved profile being edited, if any.
     pub profile_id: Option<String>,
     pub name: String,
+    pub folder: String,
     pub safety: Safety,
     pub kind: DriverKind,
     pub local_path: String,
@@ -94,6 +96,7 @@ impl Default for ConnectionForm {
         Self {
             profile_id: None,
             name: String::new(),
+            folder: String::new(),
             safety: Safety::default(),
             kind: DriverKind::Sqlite,
             local_path: String::new(),
@@ -219,6 +222,7 @@ impl ConnectionForm {
         let mut form = Self {
             profile_id: Some(profile.id.clone()),
             name: profile.name.clone(),
+            folder: profile.folder.clone(),
             safety: profile.safety.clone(),
             kind: profile.kind(),
             save_password: profile.save_password,
@@ -321,6 +325,7 @@ impl ConnectionForm {
     pub fn update(&mut self, message: FormMessage) -> Option<String> {
         match message {
             FormMessage::Name(name) => self.name = name,
+            FormMessage::Folder(folder) => self.folder = folder,
             FormMessage::Environment(env) => {
                 self.safety.environment = env;
                 if env == Environment::Production {
@@ -705,6 +710,7 @@ impl ConnectionForm {
             safety: self.safety.clone(),
             id,
             name: self.name.trim().to_owned(),
+            folder: self.folder.trim().to_owned(),
             target,
             save_password: self.save_password
                 && !matches!(self.kind, DriverKind::Sqlite | DriverKind::DuckDb),
@@ -939,6 +945,7 @@ impl ConnectionForm {
                 "Connection name",
                 input("My database", &self.name, FormMessage::Name)
             ),
+            field("Folder", input("None", &self.folder, FormMessage::Folder)),
             target,
             row![
                 field(

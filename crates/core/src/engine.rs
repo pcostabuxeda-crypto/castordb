@@ -21,6 +21,7 @@ use crate::error::DbError;
 use crate::export::{self, Output};
 use crate::import::{self, ImportPlan, ImportProgress};
 use crate::query::{QueryCursor, QueryOptions};
+use crate::routines::{self, Routine};
 use crate::sample;
 use crate::transaction::{Status, Transaction};
 use crate::transfer;
@@ -73,6 +74,12 @@ pub enum Request {
         id: QueryId,
         table: TableRef,
     },
+    /// Lists functions and procedures with [`Event::RoutinesListed`].
+    ListRoutines {
+        id: QueryId,
+    },
+    /// Reads the code of one with [`Event::RoutineLoaded`].
+    LoadRoutine(Routine),
     ApplyEdits {
         id: QueryId,
         plan: Arc<crate::edits::EditPlan>,
@@ -147,6 +154,14 @@ pub enum Event {
     QueriesListed {
         id: QueryId,
         result: Result<Vec<Running>, String>,
+    },
+    RoutinesListed {
+        id: QueryId,
+        result: Result<Vec<Routine>, String>,
+    },
+    RoutineLoaded {
+        name: String,
+        result: Result<String, String>,
     },
     QueryStopped {
         id: QueryId,
@@ -447,6 +462,34 @@ impl Engine {
                     };
                     let _ = events.send(Event::QueryStopped {
                         id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
+            Request::ListRoutines { id } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => routines::list(driver.as_ref()).await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::RoutinesListed {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
+            Request::LoadRoutine(routine) => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => routines::definition(driver.as_ref(), &routine).await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::RoutineLoaded {
+                        name: routine.name,
                         result: result.map_err(|error| error.to_string()),
                     });
                 });
