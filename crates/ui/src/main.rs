@@ -25,6 +25,7 @@ mod profiles;
 mod profiling;
 mod query_tab;
 mod rendering;
+mod routines;
 mod safety;
 mod sidebar;
 mod structure;

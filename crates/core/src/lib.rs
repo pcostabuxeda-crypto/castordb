@@ -21,6 +21,7 @@ pub mod insert;
 pub mod params;
 pub mod plan;
 pub mod query;
+pub mod routines;
 pub mod sample;
 pub mod schema;
 pub mod search;

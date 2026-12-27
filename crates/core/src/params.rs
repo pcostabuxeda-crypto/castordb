@@ -127,8 +127,13 @@ pub(crate) fn without_delimiters(sql: &str) -> Cow<'_, str> {
 /// it, but with Oracle's rules for PL/SQL and libSQL's for triggers, because
 /// their drivers send one statement at a time.
 pub fn statement_at(kind: Option<DriverKind>, sql: &str, offset: usize) -> Option<Range<usize>> {
-    let Some(kind @ (DriverKind::Oracle | DriverKind::LibSql)) = kind else {
-        return crate::sql::statement_at(sql, offset);
+    let kind = match kind {
+        Some(kind @ (DriverKind::Oracle | DriverKind::LibSql)) => kind,
+        Some(DriverKind::MySql) => return mysql_statement_at(sql, offset),
+        Some(DriverKind::SqlServer) => {
+            return batch_at(sql, offset).or_else(|| crate::sql::statement_at(sql, offset))
+        }
+        _ => return crate::sql::statement_at(sql, offset),
     };
     let pieces = pieces(kind, sql);
     let next = pieces.partition_point(|(end, _)| *end < offset) + 1;
@@ -136,6 +141,72 @@ pub fn statement_at(kind: Option<DriverKind>, sql: &str, offset: usize) -> Optio
     before
         .find_map(|(_, range)| range.clone())
         .or_else(|| pieces.iter().find_map(|(_, range)| range.clone()))
+}
+
+/// The statement of a MySQL script around `offset`. After a `DELIMITER` line,
+/// a statement ends with that delimiter and can have `;` inside.
+fn mysql_statement_at(sql: &str, offset: usize) -> Option<Range<usize>> {
+    let trimmed = |range: Range<usize>| {
+        let text = &sql[range.clone()];
+        let from = range.start + text.len() - text.trim_start().len();
+        (!text.trim().is_empty()).then(|| from..from + text.trim().len())
+    };
+    let mut delimiter = ";";
+    // Where the current statement starts, or the text after the last delimiter.
+    let (mut start, mut pos) = (0, 0);
+    let mut last = None;
+    for line in sql.split_inclusive('\n') {
+        let end = pos + line.len();
+        let next = line
+            .trim_end()
+            .split_once([' ', '\t'])
+            .filter(|(word, next)| word.eq_ignore_ascii_case("DELIMITER") && !next.trim().is_empty())
+            .map(|(_, next)| next.trim());
+        if let Some(next) = next {
+            if delimiter == ";" && offset < pos {
+                break;
+            }
+            if delimiter != ";" && offset < end {
+                return trimmed(start..pos).or(last);
+            }
+            (delimiter, start) = (next, end);
+        } else if delimiter != ";" {
+            let mut from = pos;
+            while let Some(found) = sql[from..end].find(delimiter) {
+                let stop = from + found;
+                last = trimmed(start..stop).or(last);
+                from = stop + delimiter.len();
+                start = from;
+                if offset <= from && last.is_some() {
+                    return last;
+                }
+            }
+        }
+        pos = end;
+    }
+    if delimiter != ";" || (last.is_some() && offset >= start && trimmed(start..sql.len()).is_none()) {
+        return trimmed(start..sql.len()).or(last);
+    }
+    // Outside those lines, the text after the last one or all of it.
+    let start = if offset >= start { start } else { 0 };
+    crate::sql::statement_at(&sql[start..], offset - start)
+        .map(|range| range.start + start..range.end + start)
+}
+
+/// In SQL Server, a procedure, function or trigger goes on until the end of
+/// the script, whatever `;` it has.
+fn batch_at(sql: &str, offset: usize) -> Option<Range<usize>> {
+    let start = crate::sql::split_statements(sql).into_iter().find(|range| {
+        let mut words = sql[range.clone()]
+            .split(|c| !is_word_char(c))
+            .filter(|word| !word.is_empty())
+            .map(str::to_ascii_uppercase);
+        matches!(words.next().as_deref(), Some("CREATE" | "ALTER"))
+            && words
+                .find(|word| !matches!(word.as_str(), "OR" | "ALTER"))
+                .is_some_and(|word| matches!(word.as_str(), "PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER"))
+    })?;
+    (offset >= start.start).then(|| start.start..sql.trim_end().len())
 }
 
 /// Where each piece of a script ends, after its `;`, and its statement. There
@@ -395,6 +466,45 @@ mod tests {
 
     fn text(name: &str, value: &str) -> BTreeMap<String, Param> {
         BTreeMap::from([(name.into(), Param::Text(value.into()))])
+    }
+
+    #[test]
+    fn run_takes_a_whole_routine() {
+        let at = |kind, sql: &str, text: &str| {
+            let offset = sql.find(text).expect("text");
+            statement_at(Some(kind), sql, offset).map(|range| sql[range].to_owned())
+        };
+        let body = "CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END";
+        let script =
+            format!("SELECT 0;\nDELIMITER $$\n{body} $$\nCREATE x; y$$\n\nDELIMITER ;\nSELECT 3; SELECT 4;");
+        let mysql = |text| at(DriverKind::MySql, &script, text);
+        assert_eq!(mysql("CT 0").as_deref(), Some("SELECT 0"));
+        for text in ["DELIMITER $$", "CREATE P", "SELECT 2", "$$\nC"] {
+            assert_eq!(mysql(text).as_deref(), Some(body), "{text}");
+        }
+        for text in ["CREATE x", "y$$", "DELIMITER ;"] {
+            assert_eq!(mysql(text).as_deref(), Some("CREATE x; y"), "{text}");
+        }
+        assert_eq!(mysql("SELECT 3").as_deref(), Some("SELECT 3"));
+        assert_eq!(mysql("CT 4").as_deref(), Some("SELECT 4"));
+        let alone = format!("DELIMITER $$\n{body} $$\nDELIMITER ;\n");
+        for offset in [0, 30, alone.len()] {
+            let range = statement_at(Some(DriverKind::MySql), &alone, offset).expect("statement");
+            assert_eq!(&alone[range], body, "{offset}");
+        }
+        assert_eq!(statement_at(Some(DriverKind::MySql), "", 0), None);
+
+        let script = "SELECT 0;\n/* p; */ create or alter proc p AS SELECT 1; SELECT 2;\n";
+        let server = |text| at(DriverKind::SqlServer, script, text);
+        assert_eq!(server("CT 0").as_deref(), Some("SELECT 0"));
+        let all = Some("create or alter proc p AS SELECT 1; SELECT 2;");
+        assert_eq!(server("proc"), all.map(String::from));
+        assert_eq!(server("SELECT 2"), all.map(String::from));
+        let table = "CREATE TABLE function_log(a int); SELECT 1";
+        assert_eq!(
+            at(DriverKind::SqlServer, table, "SELECT 1").as_deref(),
+            Some("SELECT 1")
+        );
     }
 
     #[test]

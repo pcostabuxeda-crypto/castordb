@@ -157,6 +157,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
+- **[Organize and share connections](#organize-and-share-connections)**. In the next release, group
+  connections in folders and take them to another computer in a file without passwords.
 - **[Active queries](#active-queries)**. See what the server is running and stop a query that
   takes too long or blocks others.
 - **[Check the server's certificate](#encryption-and-certificates)**. Refuse a server that is not
@@ -173,6 +175,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   try queries with volume.
 - **[Back up to a SQL file](#back-up-to-a-sql-file)**. In the next release, save the tables you choose, with their
   rows, in one file that creates them again.
+- **[Functions and procedures](#functions-and-procedures)**. In the next release, see the ones in your
+  database and open their code to change it.
 - **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
   triggers and SQL definition.
 - **[Compare rows](#compare-rows)**. Find the rows that are missing, extra or
@@ -454,6 +458,26 @@ tools for backups. Unique keys are listed with the keys. The other indexes have 
 
 ![The keys, indexes and SQL definition of order_items in the sample database](docs/assets/workspace-structure.png)
 
+### Functions and procedures
+
+This will be part of the next release. Open **Functions and procedures** in the explorer to list the
+ones in your database. The filter above the list finds them by name. Click one to open its code in a new
+query tab, change it and click **Run**. Nothing changes on the server until then.
+
+| Engine | What the list has |
+| --- | --- |
+| PostgreSQL | Functions and procedures, without aggregates or those of extensions |
+| MySQL and MariaDB | Functions and procedures of the current database |
+| SQL Server | Functions and procedures written in T-SQL |
+| Oracle | Functions, procedures and packages, with the body of a package apart |
+| ClickHouse | Functions created with SQL |
+| DuckDB | Macros. Their code does not show the default values of parameters, so add them again before you run it |
+
+SQLite and libSQL cannot store functions. For SQL Server, change `CREATE` to `ALTER` or
+`CREATE OR ALTER` before you run the code of one that exists. For ClickHouse, change it to
+`CREATE OR REPLACE`. MySQL has no way to replace one, so drop it first.
+If the server does not show the code, it is encrypted or your user needs another permission.
+
 ### Find a value
 
 In the next release, click **Find a value** in the explorer to see which tables and columns have a text, such as
@@ -651,6 +675,21 @@ The **×** beside the active workspace closes just that connection. A dot marks
 unsaved SQL. CastorDB asks about those tabs before closing a workspace or the window.
 
 ![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
+
+### Organize and share connections
+
+This will be part of the next release. Write a name in **Folder** when you save a connection and it
+appears under that folder in the explorer. Click a folder to close or open it. Connections without
+a folder stay at the top.
+
+The arrows beside **Connections** import and export the saved ones as a `.toml` file. Use it to change
+computer or to give your team the same list.
+
+- **No passwords.** The file has the name, folder, server, port, database, user, SSH server, colors and
+  file paths, so share it only with people who can know them. Everyone types their own
+  passwords and confirms the SSH server's key again.
+- **Nothing is replaced.** Import adds the connections you do not have yet and leaves yours as they are.
+- **Check the paths.** Database files, certificates and private keys may be in another place on the other computer.
 
 ### ClickHouse
 

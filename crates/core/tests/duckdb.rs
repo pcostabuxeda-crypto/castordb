@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
 #[path = "common/transaction.rs"]
 mod transaction;
 #[path = "common/transfer.rs"]
@@ -488,4 +490,30 @@ async fn a_script_gives_a_database_the_tables_of_another() {
 #[tokio::test]
 async fn invented_rows_fit_their_tables() {
     transfer::invent(config(":memory:")).await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    routines::routines_are_listed_and_created_again(
+        db.as_ref(),
+        &[
+            (
+                "macro main.Add One(a)",
+                "CREATE MACRO \"Add One\"(a) AS a + 1, (a, b) AS a + b",
+                "DROP MACRO \"Add One\"",
+            ),
+            (
+                "macro main.price(net, tax)",
+                "CREATE MACRO price(net, tax := 0.21) AS net * (1 + tax)",
+                "DROP MACRO price",
+            ),
+            (
+                "macro main.upto(n)",
+                "CREATE MACRO upto(n) AS TABLE SELECT * FROM range(n) WHERE range <> 2",
+                "DROP MACRO TABLE upto",
+            ),
+        ],
+    )
+    .await
 }
