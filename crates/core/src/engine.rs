@@ -491,6 +491,8 @@ impl Engine {
                         None => Err(DbError::NotConnected),
                     };
                     let _ = reply.send(result).await;
+                });
+            }
             Request::ListRoutines { id } => {
                 let driver = self.driver.clone();
                 let events = self.events.clone();
