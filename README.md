@@ -25,24 +25,24 @@
   &nbsp;
   <a href="https://castordb.dev">castordb.dev</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.6.0">v0.6.0 release notes</a>
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.7.0">v0.7.0 release notes</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">MIT license</a>
 </p>
 
 ## Download
 
-**CastorDB v0.6.0** is an early desktop release. Try the sample database first. SQL runs
+**CastorDB v0.7.0** is an early desktop release. Try the sample database first. SQL runs
 against the connected database and can change or delete data.
 
 | Download | Start CastorDB |
 | --- | --- |
-| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
-| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
-| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
+| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.7.0/castordb-v0.7.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
+| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.7.0/castordb-v0.7.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
+| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.7.0/castordb-v0.7.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.7.0/castordb-v0.7.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
 On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/SHA256SUMS).
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.7.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
 See the [code signing policy](CODE_SIGNING.md).
@@ -117,7 +117,7 @@ memory on the same machine.
 | Built with | Rust, Iced | Java, Eclipse | Electron | Native | Java, IntelliJ Platform |
 | Startup | 0.12 s¹ | 4.44 s | 0.61 s | Not measured | Not measured |
 | Private memory | 12 MiB¹ | 501 MiB | 1,068 MiB | Not measured | Not measured |
-| Size on disk | 80 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
+| Size on disk | 83 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
 | Linux | Yes | Yes | Yes | Yes | Yes |
 
 Measured as in the cards above with DBeaver 26.3.0 CE and Beekeeper Studio 6.3.5. TablePlus
@@ -157,7 +157,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
-- **[Organize and share connections](#organize-and-share-connections)**. In the next release, group
+- **[Organize and share connections](#organize-and-share-connections)**. Group
   connections in folders and take them to another computer in a file without passwords.
 - **[Active queries](#active-queries)**. See what the server is running and stop a query that
   takes too long or blocks others.
@@ -167,28 +167,28 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
-- **[Find a value](#find-a-value)**. In the next release, look for an email or a code in every table and
+- **[Find a value](#find-a-value)**. Look for an email or a code in every table and
   column at once.
-- **[Create and modify tables](#create-and-modify-tables)**. In the next release, fill in a form with columns, types,
+- **[Create and modify tables](#create-and-modify-tables)**. Fill in a form with columns, types,
   keys and indexes, and see the SQL before it runs.
-- **[Add test data](#add-test-data)**. In the next release, fill a table with invented rows that look real, to
+- **[Add test data](#add-test-data)**. Fill a table with invented rows that look real, to
   try queries with volume.
-- **[Back up to a SQL file](#back-up-to-a-sql-file)**. In the next release, save the tables you choose, with their
+- **[Back up to a SQL file](#back-up-to-a-sql-file)**. Save the tables you choose, with their
   rows, in one file that creates them again.
-- **[Functions and procedures](#functions-and-procedures)**. In the next release, see the ones in your
+- **[Functions and procedures](#functions-and-procedures)**. See the ones in your
   database and open their code to change it.
 - **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
   triggers and SQL definition.
 - **[Compare rows](#compare-rows)**. Find the rows that are missing, extra or
   changed between two tables, even in different engines.
-- **[Copy tables](#copy-tables)**. In the next release, copy tables with their rows from one
+- **[Copy tables](#copy-tables)**. Copy tables with their rows from one
   connection to another, even to a different engine.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
-  a single statement or a script. In the next release, each query of a script shows
+  a single statement or a script. Each query of a script shows
   [its own result](#several-results). The status bar shows elapsed time and row counts.
   Cancelling stops the row stream and requests server-side cancellation on
   PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle and libSQL.
-- **[Transactions](#transactions)**. In the next release, run changes, look at the result and then commit them or
+- **[Transactions](#transactions)**. Run changes, look at the result and then commit them or
   roll them back.
 - **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
   cells. A tinted background and italics distinguish `NULL` from text.
@@ -221,7 +221,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   - **JSON and Parquet**: column names and types come from the file. Lists and objects are stored as JSON text,
     and times with a zone are converted to UTC. JSON can be one list of objects or one object per line.
 
-Version 0.6.0 does not support SSH agents or jump chains, client certificates or plugins.
+Version 0.7.0 does not support SSH agents or jump chains, client certificates or plugins.
 
 ### Explore data files with DuckDB
 
@@ -394,7 +394,7 @@ JSON operators are kept exactly as written. Formatting is a single
 
 ### Several results
 
-*In the next release.* A script with more than one query shows a tab for each result under the
+A script with more than one query shows a tab for each result under the
 editor. Each one keeps its own filters, sorting and selection, and **Export**, **Chart** and the copy
 options use the one on screen. If a statement fails, its error opens in a last tab and the
 results before it stay.
@@ -475,7 +475,7 @@ tools for backups. Unique keys are listed with the keys. The other indexes have 
 
 ### Functions and procedures
 
-This will be part of the next release. Open **Functions and procedures** in the explorer to list the
+Open **Functions and procedures** in the explorer to list the
 ones in your database. The filter above the list finds them by name. Click one to open its code in a new
 query tab, change it and click **Run**. Nothing changes on the server until then.
 
@@ -495,7 +495,7 @@ If the server does not show the code, it is encrypted or your user needs another
 
 ### Find a value
 
-In the next release, click **Find a value** in the explorer to see which tables and columns have a text, such as
+Click **Find a value** in the explorer to see which tables and columns have a text, such as
 an email or an order code. CastorDB counts the matching rows of each column. Click
 a column to open those rows in a new tab, and **Find a value** again to go back to the results.
 
@@ -508,7 +508,7 @@ you cannot read are listed with their error. End an open transaction first.
 
 ### Create and modify tables
 
-In the next release, click **+** next to **Explorer** to create a table, or open the **Structure** of one and
+Click **+** next to **Explorer** to create a table, or open the **Structure** of one and
 click **Modify**. Write the name and type of each column, or choose a common type, and add defaults, a primary
 key, foreign keys and indexes. The SQL is always in view below and nothing runs until you click the button.
 Dropping a column shows what is lost. Read-only connections have no form.
@@ -532,7 +532,7 @@ does not change here. DuckDB refuses most changes to a table with indexes or for
 
 ### Add test data
 
-In the next release, open the **Structure** of a table and click **Test data** to add up to 1,000,000 invented
+Open the **Structure** of a table and click **Test data** to add up to 1,000,000 invented
 rows to it. CastorDB chooses what to write in each column from its name and type: names, emails, cities,
 dates, prices and so on, with a few examples of each. Choose something else for a column, or leave it to the
 database, and click **Add rows**.
@@ -552,7 +552,7 @@ Read-only connections cannot add rows.
 
 ### Back up to a SQL file
 
-In the next release, click **Back up** in the explorer, choose the tables and views, and save them as one `.sql`
+Click **Back up** in the explorer, choose the tables and views, and save them as one `.sql`
 file with their structure and rows. It works on every engine, also on read-only connections. You can close
 the view while it runs: a message tells you when it ends. If it fails or you stop it, no file is
 written and an existing one stays as it was.
@@ -595,7 +595,7 @@ What you see depends on your user:
 
 ### Transactions
 
-By default every run is saved at once. In the next release, to decide later, click **Begin transaction**
+By default every run is saved at once. To decide later, click **Begin transaction**
 in the tab bar or find it in the command palette. From then on, every tab of that connection runs in the same
 transaction: you see your changes and other users do not. **Commit** saves them and **Roll back** undoes
 them. Disconnecting, or closing the workspace or the window, asks for one of the two first. If the
@@ -693,7 +693,7 @@ unsaved SQL. CastorDB asks about those tabs before closing a workspace or the wi
 
 ### Organize and share connections
 
-This will be part of the next release. Write a name in **Folder** when you save a connection and it
+Write a name in **Folder** when you save a connection and it
 appears under that folder in the explorer. Click a folder to close or open it. Connections without
 a folder stay at the top.
 
@@ -859,7 +859,7 @@ reuse its protections.
 
 ### Compare schemas
 
-Connect two workspaces and choose **Compare** (**Compare or copy** in the next release) in the top bar. Pick a **Baseline** and a **Target**. Green additions exist only in the target. Red
+Connect two workspaces and choose **Compare or copy** in the top bar. Pick a **Baseline** and a **Target**. Green additions exist only in the target. Red
 removals exist only in the baseline. Orange changes show both definitions.
 Use **Swap** to reverse the comparison and **Refresh** to read both schemas again.
 
@@ -878,9 +878,9 @@ primary key membership and visible foreign key column pairs. It skips data,
 views, indexes, defaults, constraint names and key order. A whole table added
 or removed counts once. When comparing engines, SQLite and DuckDB `main`, the MySQL or ClickHouse
 database and SQL Server `dbo` map to PostgreSQL `public` and types keep their native names.
-In the next release, the schema of an Oracle user does too.
+The schema of an Oracle user does too.
 
-In the next release, **SQL to match baseline** writes a script that gives the target the tables, columns,
+**SQL to match baseline** writes a script that gives the target the tables, columns,
 types, primary keys and foreign keys of the baseline. It opens in a new tab of the target, so you can check it,
 and nothing changes until you run it. Between databases of the same engine, new tables also get
 their defaults, indexes, checks and triggers. Between different engines, types are converted and a wider type
@@ -895,7 +895,7 @@ others undo them all.
 
 Find the rows that differ between two tables.
 
-Connect two workspaces, choose **Compare** and open **Rows**. Pick a table on each side;
+Connect two workspaces, choose **Compare or copy** and open **Rows**. Pick a table on each side;
 the one with the same name is chosen for you. Rows pair up by the primary key. Select
 other columns under **Match rows by** when there is none or the keys differ. They must
 identify a single row. **Compare rows** then counts the equal, added, removed and changed
@@ -912,7 +912,7 @@ and the counts include all. Up to ten million rows can be waiting for their part
 once. The two tables are read at the same time but not in one transaction, so rows
 that change meanwhile can appear as differences.
 
-In the next release, **SQL to match baseline** writes the `DELETE`, `UPDATE` and `INSERT`
+**SQL to match baseline** writes the `DELETE`, `UPDATE` and `INSERT`
 statements that give the target the rows of the baseline. They open in a new tab of the target, so you can
 check them, and nothing changes until you run them. Choose **Added**, **Removed** or
 **Changed** first to write only that part, or **Swap** to go the other way. A script changes up to
@@ -923,7 +923,7 @@ targets only get the missing rows.
 
 ### Copy tables
 
-In the next release, copy tables with their rows from one connection to another, for example from
+Copy tables with their rows from one connection to another, for example from
 MySQL to PostgreSQL.
 
 Connect two workspaces, choose **Compare or copy** and open **Copy tables**. Pick the connection
@@ -1082,7 +1082,7 @@ instead of the release tag below.
 | Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
 ```sh
-git clone --branch v0.6.0 https://github.com/pcostabuxeda-crypto/castordb.git
+git clone --branch v0.7.0 https://github.com/pcostabuxeda-crypto/castordb.git
 cd castordb
 cargo run --release --locked -p castordb-ui
 ```

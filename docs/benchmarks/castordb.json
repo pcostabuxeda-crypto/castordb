@@ -1,49 +1,49 @@
 {
   "name": "CastorDB",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "executable": "castordb.exe",
-  "size_mib": 79.8701171875,
+  "size_mib": 82.72119140625,
   "database_rows": 1000000,
   "first_run": {
-    "startup_s": 0.42390639999939594,
-    "private_mib": 12.046875,
-    "working_set_mib": 31.01953125
+    "startup_s": 0.38016159999915544,
+    "private_mib": 12.1171875,
+    "working_set_mib": 31.8984375
   },
   "median": {
-    "startup_s": 0.11815099999876111,
-    "private_mib": 12.04296875,
-    "working_set_mib": 30.46484375
+    "startup_s": 0.11857589999999618,
+    "private_mib": 12.0859375,
+    "working_set_mib": 30.44921875
   },
   "runs": [
     {
-      "startup_s": 0.42390639999939594,
-      "private_mib": 12.046875,
-      "working_set_mib": 31.01953125
+      "startup_s": 0.38016159999915544,
+      "private_mib": 12.1171875,
+      "working_set_mib": 31.8984375
     },
     {
-      "startup_s": 0.11815099999876111,
-      "private_mib": 12.04296875,
-      "working_set_mib": 30.39453125
+      "startup_s": 0.12293270000009215,
+      "private_mib": 12.0859375,
+      "working_set_mib": 30.44921875
     },
     {
-      "startup_s": 0.1193862000000081,
-      "private_mib": 11.97265625,
-      "working_set_mib": 30.46484375
+      "startup_s": 0.12098950000017794,
+      "private_mib": 11.89453125,
+      "working_set_mib": 30.328125
     },
     {
-      "startup_s": 0.1055054000007658,
-      "private_mib": 11.9609375,
-      "working_set_mib": 30.37109375
+      "startup_s": 0.11707750000005035,
+      "private_mib": 12.296875,
+      "working_set_mib": 30.546875
     },
     {
-      "startup_s": 0.11797359999945911,
-      "private_mib": 12.0625,
-      "working_set_mib": 30.515625
+      "startup_s": 0.11857589999999618,
+      "private_mib": 11.94140625,
+      "working_set_mib": 30.359375
     },
     {
-      "startup_s": 0.12311620000036783,
-      "private_mib": 12.05859375,
-      "working_set_mib": 30.5078125
+      "startup_s": 0.1135469999999259,
+      "private_mib": 12.234375,
+      "working_set_mib": 30.484375
     }
   ]
 }
