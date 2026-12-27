@@ -198,8 +198,9 @@ async fn scripts_keep_their_session_and_their_triggers() -> Result<(), DbError> 
         BEGIN; INSERT INTO people (name) VALUES ('kept'); COMMIT;
         SELECT body FROM log; SELECT 'second result'";
     let pages = run_all(&fx.driver, script, 10).await?;
-    assert_eq!(pages.len(), 1);
+    assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].rows, [[Value::Text("new; kept".into())]]);
+    assert_eq!(pages[1].rows, [[Value::Text("second result".into())]]);
 
     // Statements before an error stay, as in a local file.
     let script = "INSERT INTO log (body) VALUES ('first'); INSERT INTO nowhere VALUES (1); DELETE FROM log";
@@ -566,5 +567,13 @@ async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError
     let path = dir.path().join("a.db");
     std::fs::write(&path, "")?;
     transfer::match_structures(ConnectionConfig::Sqlite { path }, fx.config.clone()).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    let change = "UPDATE people SET score = 1";
+    common::a_script_returns_every_result(fx.driver.as_ref(), "people", change).await;
     Ok(())
 }

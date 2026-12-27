@@ -1037,3 +1037,32 @@ pub async fn a_design_creates_and_changes_a_table(
     assert_eq!(rows[0].iter().map(text).collect::<Vec<_>>(), [first, "5", "full"]);
     sql
 }
+
+/// Every query of a script has its own result, and only the last one waits to be
+/// asked for more rows. `people` has ids from 1; `change` is a statement
+/// without a result. Pages have 10 rows.
+pub async fn a_script_returns_every_result(driver: &dyn DatabaseDriver, people: &str, change: &str) {
+    let ids = |test: &str| format!("SELECT id FROM {people} WHERE id {test}");
+    let sql = [
+        ids("BETWEEN 5 AND 17"),
+        change.to_owned(),
+        ids("< 0"),
+        ids("BETWEEN 5 AND 29"),
+    ]
+    .join(";\n");
+    let mut cursor = driver.execute(sql, QueryOptions::new(10));
+    let (mut rows, mut names) = ([0; 3], [0; 3]);
+    let mut last = Vec::new();
+    while let Some(page) = cursor.next_page().await.expect("script") {
+        rows[page.result] += page.rows.len();
+        names[page.result] = names[page.result].max(page.columns.len());
+        assert!(!page.cut);
+        if page.result == 2 {
+            last.push((page.rows.len(), page.complete, page.done));
+        } else {
+            assert!(page.complete && !page.done);
+        }
+    }
+    assert_eq!((rows, names), ([13, 0, 25], [1; 3]));
+    assert_eq!(last, [(10, false, false), (10, false, false), (5, true, true)]);
+}

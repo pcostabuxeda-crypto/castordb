@@ -39,7 +39,7 @@ pub use driver::{connect, DatabaseDriver};
 pub use error::DbError;
 pub use export::ExportFormat;
 pub use insert::InsertInto;
-pub use query::{QueryCursor, QueryOptions};
+pub use query::{QueryCursor, QueryOptions, KEPT_ROWS};
 pub use types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
 
 /// Default number of rows per page. Large enough to keep round-trips low,

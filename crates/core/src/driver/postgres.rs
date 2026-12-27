@@ -34,6 +34,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const APPLICATION_NAME: &str = "castordb";
 
 const CODEC: RowCodec<Postgres> = RowCodec {
+    kind: DriverKind::Postgres,
     decode_row,
     rows_affected,
     describe: true,

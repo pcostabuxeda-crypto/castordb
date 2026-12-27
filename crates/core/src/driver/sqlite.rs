@@ -25,6 +25,7 @@ const MAX_CONNECTIONS: u32 = 8;
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 
 const CODEC: RowCodec<Sqlite> = RowCodec {
+    kind: DriverKind::Sqlite,
     decode_row,
     rows_affected,
     describe: true,

@@ -163,6 +163,8 @@ struct Running {
     connection: String,
     at: u64,
     started: Instant,
+    /// Rows of the results before the last one of a script.
+    rows: usize,
 }
 
 /// How a run ended, as reported by the engine.
@@ -216,8 +218,16 @@ impl History {
                 connection: connection.to_owned(),
                 at: now(),
                 started: Instant::now(),
+                rows: 0,
             },
         );
+    }
+
+    /// Counts the rows of a result of query `id`, whose script goes on.
+    pub fn add_rows(&mut self, id: QueryId, rows: usize) {
+        if let Some(run) = self.running.get_mut(&id) {
+            run.rows += rows;
+        }
     }
 
     /// Drops a query that was released before it reported back.
@@ -234,6 +244,7 @@ impl History {
             Outcome::Page { rows, done, affected } => {
                 // A completed SELECT can also report zero affected rows.
                 // Prefer returned rows, falling back to the DML count.
+                let rows = run.rows + rows;
                 let count = if rows == 0 {
                     affected.unwrap_or(0)
                 } else {
@@ -938,6 +949,15 @@ mod tests {
                 affected: None
             }
         ));
+        history.start(2, "SELECT 1; SELECT 2", "shop.db");
+        history.add_rows(2, 3);
+        let last = Outcome::Page {
+            rows: 1,
+            done: true,
+            affected: Some(0),
+        };
+        assert!(history.finish(2, last) && history.entries[0].rows == Some(4));
+        history.entries.remove(0);
         history.start(2, "DELETE FROM t", "shop.db");
         history.finish(
             2,

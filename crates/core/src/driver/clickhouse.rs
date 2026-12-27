@@ -29,10 +29,10 @@ use crate::browse::literal;
 use crate::config::{ClickHouseConfig, DriverKind};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
-use crate::query::{self, PageSender, QueryCursor, QueryOptions};
+use crate::query::{self, PageSender, QueryCursor, QueryOptions, Results};
 use crate::sql::{self, LexState, TokenKind};
 use crate::structure::{Item, Structure};
-use crate::types::{base_type, ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
+use crate::types::{base_type, ColumnInfo, ColumnMeta, Row, TableInfo, TableKind, TableRef, Value};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const FORMAT: &str = "TabSeparatedWithNamesAndTypes";
@@ -423,7 +423,7 @@ fn column_info(row: &Row, at: usize) -> ColumnInfo {
 }
 
 /// Runs a script one statement at a time, because the server takes only one
-/// per request. Like the other drivers, it shows the first result set.
+/// per request.
 async fn run(
     client: &Client,
     script: &str,
@@ -448,9 +448,7 @@ async fn run(
     }
     let id = unique_id();
     let work = async {
-        let page_size = page_size.max(1);
-        let mut shown: Option<Arc<[ColumnMeta]>> = None;
-        let mut buffer = Vec::new();
+        let mut results = Results::new(page_size);
         let mut rows_affected: u64 = 0;
         // A session keeps SET, USE and temporary tables for the rest of the script.
         let session = ("session_id", id.as_str());
@@ -471,20 +469,14 @@ async fn run(
                 client.send(statement.to_string(), &settings).await?
             };
             rows_affected = rows_affected.saturating_add(reply.written);
-            let (Some(columns), None) = (reply.columns().await?, &shown) else {
+            let Some(columns) = reply.columns().await? else {
                 reply.finish().await?;
                 continue;
             };
-            shown = Some(Arc::clone(&columns));
+            let last = index + 1 == statements.len();
+            query::send(tx, cancel, results.begin(columns, last)).await?;
             while let Some(row) = reply.row().await? {
-                buffer.push(row);
-                if buffer.len() >= page_size {
-                    let page = Page {
-                        columns: Arc::clone(&columns),
-                        rows: std::mem::take(&mut buffer),
-                        done: false,
-                        rows_affected: None,
-                    };
+                if let Some(page) = results.push(row) {
                     let mut sending = std::pin::pin!(query::send_page(tx, cancel, page));
                     loop {
                         tokio::select! {
@@ -495,14 +487,9 @@ async fn run(
                     }
                 }
             }
+            query::send(tx, cancel, results.end_statement()).await?;
         }
-        let last = Page {
-            columns: shown.unwrap_or_else(|| Arc::from(Vec::new())),
-            rows: buffer,
-            done: true,
-            rows_affected: Some(rows_affected),
-        };
-        query::send_page(tx, cancel, last).await
+        query::send_page(tx, cancel, results.finish(Some(rows_affected))).await
     };
     let result = tokio::select! {
         biased;

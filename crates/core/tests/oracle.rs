@@ -269,7 +269,8 @@ async fn scripts_run_in_one_transaction_with_pl_sql() -> Result<(), DbError> {
     let pages = run_all(&driver, script, 10).await?;
     assert_eq!(pages[0].rows, [[Value::Int((ROWS - 2) * 2)]]);
     // PL/SQL reports no count.
-    assert_eq!(pages[0].rows_affected, Some(11));
+    assert_eq!(pages[1].rows, [[text("later")]]);
+    assert_eq!(pages[1].rows_affected, Some(11));
     let name = one(&driver, "SELECT name FROM \"people\" WHERE id = 2").await?;
     assert_eq!(name, text("it's; fine"));
 
@@ -898,4 +899,12 @@ async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
         ],
     )
     .await
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() -> Result<(), DbError> {
+    let driver = fixture(&require_oracle!(), "CASTOR_RESULTS").await?;
+    let change = "UPDATE \"people\" SET big = 1";
+    common::a_script_returns_every_result(driver.as_ref(), "\"people\"", change).await;
+    Ok(())
 }
