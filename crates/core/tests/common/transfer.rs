@@ -1,5 +1,6 @@
 //! Copies tables from DuckDB to a server and back, and from the server's own types.
 use castordb_core::engine::{self, EngineHandle, Event, Request};
+use castordb_core::fake::{self, Maker};
 use castordb_core::schema::compare::{compare, script, Difference};
 use castordb_core::schema::Schema;
 use castordb_core::transfer::{self, Outcome, Status};
@@ -463,5 +464,155 @@ pub async fn match_own(
     if hand.is_empty() {
         assert!(text.contains("There is nothing to run"), "{text}");
         assert_eq!(left_over(&source, &target), []);
+    }
+}
+
+/// Adds invented rows to two tables; the engine itself checks keys and types.
+pub async fn invent(config: ConnectionConfig) {
+    let mut database = Database::connect(config).await;
+    let kind = database.kind;
+    let (id, flag, moment, end) = match kind {
+        DriverKind::Postgres => ("SERIAL", "BOOLEAN", "TIMESTAMPTZ", ""),
+        DriverKind::MySql => ("INTEGER AUTO_INCREMENT", "BOOLEAN", "DATETIME", ""),
+        DriverKind::SqlServer => ("INTEGER IDENTITY", "BIT", "DATETIME2", ""),
+        DriverKind::Oracle => (
+            "NUMBER(9) GENERATED ALWAYS AS IDENTITY",
+            "NUMBER(1)",
+            "TIMESTAMP",
+            "",
+        ),
+        DriverKind::ClickHouse => (
+            "INTEGER",
+            "BOOLEAN",
+            "DATETIME",
+            " ENGINE = MergeTree ORDER BY id",
+        ),
+        _ => ("INTEGER", "BOOLEAN", "TIMESTAMP", ""),
+    };
+    let clickhouse = kind == DriverKind::ClickHouse;
+    let keys = |text: &'static str| if clickhouse { "" } else { text };
+    let people = format!(
+        "CREATE TABLE castor_fake_people (id {id} NOT NULL, email VARCHAR(24) NOT NULL{}, first_name VARCHAR(5),
+           country CHAR(2) NOT NULL, birth_date DATE, active {flag} NOT NULL, created_at {moment} NOT NULL,
+           height DOUBLE PRECISION{}){end}",
+        keys(" UNIQUE"),
+        keys(", PRIMARY KEY (id)")
+    );
+    let orders = format!(
+        "CREATE TABLE castor_fake_orders (id INTEGER NOT NULL, person_id INTEGER NOT NULL, total DECIMAL(6, 2) NOT NULL,
+           quantity SMALLINT NOT NULL, status VARCHAR(20), notes VARCHAR(30){}){end}",
+        keys(
+            ", PRIMARY KEY (id), UNIQUE (person_id, quantity), \
+             FOREIGN KEY (person_id) REFERENCES castor_fake_people (id)"
+        )
+    );
+    // SQL Server and Oracle have their own words.
+    let dialect = |sql: String| match kind {
+        DriverKind::Oracle => sql
+            .replace("INTEGER", "NUMBER(9)")
+            .replace("SMALLINT", "NUMBER(4)"),
+        _ => sql,
+    };
+    database.run(&dialect(people)).await;
+    database.run(&dialect(orders)).await;
+
+    if !clickhouse {
+        let error = database.fill("castor_fake_orders", 10, |_| {}).await.unwrap_err();
+        assert!(error.contains("has no rows to refer to"), "{error}");
+    }
+    let guessed = |plan: &mut fake::Plan| {
+        let makers: Vec<_> = plan.fields.iter().map(|field| field.maker).collect();
+        let automatic = !clickhouse && kind != DriverKind::DuckDb;
+        let id = if automatic { Maker::Default } else { Maker::Counter };
+        assert_eq!(makers[0], id);
+        let first = [
+            Maker::Email,
+            Maker::FirstName,
+            Maker::Country,
+            Maker::BirthDate,
+            Maker::Boolean,
+        ];
+        assert_eq!(makers[1..6], first);
+        assert_eq!(makers[6..], [Maker::DateTime, Maker::Amount]);
+        assert_eq!(plan.examples().len(), 8);
+    };
+    assert_eq!(database.fill("castor_fake_people", 1200, guessed).await, Ok(1200));
+    assert_eq!(database.fill("castor_fake_people", 300, guessed).await, Ok(300));
+    let count = "SELECT COUNT(*), COUNT(DISTINCT email), COUNT(DISTINCT id), MAX(id) FROM castor_fake_people";
+    let found = database.numbers(count).await;
+    assert_eq!((found[0], &found[2..]), (1500, &[1500, 1500][..]));
+    // There, no column is unique.
+    assert!(clickhouse || found[1] == 1500, "{found:?}");
+
+    let check = |plan: &mut fake::Plan| {
+        // An integer key of SQLite counts by itself.
+        let id = if kind.is_sqlite() {
+            Maker::Default
+        } else {
+            Maker::Counter
+        };
+        assert_eq!(plan.fields[0].maker, id);
+        if !clickhouse {
+            assert_eq!(plan.fields[1].maker, Maker::Reference);
+        }
+        assert_eq!(plan.fields[2].maker, Maker::Amount);
+        assert_eq!(plan.fields[4].maker, Maker::Status);
+        assert_eq!(plan.fields[5].maker, Maker::Sentence);
+    };
+    assert_eq!(database.fill("castor_fake_orders", 1000, check).await, Ok(1000));
+    if !clickhouse {
+        // The number of people and quantities sets the limit, and nothing stays behind.
+        let few = |plan: &mut fake::Plan| plan.fields[3].maker = Maker::Rating;
+        let error = database.fill("castor_fake_orders", 9000, few).await.unwrap_err();
+        assert!(error.contains("not enough different values"), "{error}");
+        let left = "SELECT COUNT(*), COUNT(DISTINCT id), MIN(id), MAX(id) FROM castor_fake_orders";
+        assert_eq!(database.numbers(left).await, [1000, 1000, 1, 1000]);
+    }
+}
+
+impl Database {
+    async fn fill(&mut self, name: &str, rows: u64, change: impl Fn(&mut fake::Plan)) -> Result<u64, String> {
+        let mut tables = self.schema.tables.iter();
+        let entity = tables.find(|entity| entity.table.name.eq_ignore_ascii_case(name));
+        let table = entity.expect("table").table.clone();
+        let request = Request::LoadStructure {
+            id: 8,
+            table: table.clone(),
+        };
+        self.engine.send(request).expect("engine");
+        let structure = loop {
+            if let Event::StructureLoaded { id: 8, result } = self.events.recv().await.expect("event") {
+                break result.expect("structure");
+            }
+        };
+        let mut plan = fake::Plan::new(self.kind, &table, &self.schema, &structure).expect("plan");
+        change(&mut plan);
+        let plan = Arc::new(plan);
+        self.engine
+            .send(Request::Fill { id: 9, plan, rows })
+            .expect("engine");
+        loop {
+            if let Event::Fill { id: 9, status } = self.events.recv().await.expect("event") {
+                match status {
+                    fake::Status::Running(_) => {}
+                    fake::Status::Done(rows) => return Ok(rows),
+                    fake::Status::Cancelled => return Err("cancelled".into()),
+                    fake::Status::Failed(error) => return Err(error),
+                }
+            }
+        }
+    }
+
+    async fn numbers(&self, sql: &str) -> Vec<u64> {
+        let (pages, mut rows) = tokio::sync::mpsc::channel(1);
+        let sql = sql.to_owned();
+        self.engine.send(Request::Stream { sql, pages }).expect("engine");
+        let mut out = Vec::new();
+        while let Some(page) = rows.recv().await {
+            out.extend(page.expect("rows").into_iter().flatten());
+        }
+        out.iter()
+            .map(|value| value.to_text().parse().expect("number"))
+            .collect()
     }
 }

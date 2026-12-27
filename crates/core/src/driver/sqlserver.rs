@@ -1207,7 +1207,7 @@ fn decode(data: &ColumnData<'static>) -> Value {
 const DAYS_TO_1900: i64 = 693_595;
 
 /// `YYYY-MM-DD` for a count of days since 0001-01-01 (proleptic Gregorian).
-fn date(days: i64) -> String {
+pub(crate) fn date(days: i64) -> String {
     // Howard Hinnant's civil_from_days, shifted from 1970-01-01 to 0001-01-01.
     let z = days - 719_162 + 719_468;
     let era = z.div_euclid(146_097);

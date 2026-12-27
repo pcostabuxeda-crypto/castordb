@@ -489,6 +489,11 @@ async fn a_script_gives_a_database_the_tables_of_another() {
 }
 
 #[tokio::test]
+async fn invented_rows_fit_their_tables() {
+    transfer::invent(config(":memory:")).await;
+}
+
+#[tokio::test]
 async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
     let db = connect(&config(":memory:")).await?;
     routines::routines_are_listed_and_created_again(

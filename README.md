@@ -171,6 +171,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   column at once.
 - **[Create and modify tables](#create-and-modify-tables)**. In the next release, fill in a form with columns, types,
   keys and indexes, and see the SQL before it runs.
+- **[Add test data](#add-test-data)**. In the next release, fill a table with invented rows that look real, to
+  try queries with volume.
 - **[Back up to a SQL file](#back-up-to-a-sql-file)**. In the next release, save the tables you choose, with their
   rows, in one file that creates them again.
 - **[Functions and procedures](#functions-and-procedures)**. In the next release, see the ones in your
@@ -527,6 +529,26 @@ A foreign key has one column and points to a primary key of one column. The defa
 does not change here. DuckDB refuses most changes to a table with indexes or foreign keys.
 
 ![Creating a table in the sample database](docs/assets/workspace-table-form.png)
+
+### Add test data
+
+In the next release, open the **Structure** of a table and click **Test data** to add up to 1,000,000 invented
+rows to it. CastorDB chooses what to write in each column from its name and type: names, emails, cities,
+dates, prices and so on, with a few examples of each. Choose something else for a column, or leave it to the
+database, and click **Add rows**.
+
+- Foreign keys point to rows of the other table (the first 10,000), so fill that one first.
+- Primary keys and unique columns do not repeat. Numbers go on from the highest one.
+- Values fit the length of their column, and enum columns get one of their values.
+- One in ten values is `NULL` where the column allows it.
+- Checks and triggers are not read. If a value breaks a check, the database refuses it and CastorDB
+  shows why: choose something else for that column.
+
+All the rows go in one transaction, so if something fails or you stop it, none is added. ClickHouse has no
+transactions and keeps the rows already sent. Emails, web addresses and phone numbers belong to no one.
+Read-only connections cannot add rows.
+
+![Invented rows for the customers of the sample database](docs/assets/workspace-test-data.png)
 
 ### Back up to a SQL file
 

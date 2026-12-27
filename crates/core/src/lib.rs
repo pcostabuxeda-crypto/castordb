@@ -14,6 +14,7 @@ pub mod edits;
 pub mod engine;
 pub mod error;
 pub mod export;
+pub mod fake;
 pub mod format;
 pub mod import;
 pub mod insert;

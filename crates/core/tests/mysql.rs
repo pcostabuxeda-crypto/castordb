@@ -600,6 +600,13 @@ async fn a_script_gives_a_database_the_tables_of_another() {
 }
 
 #[tokio::test]
+async fn invented_rows_fit_their_tables() {
+    let url = require_mysql!();
+    fixture(&url, "castor_fake").await.close().await;
+    transfer::invent(ConnectionConfig::MySql(config(&url, "castor_fake"))).await;
+}
+
+#[tokio::test]
 async fn routines_are_listed_and_created_again() {
     let driver = fixture(&require_mysql!(), "castor_routines").await;
     routines::routines_are_listed_and_created_again(

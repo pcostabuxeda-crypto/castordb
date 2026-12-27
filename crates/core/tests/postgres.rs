@@ -905,6 +905,22 @@ async fn a_script_gives_a_database_the_tables_of_another() {
 }
 
 #[tokio::test]
+async fn invented_rows_fit_their_tables() {
+    let url = require_pg!();
+    let driver = driver(&url).await;
+    for sql in [
+        "DROP DATABASE IF EXISTS castor_fake WITH (FORCE)",
+        "CREATE DATABASE castor_fake",
+    ] {
+        let mut cursor = driver.execute(sql.into(), QueryOptions::new(1));
+        while cursor.next_page().await.expect("database").is_some() {}
+    }
+    let mut config = PostgresConfig::from_url(&url).expect("url");
+    config.database = "castor_fake".into();
+    transfer::invent(ConnectionConfig::Postgres(config)).await;
+}
+
+#[tokio::test]
 async fn routines_are_listed_and_created_again() {
     let driver = driver(&require_pg!()).await;
     let mut cursor = driver.execute(
