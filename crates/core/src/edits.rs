@@ -161,14 +161,8 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
     let mut clauses = Vec::new();
     for (column, value) in columns.iter().zip(row) {
         let name = kind.quote(&column.name);
-        // These SQL Server types have no equality operator; the key still matches.
-        let incomparable = ["text", "ntext", "image", "xml", "geography", "geometry"];
-        if kind == DriverKind::SqlServer
-            && incomparable.contains(&column.data_type.to_ascii_lowercase().as_str())
-        {
-            continue;
-        }
-        if kind == DriverKind::Oracle && !oracle_comparable(&column.data_type) {
+        // The key still matches.
+        if !comparable(kind, &column.data_type) {
             continue;
         }
         if value.is_null() {
@@ -196,6 +190,16 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
         });
     }
     Ok(clauses.join("\n  AND "))
+}
+
+/// Whether the engine has an equality operator for the type.
+pub(crate) fn comparable(kind: DriverKind, data_type: &str) -> bool {
+    let incomparable = ["text", "ntext", "image", "xml", "geography", "geometry"];
+    match kind {
+        DriverKind::SqlServer => !incomparable.contains(&data_type.to_ascii_lowercase().as_str()),
+        DriverKind::Oracle => oracle_comparable(data_type),
+        _ => true,
+    }
 }
 
 /// Oracle has no equality for large objects, documents and vectors, and reads

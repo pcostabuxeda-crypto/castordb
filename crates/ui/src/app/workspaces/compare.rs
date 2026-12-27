@@ -203,6 +203,16 @@ impl Desktop {
                     (c.tab, c.data, c.copy) = kept;
                 }
             }
+            Command::Data(data::Event::Written(run, Ok(script))) if c.data.is_script(run) => {
+                let (target, title) = (c.pair[1].id, c.data.script_title());
+                let Some(index) = self.workspaces.iter().position(|w| w.id == target) else {
+                    return Task::none();
+                };
+                self.comparison = None;
+                let open = self.workspaces[index].app.open_script(title, &script);
+                let open = open.map(move |message| Action::Scoped(target, message));
+                return Task::batch([self.activate(index), open]);
+            }
             Command::Data(event) => {
                 let engine = |source: &Source| {
                     let found = self.workspaces.iter().find(|w| w.id == source.id)?;

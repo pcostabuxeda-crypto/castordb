@@ -2,7 +2,7 @@
 use castordb_core::engine::{self, EngineHandle, Event, Request};
 use castordb_core::schema::Schema;
 use castordb_core::transfer::{self, Outcome, Status};
-use castordb_core::{diff, ConnectionConfig, DriverKind, Value};
+use castordb_core::{diff, sync, ConnectionConfig, DriverKind, Value};
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -74,6 +74,18 @@ impl Database {
         found
     }
 
+    fn side(&self, at: usize, skip: &[&str]) -> diff::Side {
+        let entity = &self.schema.tables[at];
+        let mut columns = entity.columns.clone();
+        columns.retain(|column| !skip.contains(&column.name.to_lowercase().as_str()));
+        diff::Side {
+            engine: self.engine.clone(),
+            kind: self.kind,
+            table: entity.table.clone(),
+            columns,
+        }
+    }
+
     async fn copy_to(
         &self,
         tables: &[usize],
@@ -109,18 +121,7 @@ async fn same_rows(a: (&Database, Option<&str>), b: (&Database, Option<&str>), s
     let tables = [a, b].map(|(side, within)| side.tables(within));
     assert_eq!(tables[0].len(), tables[1].len());
     for pair in tables[0].iter().zip(&tables[1]) {
-        let side = |side: &Database, at: usize| {
-            let entity = &side.schema.tables[at];
-            let mut columns = entity.columns.clone();
-            columns.retain(|column| !skip.contains(&column.name.to_lowercase().as_str()));
-            diff::Side {
-                engine: side.engine.clone(),
-                kind: side.kind,
-                table: entity.table.clone(),
-                columns,
-            }
-        };
-        let sides = [side(a.0, *pair.0), side(b.0, *pair.1)];
+        let sides = [a.0.side(*pair.0, skip), b.0.side(*pair.1, skip)];
         let report = diff::compare(&sides, &[0], &AtomicU64::new(0))
             .await
             .expect("compare");
@@ -151,6 +152,55 @@ async fn same_rows(a: (&Database, Option<&str>), b: (&Database, Option<&str>), s
 fn duckdb() -> ConnectionConfig {
     ConnectionConfig::DuckDb {
         path: ":memory:".into(),
+    }
+}
+
+/// Changes the rows of a copy and makes it equal again with a script.
+async fn make_equal(duck: &Database, server: &mut Database, into: Option<&str>) {
+    let main = Some("main");
+    let parents = [duck.tables(main)[1], server.tables(into)[1]];
+    let table = server.schema.tables[parents[1]].table.sql_name_for(server.kind);
+    let clickhouse = server.kind == DriverKind::ClickHouse;
+    for key in [0, 1] {
+        let changes = if clickhouse {
+            "ALTER TABLE castor_copy_parent DELETE WHERE id BETWEEN 100 AND 1300 SETTINGS mutations_sync = 1"
+        } else {
+            "DELETE FROM castor_copy_parent WHERE id BETWEEN 100 AND 1300;;
+             DELETE FROM castor_copy_parent WHERE id = -1;;
+             UPDATE castor_copy_parent SET price = 0, active = NULL, born = NULL, happened = NULL, moment = NULL, clock = NULL,
+               ratio = NULL, big = 0, code = NULL, doc = NULL, tags = NULL WHERE id BETWEEN 11 AND 50;;
+             INSERT INTO castor_copy_parent (id, name) VALUES (9001, 'it''s \\ extra');;
+             INSERT INTO castor_copy_parent (id, name) VALUES (9002, 'more')"
+        };
+        server.run(&changes.replace("castor_copy_parent", &table)).await;
+        let sides = [duck.side(parents[0], &[]), server.side(parents[1], &[])];
+        let read = AtomicU64::new(0);
+        let script = |delete| {
+            let changes = sync::Changes {
+                insert: true,
+                update: delete,
+                delete,
+            };
+            sync::script(&sides, std::slice::from_ref(&key), changes, &read)
+        };
+        if clickhouse {
+            assert!(script(true).await.is_err());
+        }
+        if key == 1 && server.kind == DriverKind::Oracle {
+            // The names are large objects, which Oracle cannot look for.
+            assert!(script(true).await.is_err());
+            server.run(&format!("DELETE FROM {table} WHERE id > 9000")).await;
+            break;
+        }
+        let script = script(!clickhouse).await.expect("script");
+        let expected = if clickhouse {
+            "0 to remove, 0 to change, 1201 to add"
+        } else {
+            "2 to remove, 40 to change, 1202 to add"
+        };
+        assert!(script.contains(expected), "{}", &script[..200]);
+        server.run(&script).await;
+        same_rows((duck, main), (server, into), &[]).await;
     }
 }
 
@@ -207,6 +257,8 @@ pub async fn exercise(
         assert_eq!((outcome.tables, outcome.failed.len()), (0, 2), "{outcome:?}");
         same_rows((&duck, main), (&server, into), &[]).await;
     }
+
+    make_equal(&duck, &mut server, into).await;
 
     // Back again, which reads the types that the copy gave to the columns.
     let mut back = Database::connect(duckdb()).await;

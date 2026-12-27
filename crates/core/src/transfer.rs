@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::backup::in_order;
-use crate::convert::{declared, Type};
+use crate::convert::{declared, fitting, Type};
 use crate::driver::DatabaseDriver;
 use crate::engine::{EngineHandle, Request};
 use crate::import::ImportBatch;
@@ -248,9 +248,7 @@ pub fn plan(
                         info.name
                     ));
                 };
-                let same = from == to && info.data_type == other.data_type;
-                let same = same || from.is_sqlite() && to.is_sqlite();
-                types.push((!same).then(|| (Type::of(to, &other.data_type), to)));
+                types.push(fitting((from, &info.data_type), (to, &other.data_type)).map(|fit| (fit, to)));
                 into.push(other.name.clone());
             }
         } else {

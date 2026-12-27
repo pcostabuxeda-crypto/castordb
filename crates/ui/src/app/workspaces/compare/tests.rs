@@ -188,7 +188,32 @@ fn rows_match_by_the_primary_key_and_late_results_are_dropped() {
     let _ = c.data_action(done(2), None);
     assert!(!c.running());
 
+    // The script opens in a tab of the target, unless it was stopped.
+    let mut d = Desktop::from_app(App::empty(None, None, History::new(None), None));
+    let _ = d.update(Action::New);
+    let _ = d.update(Action::Select(1));
+    let _ = c.data_action(Rows::Script, sources());
+    let _ = c.data_action(Rows::Stop, None);
+    let _ = c.data_action(Rows::Script, sources());
+    assert!(c.running());
+    d.comparison = Some(c);
+    let written = |run| Action::Compare(Command::Data(Rows::Written(run, Ok("DELETE FROM t;".into()))));
+    let _ = d.update(written(3));
+    assert!(d.comparison.as_ref().is_some_and(Comparison::running));
+    let _ = d.update(written(4));
+    assert!(d.comparison.is_none());
+    assert_eq!(d.current().id, 2);
+    let tab = d.current().app.tabs.last().unwrap();
+    assert_eq!(
+        (tab.title.as_str(), tab.editor.text().trim()),
+        ("Match Orders", "DELETE FROM t;")
+    );
+
     // Swapping keeps the tables and starts again without a result.
+    let mut c = Comparison::new([source(1), source(2)], 12);
+    let _ = c.receive(1, 12, Ok(schemas[0].clone()));
+    let _ = c.receive(2, 13, Ok(schemas[1].clone()));
+    let _ = c.data_action(Rows::Table(0, Choice(schemas[0].tables[0].table.clone())), None);
     let mut data = c.data.carry(true);
     data.match_columns(&[schemas[1].clone(), schemas[0].clone()]);
     assert_eq!(data.pairs(), [([1, 1], false), ([2, 0], true)]);
