@@ -55,7 +55,7 @@ enum Progress {
 
 /// The script for the differences on screen.
 #[derive(Default)]
-enum Script {
+pub(super) enum Script {
     #[default]
     None,
     /// Dropping the handle stops it, as in [`Progress::Running`].

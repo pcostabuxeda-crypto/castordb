@@ -303,3 +303,38 @@ fn a_copy_adds_only_what_was_chosen_and_keeps_the_view_open() {
     let _ = d.update(Action::Compare(Command::Close));
     assert!(d.comparison.is_none());
 }
+
+#[test]
+fn the_structure_script_opens_in_the_target_unless_it_was_stopped() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut d = Desktop::from_app(App::empty(None, None, History::new(None), None));
+    let _ = d.update(Action::New);
+    let _ = d.update(Action::Select(1));
+    let (engine, _events) = runtime.block_on(async { castordb_core::engine::spawn(1) });
+    let mut c = Comparison::new([source(1), source(2)], 12);
+    c.schemas = Some([Arc::default(), Arc::default()]);
+    c.state = State::Ready(example().into());
+    d.comparison = Some(c);
+    let _ = d.update(Action::Compare(Command::Script));
+    let script = |d: &Desktop| match d.comparison.as_ref().map(|c| &c.script) {
+        Some(data::Script::Writing(..)) => "writing",
+        Some(data::Script::Failed(_)) => "failed",
+        _ => "none",
+    };
+    assert_eq!(script(&d), "failed");
+
+    for workspace in &mut d.workspaces {
+        workspace.app.engine = Some(engine.clone());
+    }
+    let _ = d.update(Action::Compare(Command::Script));
+    assert!(d.comparison.as_ref().is_some_and(Comparison::running));
+    let _ = d.update(Action::Compare(Command::StopScript));
+    let _ = d.update(Action::Compare(Command::Script));
+    let written = |run| Action::Compare(Command::Written((12, run), Ok("CREATE TABLE t (id INT);".into())));
+    let _ = d.update(written(1));
+    assert_eq!(script(&d), "writing");
+    let _ = d.update(written(2));
+    assert!(d.comparison.is_none());
+    assert_eq!(d.current().id, 2);
+    assert_eq!(d.current().app.tabs.last().unwrap().title, "Match baseline");
+}

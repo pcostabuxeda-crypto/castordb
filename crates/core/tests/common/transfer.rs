@@ -1,5 +1,6 @@
 //! Copies tables from DuckDB to a server and back, and from the server's own types.
 use castordb_core::engine::{self, EngineHandle, Event, Request};
+use castordb_core::schema::compare::{compare, script, Difference};
 use castordb_core::schema::Schema;
 use castordb_core::transfer::{self, Outcome, Status};
 use castordb_core::{diff, sync, ConnectionConfig, DriverKind, Value};
@@ -44,6 +45,16 @@ impl Database {
                 break result.expect("schema");
             }
         };
+    }
+
+    /// Everything at once, as the editor runs a script.
+    async fn run_script(&mut self, script: &str) {
+        let (pages, mut rows) = tokio::sync::mpsc::channel(1);
+        let sql = script.to_owned();
+        self.engine.send(Request::Stream { sql, pages }).expect("engine");
+        while let Some(page) = rows.recv().await {
+            page.unwrap_or_else(|error| panic!("{error}\n{script}"));
+        }
     }
 
     async fn run(&mut self, script: &str) {
@@ -293,4 +304,164 @@ pub async fn exercise(
         columns.map(|column| column.data_type.clone()).collect()
     };
     assert_eq!(types(&server, into), types(&twin, into_other));
+}
+
+/// Makes the tables of `target` like those of `source`, and then like those of
+/// a DuckDB database. Both places must be empty of tables called `castor_sync_…`.
+pub async fn match_structures(source: ConnectionConfig, target: ConnectionConfig) {
+    let mut source = Database::connect(source).await;
+    let mut target = Database::connect(target).await;
+    let kind = target.kind;
+    let clickhouse = kind == DriverKind::ClickHouse;
+    let small = kind.is_sqlite() || kind == DriverKind::DuckDb;
+    let engine = |sql: &str| match clickhouse {
+        true => sql.replace(");;", ") ENGINE = MergeTree ORDER BY id;;"),
+        false => sql.to_owned(),
+    };
+    let drop = "DROP TABLE IF EXISTS castor_sync_new;; DROP TABLE IF EXISTS castor_sync_changed;;
+        DROP TABLE IF EXISTS castor_sync_old;; DROP TABLE IF EXISTS castor_sync_parent";
+    let new = match kind {
+        DriverKind::ClickHouse => {
+            "CREATE TABLE castor_sync_parent (id Int32, name String);;
+             CREATE TABLE castor_sync_new (id Int32, parent Nullable(Int32), total Decimal(10, 2) DEFAULT 5);;
+             CREATE TABLE castor_sync_changed (id Int32, name String, parent Nullable(Int32), state String DEFAULT 'new');;"
+        }
+        _ => {
+            "CREATE TABLE castor_sync_parent (id INTEGER NOT NULL, name VARCHAR(40) NOT NULL, PRIMARY KEY (id));;
+             CREATE TABLE castor_sync_new (id INTEGER NOT NULL PRIMARY KEY, parent INTEGER, total DECIMAL(10, 2) DEFAULT 5,
+               FOREIGN KEY (parent) REFERENCES castor_sync_parent (id));;
+             CREATE INDEX castor_sync_total ON castor_sync_new (total);;
+             CREATE TABLE castor_sync_changed (id INTEGER NOT NULL, name VARCHAR(80), parent INTEGER,
+               state VARCHAR(9) DEFAULT 'new' NOT NULL, PRIMARY KEY (id));;"
+        }
+    };
+    let old = match kind {
+        DriverKind::ClickHouse => {
+            "CREATE TABLE castor_sync_parent (id Int32, name String);;
+             CREATE TABLE castor_sync_old (id Int32);;
+             CREATE TABLE castor_sync_changed (id Int32, name Nullable(String), old Nullable(Int32));;"
+        }
+        _ if small => {
+            "CREATE TABLE castor_sync_parent (id INTEGER NOT NULL, name VARCHAR(40) NOT NULL, PRIMARY KEY (id));;
+             CREATE TABLE castor_sync_old (id INTEGER NOT NULL, PRIMARY KEY (id));;
+             CREATE TABLE castor_sync_changed (id INTEGER NOT NULL, name VARCHAR(80), old INTEGER, PRIMARY KEY (id));;
+             CREATE INDEX castor_sync_name ON castor_sync_changed (name);;"
+        }
+        _ => {
+            "CREATE TABLE castor_sync_parent (id INTEGER NOT NULL, name VARCHAR(40) NOT NULL);;
+             CREATE TABLE castor_sync_old (id INTEGER NOT NULL, PRIMARY KEY (id));;
+             CREATE TABLE castor_sync_changed (id INTEGER NOT NULL, name VARCHAR(20) NOT NULL, old INTEGER, PRIMARY KEY (id),
+               CONSTRAINT castor_sync_link FOREIGN KEY (old) REFERENCES castor_sync_old (id));;"
+        }
+    };
+    let rows = "INSERT INTO castor_sync_parent (id, name) VALUES (1, 'one');;
+        INSERT INTO castor_sync_old (id) VALUES (3);;
+        INSERT INTO castor_sync_changed (id, name, old) VALUES (1, 'kept', 3)";
+    source.run(drop).await;
+    source.run(&engine(new)).await;
+    if !small && !clickhouse {
+        let link =
+            "ALTER TABLE castor_sync_changed ADD CONSTRAINT castor_sync_parent_link FOREIGN KEY (parent)
+            REFERENCES castor_sync_parent (id) ON DELETE CASCADE";
+        source.run(link).await;
+    }
+    source.reload().await;
+    let mut duck = Database::connect(duckdb()).await;
+    duck.run(
+        "CREATE TABLE castor_sync_parent (id INTEGER PRIMARY KEY, name VARCHAR NOT NULL);;
+         CREATE TABLE castor_sync_new (id BIGINT PRIMARY KEY, parent INTEGER REFERENCES castor_sync_parent (id), made TIMESTAMPTZ);;
+         CREATE TABLE castor_sync_changed (id INTEGER PRIMARY KEY, name VARCHAR, price DECIMAL(9, 3), day DATE)",
+    )
+    .await;
+    duck.reload().await;
+
+    for source in [&source, &duck] {
+        target.run(drop).await;
+        target.run(&engine(old)).await;
+        target.run(rows).await;
+        target.reload().await;
+        let text = match_script(source, &target).await;
+        println!("{} to {kind}\n{text}", source.kind);
+        assert!(
+            text.contains("-- DROP TABLE") && text.contains("DROP COLUMN"),
+            "{text}"
+        );
+        target.run_script(&text).await;
+        target.reload().await;
+        // What would lose rows waits for the user.
+        let text = match_script(source, &target).await;
+        assert!(text.contains("There is nothing to run"), "{text}");
+        let lose = text.lines().filter_map(|line| line.strip_prefix("-- "));
+        let lose: Vec<_> = lose
+            .filter(|line| line.starts_with("ALTER") || line.starts_with("DROP"))
+            .filter(|line| line.to_lowercase().contains("castor_sync_"))
+            .collect();
+        assert_eq!(lose.len(), 2, "{text}");
+        if kind != DriverKind::DuckDb {
+            target.run_script(&lose.join("\n")).await;
+        } else {
+            // DuckDB drops no column of a table with an index either.
+            target.run("DROP INDEX castor_sync_name").await;
+            target.run_script(&lose.join("\n")).await;
+        }
+        target.reload().await;
+        if source.kind == kind || source.kind.is_sqlite() && kind.is_sqlite() {
+            assert_eq!(left_over(source, &target), []);
+        }
+        let (pages, mut kept) = tokio::sync::mpsc::channel(1);
+        let sql = "SELECT name FROM castor_sync_changed WHERE id = 1".to_owned();
+        target
+            .engine
+            .send(Request::Stream { sql, pages })
+            .expect("engine");
+        let page = kept.recv().await.expect("page").expect("rows");
+        assert_eq!(page, [[Value::Text("kept".into())]]);
+    }
+    target.run(drop).await;
+    source.run(drop).await;
+}
+
+fn left_over(source: &Database, target: &Database) -> Vec<Difference> {
+    let mut left = compare((&source.schema, source.kind), (&target.schema, target.kind));
+    left.retain(|difference| difference.table.to_lowercase().contains("castor_sync_"));
+    left
+}
+
+async fn match_script(source: &Database, target: &Database) -> String {
+    let side = |side: &Database| script::Side {
+        engine: side.engine.clone(),
+        kind: side.kind,
+        schema: side.schema.clone(),
+    };
+    script::script(&[side(source), side(target)], &AtomicU64::new(0))
+        .await
+        .expect("script")
+}
+
+/// The same for what only one engine has. `there` is what the target starts with.
+#[allow(dead_code)] // Not every engine needs it.
+pub async fn match_own(
+    source: ConnectionConfig,
+    target: ConnectionConfig,
+    [new, there]: [&str; 2],
+    hand: &[&str],
+) {
+    let mut source = Database::connect(source).await;
+    let mut target = Database::connect(target).await;
+    source.run(new).await;
+    target.run(there).await;
+    source.reload().await;
+    target.reload().await;
+    let text = match_script(&source, &target).await;
+    println!("{text}");
+    for note in hand {
+        assert!(text.contains(note), "{note}\n{text}");
+    }
+    target.run_script(&text).await;
+    target.reload().await;
+    let text = match_script(&source, &target).await;
+    if hand.is_empty() {
+        assert!(text.contains("There is nothing to run"), "{text}");
+        assert_eq!(left_over(&source, &target), []);
+    }
 }

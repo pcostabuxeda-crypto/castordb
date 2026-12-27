@@ -1,8 +1,10 @@
 //! Directional differences between two visible schema snapshots.
 //! A missing table is one change, not one change per column.
-use super::{Endpoint, Schema};
+use super::{Endpoint, Entity, Schema};
 use crate::{types::quote_identifier, ColumnInfo, DriverKind, TableRef};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub mod script;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -107,6 +109,9 @@ impl Field<'_> {
 }
 
 struct Table<'a> {
+    /// Its place in [`Schema::tables`].
+    at: usize,
+    entity: &'a Entity,
     name: String,
     fields: BTreeMap<String, Field<'a>>,
 }
@@ -136,39 +141,79 @@ fn qualified(table: &TableRef) -> String {
     }
 }
 
-fn index(schema: &Schema, kind: DriverKind, sqlite: bool, mixed: bool) -> BTreeMap<String, Table<'_>> {
-    let normalize = |name: &str| {
-        if sqlite {
+/// How to pair the names of two databases.
+struct Names {
+    kind: DriverKind,
+    /// Capitals do not count.
+    fold: bool,
+    mixed: bool,
+    /// The schema that tables are usually in, which every engine calls differently.
+    home: Option<String>,
+}
+
+impl Names {
+    fn new(schema: &Schema, kind: DriverKind, before: DriverKind, after: DriverKind) -> Self {
+        let sqlite = before.is_sqlite() && after.is_sqlite();
+        let mixed = !sqlite && before != after;
+        // Oracle writes plain names in capitals, and the others mostly do not.
+        let oracle = mixed && [before, after].contains(&DriverKind::Oracle);
+        Self {
+            kind,
+            fold: sqlite || oracle,
+            mixed,
+            home: match kind {
+                DriverKind::Postgres => Some("public".into()),
+                DriverKind::SqlServer => Some("dbo".into()),
+                DriverKind::DuckDb => Some("main".into()),
+                // Each user has one, so it only counts when there are no others.
+                DriverKind::Oracle => {
+                    let mut owners = schema.tables.iter().map(|entity| &entity.table.schema);
+                    let first = owners.next().cloned().flatten();
+                    first.filter(|first| owners.all(|owner| owner.as_ref() == Some(first)))
+                }
+                _ => None,
+            },
+        }
+    }
+
+    fn name(&self, name: &str) -> String {
+        if self.fold {
             name.to_ascii_lowercase()
         } else {
             name.to_owned()
         }
-    };
-    let key = |table: &TableRef| {
-        let name = qualified(table);
-        let dbo = kind == DriverKind::SqlServer && table.schema.as_deref() == Some("dbo");
-        let duck_main = kind == DriverKind::DuckDb && table.schema.as_deref() == Some("main");
-        if matches!(kind, DriverKind::MySql | DriverKind::ClickHouse)
-            || (mixed && (kind.is_sqlite() || duck_main || dbo))
-        {
-            format!("public.{}", identifier(&table.name))
+    }
+
+    fn table(&self, table: &TableRef) -> String {
+        let usual = match self.kind {
+            DriverKind::MySql | DriverKind::ClickHouse => true,
+            DriverKind::Sqlite | DriverKind::LibSql => self.mixed,
+            DriverKind::DuckDb | DriverKind::SqlServer => self.mixed && table.schema == self.home,
+            DriverKind::Oracle => table.schema == self.home,
+            DriverKind::Postgres => false,
+        };
+        if usual {
+            self.name(&format!("public.{}", identifier(&table.name)))
         } else {
-            normalize(&name)
+            self.name(&qualified(table))
         }
-    };
+    }
+}
+
+fn index<'a>(schema: &'a Schema, names: &Names) -> BTreeMap<String, Table<'a>> {
     let endpoint = |e: Endpoint| {
         let table = schema.tables.get(e.table)?;
         let column = table.columns.get(e.column)?;
-        Some((key(&table.table), normalize(&column.name)))
+        Some((names.table(&table.table), names.name(&column.name)))
     };
     let mut tables = BTreeMap::new();
-    for entity in &schema.tables {
+    for (at, entity) in schema.tables.iter().enumerate() {
         let fields = entity
             .columns
             .iter()
             .map(|info| {
                 (
-                    normalize(&info.name),
+                    names.name(&info.name),
                     Field {
                         info,
                         references: BTreeSet::new(),
@@ -177,8 +222,10 @@ fn index(schema: &Schema, kind: DriverKind, sqlite: bool, mixed: bool) -> BTreeM
             })
             .collect();
         tables.insert(
-            key(&entity.table),
+            names.table(&entity.table),
             Table {
+                at,
+                entity,
                 name: qualified(&entity.table),
                 fields,
             },
@@ -209,14 +256,13 @@ fn pairs<'a, T>(
         .map(move |key| (a.get(key), b.get(key)))
 }
 
-/// Match the selected MySQL database, SQLite main and SQL Server dbo to PostgreSQL
-/// public. Preserve
+/// Match the selected MySQL database, SQLite main, SQL Server dbo and the only
+/// schema of Oracle to PostgreSQL public. Preserve
 /// PostgreSQL identifier case and compare the engines' actual type names.
 pub fn compare(before: (&Schema, DriverKind), after: (&Schema, DriverKind)) -> Vec<Difference> {
     let sqlite = before.1.is_sqlite() && after.1.is_sqlite();
-    let mixed = !sqlite && before.1 != after.1;
-    let left = index(before.0, before.1, sqlite, mixed);
-    let right = index(after.0, after.1, sqlite, mixed);
+    let left = index(before.0, &Names::new(before.0, before.1, before.1, after.1));
+    let right = index(after.0, &Names::new(after.0, after.1, before.1, after.1));
     let mut changes = Vec::new();
     for (a, b) in pairs(&left, &right) {
         let (Some(a), Some(b)) = (a, b) else {

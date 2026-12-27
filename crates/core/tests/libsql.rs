@@ -561,6 +561,16 @@ async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
 }
 
 #[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("a.db");
+    std::fs::write(&path, "")?;
+    transfer::match_structures(ConnectionConfig::Sqlite { path }, fx.config.clone()).await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_script_returns_every_result() -> Result<(), DbError> {
     let fx = require_libsql!();
     let change = "UPDATE people SET score = 1";

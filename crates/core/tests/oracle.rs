@@ -866,6 +866,16 @@ async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
 }
 
 #[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError> {
+    let url = require_oracle!();
+    for name in ["CASTOR_SYNC", "CASTOR_SYNC2"] {
+        schema(&url, name).await?;
+    }
+    transfer::match_structures(user(&url, "CASTOR_SYNC"), user(&url, "CASTOR_SYNC2")).await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
     let driver = fixture(&require_oracle!(), "CASTOR_ROUTINES").await?;
     routines::routines_are_listed_and_created_again(

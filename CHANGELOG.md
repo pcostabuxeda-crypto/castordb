@@ -40,10 +40,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   **Compare or copy**.
 - **Compare rows** can write the SQL that gives the target the same rows as the baseline. It opens
   in a new tab, to check it before you run it.
+- **Compare schemas** can write the SQL that gives the target the same tables and columns as the
+  baseline. Statements that would delete data are left as comments.
 - Scripts for MySQL can have `DELIMITER` lines, as in files made by `mysqldump`.
 - The core API adds the `search` module.
 - The core API adds the `design` module.
 - The core API adds the `backup` module, `Request::Backup`, `Event::Backup` and `Structure::parts`.
+- The core API adds the `schema::compare::script` module.
 - The core API adds the `sync` module and `Request::ReadStructure`.
 - The core API adds the `transfer` module, `Request::Copy` and `Event::Copy`.
 - The core API adds the `transaction` module, `DatabaseDriver::begin`, `Request::Begin`,

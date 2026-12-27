@@ -1,3 +1,4 @@
+use super::data::Script;
 pub(super) use super::label;
 use super::{summarize, Action, Command, Comparison, Counts, Difference, Export, Kind, Source, State, Tab};
 use crate::design::{self as ui, Icon};
@@ -5,6 +6,7 @@ use iced::widget::{
     button, column, container, pick_list, row, scrollable, space, text, text_input, Column, Row,
 };
 use iced::{Center, Element, Fill, Length, Padding};
+use std::sync::atomic::Ordering;
 
 pub(super) fn cmd(command: Command) -> Action {
     Action::Compare(command)
@@ -105,7 +107,7 @@ impl Comparison {
         let mut top = column![title, direction].spacing(18);
         if schemas && self.pair[0].kind != self.pair[1].kind {
             top = top.push(
-                text("SQLite and DuckDB main, the MySQL database and SQL Server dbo are matched to PostgreSQL public. Types are compared as declared.")
+                text("SQLite and DuckDB main, the MySQL database, SQL Server dbo and the Oracle schema are matched to PostgreSQL public. Types are compared as declared.")
                     .size(13)
                     .color(ui::ORANGE),
             );
@@ -177,9 +179,33 @@ impl Comparison {
         let summary = summarize(report);
         let summary = row![
             counts("TABLES", summary.tables),
-            counts("COLUMNS", summary.columns)
+            counts("COLUMNS", summary.columns),
+            space().width(Fill),
         ]
-        .spacing(36);
+        .spacing(36)
+        .align_y(Center);
+        let mut problem = None;
+        let summary = match &self.script {
+            Script::Writing(read, _) => {
+                let done = format!("Writing the script… {} tables read", read.load(Ordering::Relaxed));
+                summary.push(text(done).size(13).color(ui::SOFT)).push(control(
+                    Icon::Stop,
+                    "Stop",
+                    Command::StopScript,
+                ))
+            }
+            script => {
+                if let Script::Failed(error) = script {
+                    problem = Some(text(error).size(13).color(ui::RED));
+                }
+                summary.push(
+                    button(text("SQL to match baseline").size(13))
+                        .style(ui::secondary)
+                        .padding([7, 12])
+                        .on_press(cmd(Command::Script)),
+                )
+            }
+        };
         let headings = row![
             ui::heading("CHANGE").width(104),
             ui::heading("OBJECT").width(Length::FillPortion(3)),
@@ -214,7 +240,7 @@ impl Comparison {
             );
         }
         column![
-            container(column![summary, toolbar].spacing(12))
+            container(column![summary].push(problem).push(toolbar).spacing(12))
                 .padding([14, 24])
                 .width(Fill),
             container(headings)

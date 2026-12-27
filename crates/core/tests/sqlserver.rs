@@ -704,6 +704,24 @@ async fn tables_go_to_another_engine_and_back() {
 }
 
 #[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() {
+    let url = require_mssql!();
+    for database in ["castor_sync", "castor_sync2"] {
+        fixture(&url, database).await.close().await;
+    }
+    let config = |database| ConnectionConfig::SqlServer(config(&url, database));
+    transfer::match_structures(config("castor_sync"), config("castor_sync2")).await;
+
+    let new = "CREATE SCHEMA shop;; CREATE TABLE shop.castor_sync_places (a INT, b INT, CONSTRAINT castor_sync_ab PRIMARY KEY (a, b));;
+        CREATE TABLE castor_sync_many (id INT IDENTITY PRIMARY KEY, a INT, b INT, price DECIMAL(9, 2) NOT NULL DEFAULT 0,
+          double_price AS (price * 2), version ROWVERSION,
+          FOREIGN KEY (a, b) REFERENCES shop.castor_sync_places (a, b) ON DELETE SET NULL);;
+        CREATE TRIGGER castor_sync_t ON castor_sync_many AFTER INSERT AS SELECT 1";
+    let there = "CREATE TABLE castor_sync_many (a INT, price DECIMAL(5, 2));; INSERT INTO castor_sync_many VALUES (NULL, 1)";
+    transfer::match_own(config("castor_sync"), config("castor_sync2"), [new, there], &[]).await;
+}
+
+#[tokio::test]
 async fn routines_are_listed_and_created_again() {
     let driver = fixture(&require_mssql!(), "castor_routines").await;
     routines::routines_are_listed_and_created_again(
