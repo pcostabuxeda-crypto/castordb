@@ -396,6 +396,7 @@
         <h3 class="text-xl font-bold">Compare rows <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">New</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Pick a table on each of two connections and find the rows that are missing, extra or changed, with the old and new value of each change. The two tables can be in different engines.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Rows pair up by primary key, or by the columns you choose. Nothing is written to either database.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span> <strong>SQL to match baseline</strong> writes the script that gives the second table the rows of the first, up to 10,000 changes. It opens in a tab, and nothing changes until you run it. ClickHouse tables only get the missing rows.</p>
       </figcaption>
     </figure>
 
@@ -444,10 +445,43 @@
     </figure>
 
     <figure class="grid items-center gap-6 lg:grid-cols-5">
-      <img src="assets/workspace-charts.png" width="1920" height="1230" loading="lazy"
-           alt="Units in stock by category in the sample database"
+      <img src="assets/workspace-results.png" width="1920" height="1230" loading="lazy"
+           alt="A script with three queries and a tab for each result"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
       <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Every result of a script <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Run a script with several queries and get a tab for each result under the editor. Each one keeps its own filters, sorting and selection, and you can chart or export the one on screen.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">If a statement fails, its error opens in a last tab and the results before it stay. The last result loads more rows as you scroll. The others keep up to 10,000 rows each, and the status bar says so if there are more.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-copy-tables.png" width="1920" height="1230" loading="lazy"
+           alt="Choosing three tables of one store to copy to another"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Copy tables between databases <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Take tables with their rows, primary keys and foreign keys from one connection to another, even to a different engine, such as MySQL to PostgreSQL. New tables are created for you, and a table that is already there gets the rows added.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">A value that does not fit is an error, never rounded or cut. Each table is copied whole or not at all, except on ClickHouse, which has no transactions. Defaults, checks, triggers and other indexes are not copied.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-test-data.png" width="1920" height="1230" loading="lazy"
+           alt="Examples of invented names, emails, countries and dates for a customers table"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Test data <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Fill a table with up to 1,000,000 invented rows that look real, to try your queries with volume. CastorDB picks names, emails, cities, dates or prices from the name and type of each column, and you can choose something else.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Unique columns do not repeat and foreign keys point to rows that exist. Open the <strong>Structure</strong> of a table and choose <strong>Test data</strong>. Rows already in the table do not change.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-charts.png" width="1920" height="1230" loading="lazy"
+           alt="Units in stock by category in the sample database"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
         <h3 class="text-xl font-bold">Instant charts on results</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Choose <strong>Chart</strong> in the results toolbar and plot loaded rows as bars, lines, pie or scatter, without rerunning SQL.
           Hover to see values and <strong>Export PNG</strong> to save a 1440 × 810 image.</p>
@@ -458,8 +492,8 @@
     <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="assets/workspace-formatter.png" width="1920" height="1230" loading="lazy"
            alt="A query with a CTE, joins and a CASE expression after formatting, with the formatter options open"
-           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
-      <figcaption class="lg:order-1 lg:col-span-2">
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">SQL formatter</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Choose <strong>Format</strong>, run it from the command palette or press <kbd class="rounded border border-line bg-white px-1.5 text-sm">Shift+Alt+F</kbd>. Clauses, joins, CTEs, CASE branches and subqueries move onto indented lines.
           Strings, comments and quoted names stay exactly as written, nothing is sent to the database, and <kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl+Z</kbd> undoes it in one step.</p>
@@ -469,8 +503,8 @@
     <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="assets/workspace-safety.png" width="1920" height="1230" loading="lazy"
            alt="Production connection in read-only mode with sample products"
-           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
-      <figcaption class="lg:col-span-2">
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
         <h3 class="text-xl font-bold">Connection safety</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Label each connection <strong>Development</strong>, <strong>Staging</strong> or <strong>Production</strong> and give it a color. Production turns on read-only mode:
           grid edits and CSV imports are disabled, SQLite opens with <code>query_only</code>, PostgreSQL and MySQL run read-only transactions, and SQL Server lets a single checked <code>SELECT</code> through and rolls it back.
@@ -481,8 +515,8 @@
     <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="assets/workspace-plan.png" width="1920" height="1230" loading="lazy"
            alt="A customer scan and an indexed lookup of orders in the sample database"
-           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
-      <figcaption class="lg:order-1 lg:col-span-2">
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">Query plans</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Select a statement and choose <strong>Explain</strong> to see its estimated plan without running it. Expand branches to find index lookups in teal and table scans in orange.
           PostgreSQL, MySQL and SQL Server also show estimated rows and relative costs.</p>
@@ -543,6 +577,7 @@
         <h3 class="mt-4 font-semibold">Compare schemas</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Compare tables, columns, types, nullability, primary keys and foreign keys across two connections, even SQLite against PostgreSQL, and export the differences as JSON.</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">See how many tables and columns were added, removed or changed, and save a readable Markdown report of all the differences or only the ones you filtered.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span> Write the SQL that gives one database the tables and columns of the other, and check it before you run it. What would delete data is left as comments.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>

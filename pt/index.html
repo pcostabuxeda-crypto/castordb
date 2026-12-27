@@ -380,6 +380,7 @@
         <h3 class="text-xl font-bold">Comparar linhas <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Novo</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Escolha uma tabela em cada uma de duas conexões e encontre as linhas em falta, a mais ou alteradas, com o valor antigo e o novo de cada alteração. As duas tabelas podem estar em sistemas diferentes.</p>
         <p class="mt-3 leading-relaxed text-ink/80">As linhas são emparelhadas pela chave primária ou pelas colunas que escolher. Nada é escrito em nenhum dos dois bancos de dados.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span> <strong>SQL to match baseline</strong> escreve o script que dá à segunda tabela as linhas da primeira, até 10.000 alterações. Ele abre em uma aba e nada muda até você executá-lo. Tabelas do ClickHouse recebem apenas as linhas que faltam.</p>
       </figcaption>
     </figure>
 
@@ -428,10 +429,43 @@
     </figure>
 
     <figure class="grid items-center gap-6 lg:grid-cols-5">
-      <img src="/assets/workspace-charts.png" width="1920" height="1230" loading="lazy"
-           alt="Unidades em estoque por categoria no banco de dados de exemplo"
+      <img src="/assets/workspace-results.png" width="1920" height="1230" loading="lazy"
+           alt="Um script com três consultas e uma aba para cada resultado"
            class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
       <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Todos os resultados de um script <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Execute um script com várias consultas e receba uma aba para cada resultado abaixo do editor. Cada uma mantém seus filtros, sua ordenação e sua seleção, e você pode criar um gráfico ou exportar a que está na tela.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Se uma instrução falhar, o erro abre em uma última aba e os resultados anteriores permanecem. O último resultado carrega mais linhas conforme você rola. Os outros guardam até 10.000 linhas cada um, e a barra de status avisa se houver mais.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-copy-tables.png" width="1920" height="1230" loading="lazy"
+           alt="Escolha de três tabelas de uma loja para copiar para outra"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Copiar tabelas entre bancos de dados <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Leve tabelas com suas linhas, chaves primárias e chaves estrangeiras de uma conexão para outra, até para um sistema diferente, como de MySQL para PostgreSQL. As tabelas novas são criadas para você, e uma tabela que já existe recebe as linhas adicionais.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Um valor que não cabe é um erro: nunca é arredondado nem cortado. Cada tabela é copiada por inteiro ou não é copiada, exceto no ClickHouse, que não tem transações. Valores padrão, restrições de verificação, gatilhos e outros índices não são copiados.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-test-data.png" width="1920" height="1230" loading="lazy"
+           alt="Exemplos de nomes, e-mails, países e datas inventados para uma tabela de clientes"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Dados de teste <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Preencha uma tabela com até 1.000.000 de linhas inventadas que parecem reais, para testar suas consultas com volume. O CastorDB escolhe nomes, e-mails, cidades, datas ou preços pelo nome e tipo de cada coluna, e você pode escolher outra coisa.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Colunas únicas não se repetem e chaves estrangeiras apontam para linhas que existem. Abra a <strong>Structure</strong> de uma tabela e escolha <strong>Test data</strong>. As linhas que já estavam na tabela não mudam.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-charts.png" width="1920" height="1230" loading="lazy"
+           alt="Unidades em estoque por categoria no banco de dados de exemplo"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
         <h3 class="text-xl font-bold">Gráficos na hora</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Escolha <strong>Chart</strong> na barra de resultados e veja as linhas carregadas em barras, linhas, pizza ou dispersão, sem executar o SQL de novo. Passe o mouse para ver os valores e use <strong>Export PNG</strong> para salvar uma imagem de 1440 × 810.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Selecione duas ou mais células para ver a contagem, os NULL, a soma, a média, o mínimo e o máximo sem executar outra consulta.</p>
@@ -441,8 +475,8 @@
     <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="/assets/workspace-formatter.png" width="1920" height="1230" loading="lazy"
            alt="Uma consulta com uma CTE, junções e uma expressão CASE depois da formatação, com as opções do formatador abertas"
-           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
-      <figcaption class="lg:order-1 lg:col-span-2">
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">Formatador de SQL</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Escolha <strong>Format</strong>, execute pela paleta de comandos ou pressione <kbd class="rounded border border-line bg-white px-1.5 text-sm">Shift+Alt+F</kbd>. Cláusulas, junções, CTEs, ramos CASE e subconsultas vão para linhas recuadas. Textos, comentários e nomes entre aspas ficam exatamente como foram escritos, nada é enviado ao banco de dados e <kbd class="rounded border border-line bg-white px-1.5 text-sm">Ctrl+Z</kbd> desfaz tudo em um só passo.</p>
       </figcaption>
@@ -451,8 +485,8 @@
     <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="/assets/workspace-safety.png" width="1920" height="1230" loading="lazy"
            alt="Conexão de produção em modo somente leitura com produtos de exemplo"
-           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
-      <figcaption class="lg:col-span-2">
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
         <h3 class="text-xl font-bold">Segurança das conexões</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Marque cada conexão como <strong>Development</strong>, <strong>Staging</strong> ou <strong>Production</strong> e dê uma cor a ela. Production ativa o modo somente leitura: a edição na grade e a importação de CSV ficam desativadas, o SQLite abre com <code>query_only</code>, PostgreSQL e MySQL usam transações somente leitura, e o SQL Server deixa passar um único <code>SELECT</code> verificado e o reverte. Em conexões com escrita, SQL com <code>DELETE</code>, <code>UPDATE</code>, <code>DROP</code> ou <code>TRUNCATE</code> pede confirmação antes de rodar.</p>
       </figcaption>
@@ -461,8 +495,8 @@
     <figure class="grid items-center gap-6 lg:grid-cols-5">
       <img src="/assets/workspace-plan.png" width="1920" height="1230" loading="lazy"
            alt="Uma varredura de clientes e uma busca por índice de pedidos no banco de dados de exemplo"
-           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
-      <figcaption class="lg:order-1 lg:col-span-2">
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
         <h3 class="text-xl font-bold">Planos de consulta</h3>
         <p class="mt-3 leading-relaxed text-ink/80">Selecione uma instrução e escolha <strong>Explain</strong> para ver o plano estimado sem executá-la. Expanda os ramos para encontrar buscas por índice em verde-azulado e varreduras de tabela em laranja. PostgreSQL, MySQL e SQL Server também mostram linhas estimadas e custos relativos.</p>
       </figcaption>
@@ -522,6 +556,7 @@
         <h3 class="mt-4 font-semibold">Comparar esquemas</h3>
         <p class="mt-2 text-sm leading-relaxed text-ink/80">Compare tabelas, colunas, tipos, nulabilidade, chaves primárias e chaves estrangeiras entre duas conexões, até SQLite com PostgreSQL, e exporte as diferenças em JSON.</p>
         <p class="mt-3 text-sm leading-relaxed text-ink/80">Veja quantas tabelas e colunas foram adicionadas, removidas ou alteradas e salve um relatório Markdown legível com todas as diferenças ou só com as que você filtrou.</p>
+        <p class="mt-3 text-sm leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span> Gere o SQL que dá a um banco de dados as tabelas e colunas do outro e confira antes de executar. O que apagaria dados fica como comentário.</p>
       </div>
       <div class="rounded-2xl border border-line bg-white p-6">
         <svg class="h-8 w-8 text-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
