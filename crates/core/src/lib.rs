@@ -26,6 +26,7 @@ pub mod schema;
 pub mod search;
 pub mod sql;
 pub mod structure;
+pub mod sync;
 pub mod transaction;
 pub mod transfer;
 pub mod types;

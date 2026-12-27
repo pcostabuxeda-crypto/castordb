@@ -74,6 +74,11 @@ pub enum Request {
         id: QueryId,
         table: TableRef,
     },
+    /// The same, but the answer goes to `reply` instead of the events.
+    ReadStructure {
+        table: TableRef,
+        reply: mpsc::Sender<Result<crate::structure::Structure, DbError>>,
+    },
     /// Lists functions and procedures with [`Event::RoutinesListed`].
     ListRoutines {
         id: QueryId,
@@ -464,6 +469,16 @@ impl Engine {
                         id,
                         result: result.map_err(|error| error.to_string()),
                     });
+                });
+            }
+            Request::ReadStructure { table, reply } => {
+                let driver = self.driver.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => driver.structure(&table).await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = reply.send(result).await;
                 });
             }
             Request::ListRoutines { id } => {

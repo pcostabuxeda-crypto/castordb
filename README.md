@@ -865,6 +865,13 @@ and the counts include all. Up to ten million rows can be waiting for their part
 once. The two tables are read at the same time but not in one transaction, so rows
 that change meanwhile can appear as differences.
 
+In the next release, **SQL to match baseline** writes the `DELETE`, `UPDATE` and `INSERT`
+statements that give the target the rows of the baseline. They open in a new tab of the target, so you can
+check them, and nothing changes until you run them. Choose **Added**, **Removed** or
+**Changed** first to write only that part, or **Swap** to go the other way. A script changes up to
+10,000 rows, in one transaction. Automatic columns are left to the server. ClickHouse
+targets only get the missing rows.
+
 ![Changed, removed and added products between the live and preview stores](docs/assets/workspace-compare-rows.png)
 
 ### Copy tables
