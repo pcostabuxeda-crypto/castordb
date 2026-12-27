@@ -15,6 +15,7 @@ fn grid(rows: Vec<Row>, done: bool) -> ResultGrid {
         rows,
         done,
         rows_affected: None,
+        ..castordb_core::Page::default()
     });
     grid
 }

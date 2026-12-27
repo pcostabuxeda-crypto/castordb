@@ -84,11 +84,18 @@ pub struct ColumnMeta {
 }
 
 /// A block of rows produced by a [`crate::QueryCursor`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Page {
     pub columns: Arc<[ColumnMeta]>,
     pub rows: Vec<Row>,
-    /// `true` on the last page of the result; no further pages will follow.
+    /// Which result of the script it belongs to, from 0.
+    pub result: usize,
+    /// This result has no more rows. Unless the page is also `done`, the script
+    /// is still running: read on.
+    pub complete: bool,
+    /// The result had more rows than the ones kept.
+    pub cut: bool,
+    /// `true` on the last page of the script; no further pages will follow.
     pub done: bool,
     /// Total rows affected by DML statements; only set on the last page.
     pub rows_affected: Option<u64>,

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use crate::design::{self as ui, Icon};
 use castordb_core::engine::QueryId;
 use castordb_core::{DriverKind, ExportFormat, Page, TableRef};
+use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text_editor::{self, Binding, KeyPress};
 use iced::widget::{button, column, container, pick_list, row, space, text, text_editor as editor_widget};
 use iced::{Center, Element, Fill, Font, Task};
@@ -75,6 +76,17 @@ impl std::fmt::Display for ExportChoice {
     }
 }
 
+/// Results of a script that get a tab; the rest are only counted.
+const MAX_RESULTS: usize = 50;
+
+/// A result of a script while another one is on screen.
+#[derive(Default)]
+struct Hidden {
+    grid: ResultGrid,
+    filters: Filters,
+    cut: bool,
+}
+
 pub struct QueryTab {
     /// Stable identity: unlike its index, it survives other tabs closing.
     pub number: u32,
@@ -94,11 +106,23 @@ pub struct QueryTab {
     pub chart: Option<crate::chart::Chart>,
     pub plan: Option<crate::plan::Plan>,
     pub filters: Filters,
+    /// The result on screen has more rows than the ones kept.
+    pub cut: bool,
+    /// The results of the script. The place of the one on screen is empty:
+    /// `grid`, `filters` and `cut` have it.
+    results: Vec<Hidden>,
+    shown: usize,
+    /// The script stopped at an error, which has the last tab.
+    broken: bool,
+    /// Results without a tab.
+    dropped: usize,
     /// The query whose results the grid shows, if any.
     pub query: Option<QueryId>,
     pub status: QueryStatus,
     /// Rows written so far while an export runs.
     pub exporting: Option<u64>,
+    /// The result being exported has more rows than the ones kept.
+    pub export_cut: bool,
     pub export_format: ExportChoice,
     /// Set when the tab was opened by clicking a table, so clicking the same
     /// table again reuses it.
@@ -123,9 +147,15 @@ impl QueryTab {
             chart: None,
             plan: None,
             filters: Filters::default(),
+            cut: false,
+            results: Vec::new(),
+            shown: 0,
+            broken: false,
+            dropped: 0,
             query: None,
             status: QueryStatus::Idle,
             exporting: None,
+            export_cut: false,
             export_format: ExportChoice::File(ExportFormat::Csv),
             preview_of: None,
             find: None,
@@ -195,6 +225,11 @@ impl QueryTab {
         self.plan = None;
         self.chart = None;
         self.exporting = None;
+        self.cut = false;
+        self.results.clear();
+        self.shown = 0;
+        self.broken = false;
+        self.dropped = 0;
         self.query = Some(id);
         self.status = QueryStatus::Running {
             started: Instant::now(),
@@ -205,31 +240,150 @@ impl QueryTab {
     pub fn on_page(&mut self, page: Arc<Page>) {
         // The engine keeps no reference, so this normally moves without copying.
         let page = Arc::try_unwrap(page).unwrap_or_else(|shared| (*shared).clone());
-        if let QueryStatus::Running { started } = self.status {
-            self.status = QueryStatus::Ready {
-                elapsed: started.elapsed(),
-                rows_affected: None,
-            };
+        let running = page.complete && !page.done;
+        match self.status {
+            QueryStatus::Running { started } if !running => {
+                self.status = QueryStatus::Ready {
+                    elapsed: started.elapsed(),
+                    rows_affected: None,
+                };
+            }
+            // The script goes on after the last rows of this result.
+            QueryStatus::Ready { .. } if running => {
+                self.status = QueryStatus::Running {
+                    started: Instant::now(),
+                };
+            }
+            _ => {}
         }
         if let (true, Some(affected), QueryStatus::Ready { rows_affected, .. }) =
             (page.done, page.rows_affected, &mut self.status)
         {
             *rows_affected = Some(affected);
         }
-        if !page.columns.is_empty() {
-            self.filters.columns = Arc::clone(&page.columns);
+        if page.result >= MAX_RESULTS {
+            self.dropped = self.dropped.max(page.result + 1 - MAX_RESULTS);
+            return;
         }
-        self.grid.append(page);
+        if page.result >= self.results.len() {
+            self.results.resize_with(page.result + 1, Hidden::default);
+        }
+        let (grid, filters, cut) = if page.result == self.shown {
+            (&mut self.grid, &mut self.filters, &mut self.cut)
+        } else {
+            let hidden = &mut self.results[page.result];
+            (&mut hidden.grid, &mut hidden.filters, &mut hidden.cut)
+        };
+        *cut |= page.cut;
+        if !page.columns.is_empty() {
+            filters.columns = Arc::clone(&page.columns);
+        }
+        grid.append(page);
+    }
+
+    /// Puts another result of the script on screen.
+    pub fn show_result(&mut self, index: usize) {
+        if index == self.shown || index >= self.results.len() {
+            return;
+        }
+        self.swap_shown();
+        self.shown = index;
+        self.swap_shown();
+    }
+
+    /// Moves the result on screen to its place in `results`, or back.
+    fn swap_shown(&mut self) {
+        let hidden = &mut self.results[self.shown];
+        std::mem::swap(&mut self.grid, &mut hidden.grid);
+        std::mem::swap(&mut self.filters, &mut hidden.filters);
+        std::mem::swap(&mut self.cut, &mut hidden.cut);
+    }
+
+    /// The query was closed or read by an export: no result can load more rows.
+    pub fn close_results(&mut self) {
+        self.grid.mark_complete();
+        for hidden in &mut self.results {
+            hidden.grid.mark_complete();
+        }
+    }
+
+    /// The error of a script gets a tab after the results that came before it.
+    fn show_error(&mut self) {
+        if self.results.iter().enumerate().any(|(index, hidden)| {
+            let grid = if index == self.shown {
+                &self.grid
+            } else {
+                &hidden.grid
+            };
+            !grid.is_complete()
+        }) || self.results.is_empty()
+        {
+            return;
+        }
+        self.results.push(Hidden::default());
+        self.broken = true;
+        self.show_result(self.results.len() - 1);
+    }
+
+    /// The tabs of a script with several results.
+    fn result_tabs(&self) -> Option<Element<'_, Message>> {
+        if self.results.len() < 2 {
+            return None;
+        }
+        let mut tabs = row![].spacing(4).align_y(Center);
+        for (index, hidden) in self.results.iter().enumerate() {
+            let shown = index == self.shown;
+            let (grid, cut) = if shown {
+                (&self.grid, self.cut)
+            } else {
+                (&hidden.grid, hidden.cut)
+            };
+            let error = self.broken && index + 1 == self.results.len();
+            let label = if error {
+                String::from("Error")
+            } else {
+                let more = if cut || grid.has_more() { "+" } else { "" };
+                let rows = grid.row_count();
+                format!(
+                    "Result {} · {rows}{more} {}",
+                    index + 1,
+                    plural(rows as u64, "row")
+                )
+            };
+            tabs = tabs.push(
+                button(
+                    text(label)
+                        .size(12)
+                        .color_maybe(error.then_some(ui::RED.get()))
+                        .wrapping(text::Wrapping::None),
+                )
+                .padding([5, 10])
+                .style(if shown { ui::selected } else { ui::quiet })
+                .on_press(Message::ShowResult(index)),
+            );
+        }
+        if self.dropped > 0 {
+            let note = format!("{} more not shown", self.dropped);
+            tabs = tabs.push(text(note).size(12).color(ui::MUTED));
+        }
+        let bar = Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3));
+        Some(
+            container(iced::widget::scrollable(tabs.padding([5, 14])).direction(bar))
+                .width(Fill)
+                .style(ui::surface(ui::PANEL))
+                .into(),
+        )
     }
 
     pub fn on_failed(&mut self, error: String) {
         self.grid.stop_loading();
+        self.show_error();
         self.status = QueryStatus::Failed(error);
     }
 
     pub fn on_cancelled(&mut self) {
         // The engine closed the result: asking it for more rows gets no answer.
-        self.grid.mark_complete();
+        self.close_results();
         self.status = QueryStatus::Cancelled;
     }
 
@@ -265,11 +419,15 @@ impl QueryTab {
                     );
                 }
                 let has_result_set = !self.grid.columns().is_empty();
-                if self.grid.is_loading() {
+                if self.cut {
+                    format!(
+                        "Only the first {rows} rows are kept. Run this statement alone to see them all · {time}"
+                    )
+                } else if self.grid.is_loading() {
                     format!("{rows} rows loaded, loading more… · first page in {time}")
                 } else if self.grid.has_more() {
                     format!("{rows} rows loaded, more available (scroll down) · first page in {time}")
-                } else if !has_result_set {
+                } else if !has_result_set && self.results.len() < 2 {
                     // DML or DDL: no rows to show, report what changed.
                     let affected = rows_affected.unwrap_or(0);
                     format!("{affected} {} affected · {time}", plural(affected, "row"))
@@ -431,6 +589,7 @@ impl QueryTab {
         }
 
         let has_results = !self.grid.columns().is_empty();
+        let tabs = self.result_tabs();
         let mut results = row![Icon::Table.draw(16.0, ui::ACCENT), ui::heading("RESULTS")]
             .spacing(8)
             .align_y(Center);
@@ -537,6 +696,9 @@ impl QueryTab {
                     "Open a database from the sidebar or the Home tab.",
                 ),
                 QueryStatus::Running { .. } => ("Running query…", "Press Esc to cancel."),
+                QueryStatus::Ready { .. } if self.results.len() > 1 => {
+                    ("No rows", "This query found nothing.")
+                }
                 QueryStatus::Ready { .. } => ("Statement completed", "See the status bar for affected rows."),
                 QueryStatus::Failed(error) => ("Query failed", error.as_str()),
                 QueryStatus::Cancelled => ("Query cancelled", ""),
@@ -558,8 +720,11 @@ impl QueryTab {
             .center(Fill)
             .into()
         };
+        layout = layout.push(ui::divider());
+        if let Some(tabs) = tabs {
+            layout = layout.push(tabs).push(ui::divider());
+        }
         layout = layout
-            .push(ui::divider())
             .push(
                 container(results)
                     .width(Fill)
@@ -682,6 +847,7 @@ mod tests {
                 rows: vec![vec![Value::Int(1)], vec![Value::Int(2)]],
                 done: true,
                 rows_affected: Some(0),
+                ..castordb_core::Page::default()
             },
         );
         assert_eq!(tab.status_text(), "2 rows · 42 ms");
@@ -694,6 +860,7 @@ mod tests {
                 rows: Vec::new(),
                 done: true,
                 rows_affected: Some(1),
+                ..castordb_core::Page::default()
             },
         );
         assert_eq!(tab.status_text(), "1 row affected · 42 ms");
@@ -706,12 +873,64 @@ mod tests {
                 rows: vec![vec![Value::Int(1)]; 500],
                 done: false,
                 rows_affected: None,
+                ..castordb_core::Page::default()
             },
         );
         assert_eq!(
             tab.status_text(),
             "500 rows loaded, more available (scroll down) · first page in 42 ms"
         );
+    }
+
+    #[test]
+    fn a_script_shows_every_result() {
+        let page = |result, rows: usize| Page {
+            columns: Arc::from(vec![ColumnMeta {
+                name: format!("c{result}"),
+                type_name: "INTEGER".into(),
+            }]),
+            rows: vec![vec![Value::Int(result as i64)]; rows],
+            result,
+            complete: true,
+            ..Page::default()
+        };
+        let mut tab = QueryTab::new(1);
+        let _ = tab.start(7);
+        tab.on_page(Arc::new(Page {
+            cut: true,
+            ..page(0, 3)
+        }));
+        // The rows are on screen while the next statement runs.
+        assert!(tab.is_busy() && tab.grid.row_count() == 3 && tab.result_tabs().is_none());
+        tab.on_page(Arc::new(Page {
+            complete: false,
+            ..page(1, 5)
+        }));
+        assert!(!tab.is_busy() && tab.grid.row_count() == 3 && tab.result_tabs().is_some());
+        assert!(tab.status_text().starts_with("Only the first 3 rows are kept."));
+
+        tab.show_result(1);
+        assert!(tab.grid.row_count() == 5 && tab.grid.has_more() && !tab.cut);
+        assert_eq!(tab.filters.columns[0].name, "c1");
+        // The rest of this result, and the script goes on.
+        tab.on_page(Arc::new(page(1, 2)));
+        assert!(tab.is_busy() && tab.grid.row_count() == 7);
+        tab.show_result(0);
+        assert!(tab.cut && tab.filters.columns[0].name == "c0");
+
+        tab.on_failed("no such table".into());
+        assert!(tab.broken && tab.grid.columns().is_empty());
+        assert_eq!((tab.results.len(), tab.shown), (3, 2));
+        tab.show_result(1);
+        assert_eq!(tab.grid.row_count(), 7);
+
+        let _ = tab.start(8);
+        for result in 0..MAX_RESULTS + 2 {
+            tab.on_page(Arc::new(page(result, 1)));
+        }
+        assert_eq!((tab.results.len(), tab.dropped, tab.shown), (MAX_RESULTS, 2, 0));
+        tab.on_cancelled();
+        assert!(!tab.is_busy());
     }
 
     #[test]

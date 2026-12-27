@@ -26,9 +26,9 @@ use super::DatabaseDriver;
 use crate::config::{DriverKind, LibSqlConfig};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
-use crate::query::{self, PageSender, QueryCursor, QueryOptions};
+use crate::query::{self, PageSender, QueryCursor, QueryOptions, Results};
 use crate::structure::Structure;
-use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableRef, Value};
+use crate::types::{ColumnInfo, ColumnMeta, Row, TableInfo, TableRef, Value};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// SQLite's limit is 32,766 values per statement.
@@ -239,7 +239,7 @@ fn inserts(insert: &str, batch: &[Row]) -> Result<Vec<Json>, DbError> {
 }
 
 /// Runs a script one statement at a time, because the server takes only one
-/// per request. Like the other drivers, it shows the first result set.
+/// per request.
 async fn run(
     stream: &mut Stream,
     script: &str,
@@ -264,13 +264,10 @@ async fn run(
             .map(|range| &script[range])
             .collect()
     };
-    let page_size = page_size.max(1);
-    let mut shown: Option<Arc<[ColumnMeta]>> = None;
-    let mut buffer = Vec::new();
+    let mut results = Results::new(page_size);
     let mut rows_affected: u64 = 0;
-    for statement in statements {
+    for (index, statement) in statements.iter().enumerate() {
         let mut reply = stream.cursor(statement).await?;
-        let mut columns = None;
         let mut returns_rows = false;
         let mut finished = false;
         while let Some(mut entry) = reply.next().await? {
@@ -278,22 +275,17 @@ async fn run(
                 "step_begin" => {
                     let found = column_meta(&entry["cols"]);
                     returns_rows = !found.is_empty();
-                    if returns_rows && shown.is_none() {
-                        columns = Some(Arc::clone(shown.insert(found)));
+                    if returns_rows {
+                        let last = index + 1 == statements.len();
+                        query::send(tx, cancel, results.begin(found, last)).await?;
                     }
                 }
                 "row" => {
-                    let Some(columns) = &columns else { continue };
-                    buffer.push(decode_row(&mut entry["row"])?);
-                    if buffer.len() >= page_size {
-                        let page = Page {
-                            columns: Arc::clone(columns),
-                            rows: std::mem::take(&mut buffer),
-                            done: false,
-                            rows_affected: None,
-                        };
-                        query::send_page(tx, cancel, page).await?;
+                    if !returns_rows || results.is_cut() {
+                        continue;
                     }
+                    let row = decode_row(&mut entry["row"])?;
+                    query::send(tx, cancel, results.push(row)).await?;
                 }
                 "step_end" => {
                     finished = true;
@@ -311,14 +303,9 @@ async fn run(
                 "The server closed the connection before the last row. Run the query again.".into(),
             ));
         }
+        query::send(tx, cancel, results.end_statement()).await?;
     }
-    let last = Page {
-        columns: shown.unwrap_or_else(|| Arc::from(Vec::new())),
-        rows: buffer,
-        done: true,
-        rows_affected: Some(rows_affected),
-    };
-    query::send_page(tx, cancel, last).await
+    query::send_page(tx, cancel, results.finish(Some(rows_affected))).await
 }
 
 #[derive(Clone)]

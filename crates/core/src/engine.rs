@@ -132,8 +132,10 @@ pub enum Request {
     /// `path` as `output`, reporting [`Event::ExportProgress`] as it goes.
     /// [`Request::Cancel`] with the same id stops it and the query, whose
     /// cursor the export has been reading: it ends with `ExportCancelled`.
+    /// Without `rest`, it writes only `loaded` and leaves the query alone.
     Export {
         id: QueryId,
+        rest: bool,
         path: PathBuf,
         output: Output,
         columns: Arc<[ColumnMeta]>,
@@ -205,7 +207,8 @@ pub enum Event {
         table: TableRef,
         error: String,
     },
-    /// A page of query `id`. `Arc` keeps cloning cheap for UI message types.
+    /// A page of query `id`. After a page that is `complete` but not `done`, the
+    /// next one follows by itself. `Arc` keeps cloning cheap for UI message types.
     Page {
         id: QueryId,
         page: Arc<Page>,
@@ -352,8 +355,8 @@ struct Engine {
     transaction: Option<(u64, Arc<Transaction>)>,
     /// Running imports, to cancel them.
     imports: HashMap<QueryId, CancellationToken>,
-    /// Running exports, to cancel them.
-    exports: HashMap<QueryId, CancellationToken>,
+    /// Running exports, to cancel them, and whether they read from a query.
+    exports: HashMap<QueryId, (CancellationToken, bool)>,
 }
 
 impl Engine {
@@ -577,12 +580,12 @@ impl Engine {
             }
             Request::Import { id, plan } => self.import(id, plan, internal.clone()),
             Request::Cancel { id } if self.exports.contains_key(&id) => {
-                if let Some(cancel) = self.exports.get(&id) {
+                if let Some((cancel, reading)) = self.exports.get(&id) {
                     cancel.cancel();
-                }
-                // The export read part of the cursor, so the grid cannot load the rest.
-                if let Some(active) = self.active.remove(&id) {
-                    active.cancel.cancel();
+                    // The export read part of the cursor, so the grid cannot load the rest.
+                    if let Some(active) = reading.then(|| self.active.remove(&id)).flatten() {
+                        active.cancel.cancel();
+                    }
                 }
             }
             Request::Cancel { id } => {
@@ -598,12 +601,17 @@ impl Engine {
             }
             Request::Export {
                 id,
+                rest,
                 path,
                 output,
                 columns,
                 loaded,
             } => {
-                let cursor = self.active.get(&id).map(|active| Arc::clone(&active.cursor));
+                let cursor = self
+                    .active
+                    .get(&id)
+                    .filter(|_| rest)
+                    .map(|active| Arc::clone(&active.cursor));
                 let events = self.events.clone();
                 let progress_events = self.events.clone();
                 let progress = move |rows_written| {
@@ -611,20 +619,21 @@ impl Engine {
                 };
                 let internal = internal.clone();
                 let cancel = CancellationToken::new();
-                self.exports.insert(id, cancel.clone());
+                self.exports.insert(id, (cancel.clone(), cursor.is_some()));
                 tokio::spawn(async move {
+                    let reading = cursor.clone();
                     let result =
-                        export::export(path.clone(), output, columns, loaded, cursor, cancel, progress).await;
+                        export::export(path.clone(), output, columns, loaded, reading, cancel, progress)
+                            .await;
+                    let mut unread = None;
                     let event = match result {
                         Ok(summary) => {
-                            if summary.cursor_drained {
-                                let _ = internal.send(Internal::QueryFinished { id });
-                            }
+                            unread = cursor.filter(|_| summary.cursor_drained);
                             Event::ExportFinished {
                                 id,
                                 path,
                                 rows_written: summary.rows_written,
-                                cursor_drained: summary.cursor_drained,
+                                cursor_drained: rest && summary.cursor_drained,
                                 cells_truncated: summary.cells_truncated,
                             }
                         }
@@ -636,6 +645,15 @@ impl Engine {
                     };
                     let _ = internal.send(Internal::ExportDone { id });
                     let _ = events.send(event);
+                    if let Some(cursor) = unread {
+                        let finished = cursor.lock().await.is_finished();
+                        if finished {
+                            let _ = internal.send(Internal::QueryFinished { id });
+                        } else {
+                            // The script has more results.
+                            fetch_page(id, cursor, events, internal).await;
+                        }
+                    }
                 });
             }
         }
@@ -819,7 +837,7 @@ impl Engine {
             return report(backup::Status::Failed(DbError::NotConnected.to_string()));
         };
         let cancel = CancellationToken::new();
-        self.exports.insert(id, cancel.clone());
+        self.exports.insert(id, (cancel.clone(), false));
         tokio::spawn(async move {
             let progress = |progress| report(backup::Status::Running(progress));
             let result = backup::write(driver.as_ref(), path.clone(), tables, cancel, progress).await;
@@ -920,7 +938,8 @@ impl Engine {
         for (_, active) in self.active.drain() {
             active.cancel.cancel();
         }
-        for (_, cancel) in self.imports.drain().chain(self.exports.drain()) {
+        let exports = self.exports.drain().map(|(id, (cancel, _))| (id, cancel));
+        for (_, cancel) in self.imports.drain().chain(exports) {
             cancel.cancel();
         }
     }
@@ -946,7 +965,18 @@ async fn fetch_page(
     internal: InternalSender,
 ) {
     let mut cursor = cursor.lock().await;
-    let result = cursor.next_page().await;
+    let mut result = cursor.next_page().await;
+    // The script goes on after a complete result, without waiting for the user.
+    while let Ok(Some(page)) = &result {
+        if page.done || !page.complete {
+            break;
+        }
+        if let Ok(Some(page)) = result {
+            let page = Arc::new(page);
+            let _ = events.send(Event::Page { id, page });
+        }
+        result = cursor.next_page().await;
+    }
     if cursor.is_finished() {
         let _ = internal.send(Internal::QueryFinished { id });
     }
@@ -960,9 +990,9 @@ async fn fetch_page(
             id,
             page: Arc::new(Page {
                 columns: Arc::clone(cursor.columns()),
-                rows: Vec::new(),
+                complete: true,
                 done: true,
-                rows_affected: None,
+                ..Page::default()
             }),
         },
         // The engine already reported the cancellation.

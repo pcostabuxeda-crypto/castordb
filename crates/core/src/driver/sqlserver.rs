@@ -27,10 +27,10 @@ use crate::config::{DriverKind, SqlServerConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::plan::ShowplanRow;
-use crate::query::{self, PageSender, QueryCursor, QueryOptions};
+use crate::query::{self, PageSender, QueryCursor, QueryOptions, Results};
 use crate::structure::{self, Item, Structure};
 use crate::transaction::{Session, State, SAVEPOINT};
-use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
+use crate::types::{ColumnInfo, ColumnMeta, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
 const MAX_CONNECTIONS: usize = 8;
@@ -931,8 +931,46 @@ fn final_rows_affected(shown: bool, dml_tail: bool, rows_affected: Option<u64>) 
     }
 }
 
-/// Sends the first result set as pages. Later result sets are read but not
-/// shown, except the row count appended by [`run`].
+/// About how many result sets a batch has. T-SQL needs no `;` between statements,
+/// so this counts each `SELECT` that is not part of another statement.
+fn count_results(sql: &str) -> usize {
+    use crate::sql::{tokenize, LexState, TokenKind};
+    let (mut count, mut depth) = (0usize, 0usize);
+    // Whether the next SELECT belongs to an INSERT; the word before it tells
+    // if it continues a UNION, or runs instead of the one before.
+    let (mut consumed, mut previous) = (false, "");
+    for token in tokenize(sql, &mut LexState::Normal) {
+        let text = &sql[token.range];
+        match text {
+            "(" => depth += 1,
+            ")" => depth = depth.saturating_sub(1),
+            ";" => consumed = false,
+            _ => {}
+        }
+        if depth > 0 || !matches!(token.kind, TokenKind::Keyword | TokenKind::Identifier) {
+            continue;
+        }
+        let is = |word: &str| text.eq_ignore_ascii_case(word);
+        if is("SELECT") {
+            let joined = ["UNION", "ALL", "EXCEPT", "INTERSECT", "ELSE"]
+                .iter()
+                .any(|word| previous.eq_ignore_ascii_case(word));
+            if !joined && !std::mem::take(&mut consumed) {
+                count += 1;
+            }
+        } else if is("EXEC") || is("EXECUTE") {
+            count += 1;
+        } else if is("INSERT") {
+            consumed = true;
+        } else if is("VALUES") {
+            consumed = false;
+        }
+        previous = text;
+    }
+    count
+}
+
+/// Sends every result set as pages, except the row count appended by [`run`].
 async fn stream(
     client: &mut Connection,
     batch: Cow<'_, str>,
@@ -942,63 +980,38 @@ async fn stream(
     tx: &PageSender,
     cancel: &CancellationToken,
 ) -> Result<(), DbError> {
-    #[derive(PartialEq)]
-    enum Set {
-        Shown,
-        Count,
-        Hidden,
-    }
-    let page_size = page_size.max(1);
+    let expected = count_results(&batch).saturating_sub(usize::from(counted));
     let mut items = client.simple_query(batch.into_owned()).await?;
-    let mut columns: Option<Arc<[ColumnMeta]>> = None;
-    let mut current = Set::Hidden;
-    let mut buffer: Vec<Row> = Vec::with_capacity(page_size);
+    let mut results = Results::new(page_size);
+    let mut in_count = false;
     let mut rows_affected = None;
     while let Some(item) = items.try_next().await? {
         match item {
             QueryItem::Metadata(meta) => {
                 let names = meta.columns();
-                current = if counted && names.len() == 1 && names[0].name() == ROW_COUNT {
-                    Set::Count
-                } else if columns.is_none() {
-                    columns = Some(names.iter().map(column_meta).collect());
-                    Set::Shown
-                } else {
-                    Set::Hidden
-                };
+                in_count = counted && names.len() == 1 && names[0].name() == ROW_COUNT;
+                if !in_count {
+                    let columns = names.iter().map(column_meta).collect();
+                    let last = results.begun() + 1 >= expected;
+                    query::send(tx, cancel, results.begin(columns, last)).await?;
+                }
             }
-            QueryItem::Row(row) => match current {
-                Set::Count => {
-                    rows_affected = row
-                        .get::<i32, _>(0)
-                        .map(|count| u64::try_from(count).unwrap_or(0));
-                }
-                Set::Hidden => {}
-                Set::Shown => {
-                    buffer.push(row.cells().map(|(_, data)| decode(data)).collect());
-                    if buffer.len() >= page_size {
-                        let page = Page {
-                            columns: columns.clone().unwrap_or_else(|| Arc::from(Vec::new())),
-                            rows: std::mem::replace(&mut buffer, Vec::with_capacity(page_size)),
-                            done: false,
-                            rows_affected: None,
-                        };
-                        query::send_page(tx, cancel, page).await?;
-                    }
-                }
-            },
+            QueryItem::Row(row) if in_count => {
+                rows_affected = row
+                    .get::<i32, _>(0)
+                    .map(|count| u64::try_from(count).unwrap_or(0));
+            }
+            QueryItem::Row(_) if results.is_cut() => {}
+            QueryItem::Row(row) => {
+                let row = row.cells().map(|(_, data)| decode(data)).collect();
+                query::send(tx, cancel, results.push(row)).await?;
+            }
         }
     }
-    let shown = columns.is_some();
-    let last = Page {
-        columns: columns.unwrap_or_else(|| Arc::from(Vec::new())),
-        rows: buffer,
-        done: true,
-        // A count after a trailing SELECT is the SELECT's own row count;
-        // preserve it when the batch ends with a DML statement.
-        rows_affected: final_rows_affected(shown, dml_tail, rows_affected),
-    };
-    query::send_page(tx, cancel, last).await
+    // A count after a trailing SELECT is the SELECT's own row count;
+    // preserve it when the batch ends with a DML statement.
+    let affected = final_rows_affected(results.begun() > 0, dml_tail, rows_affected);
+    query::send_page(tx, cancel, results.finish(affected)).await
 }
 
 /// One parameterized `INSERT` per row inside the transaction.
@@ -1281,6 +1294,18 @@ mod tests {
         assert!(counts_rows("SELECT 'CREATE VIEW' FROM t"));
         assert!(!counts_rows("CREATE OR ALTER PROCEDURE p AS SELECT 1"));
         assert!(!counts_rows("create view v as select 1"));
+    }
+
+    #[test]
+    fn results_are_counted_without_semicolons() {
+        assert_eq!(count_results("SELECT * FROM a SELECT * FROM b"), 2);
+        assert_eq!(count_results("SELECT 1 UNION ALL SELECT 2; EXEC p"), 2);
+        assert_eq!(count_results("WITH t AS (SELECT 1 AS n) SELECT * FROM t"), 1);
+        assert_eq!(
+            count_results("INSERT INTO a (n) SELECT n FROM b; SELECT * FROM a"),
+            1
+        );
+        assert_eq!(count_results("INSERT INTO a VALUES (1) SELECT * FROM a"), 1);
     }
 
     #[test]

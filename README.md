@@ -182,7 +182,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
 - **[Copy tables](#copy-tables)**. In the next release, copy tables with their rows from one
   connection to another, even to a different engine.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
-  a single statement or a script. The status bar shows elapsed time and row counts.
+  a single statement or a script. In the next release, each query of a script shows
+  [its own result](#several-results). The status bar shows elapsed time and row counts.
   Cancelling stops the row stream and requests server-side cancellation on
   PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle and libSQL.
 - **[Transactions](#transactions)**. In the next release, run changes, look at the result and then commit them or
@@ -388,6 +389,20 @@ JSON operators are kept exactly as written. Formatting is a single
 **Ctrl+Z** step, and nothing is sent to the database.
 
 ![A query with a CTE, joins and a CASE expression after formatting, with the formatter options open](docs/assets/workspace-formatter.png)
+
+### Several results
+
+*In the next release.* A script with more than one query shows a tab for each result under the
+editor. Each one keeps its own filters, sorting and selection, and **Export**, **Chart** and the copy
+options use the one on screen. If a statement fails, its error opens in a last tab and the
+results before it stay.
+
+![A script with three results, each in its own tab](docs/assets/workspace-results.png)
+
+The last result loads more rows as you scroll. The others keep up to 10,000 rows each and 100,000 in
+total, because the next statement can only run once they are read. If a result has
+more, the status bar says so: run its statement alone to see or export all of it. Up to 50
+results get a tab.
 
 ### Result grid layout and selection
 
