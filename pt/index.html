@@ -414,6 +414,7 @@
         <h3 class="text-xl font-bold">Criar e modificar tabelas <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Novo</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Preencha um formulário com colunas, tipos, valores padrão, chaves e índices. O SQL está sempre à vista e nada é executado até você clicar no botão.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Para alterar uma tabela, abra a <strong>Structure</strong> dela e escolha <strong>Modify</strong>. Antes de excluir uma coluna, você vê o que será perdido. Cada sistema de banco de dados permite alterações diferentes.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span> Clique com o botão direito em uma tabela do explorador para abri-la, copiar o nome, modificá-la, esvaziá-la ou excluí-la. O CastorDB mostra o SQL e pergunta antes de esvaziar ou excluir uma tabela.</p>
       </figcaption>
     </figure>
 
@@ -458,6 +459,28 @@
         <h3 class="text-xl font-bold">Dados de teste <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Novo</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Preencha uma tabela com até 1.000.000 de linhas inventadas que parecem reais, para testar suas consultas com volume. O CastorDB escolhe nomes, e-mails, cidades, datas ou preços pelo nome e tipo de cada coluna, e você pode escolher outra coisa.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Colunas únicas não se repetem e chaves estrangeiras apontam para linhas que existem. Abra a <strong>Structure</strong> de uma tabela e escolha <strong>Test data</strong>. As linhas que já estavam na tabela não mudam.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-table-sizes.png" width="1920" height="1230" loading="lazy"
+           alt="Seis tabelas de um banco de dados PostgreSQL por tamanho, com seus dados, índices e linhas"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Tamanho das tabelas <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Clique em <strong>Table sizes</strong> no explorador para ver quanto espaço cada tabela e seus índices ocupam, da maior para a menor. Funciona com todos os sistemas de banco de dados, e a tela diz quais números são estimativas.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">No PostgreSQL, MySQL, SQL Server e Oracle, <strong>Unused indexes</strong> lista os que nenhuma consulta leu desde que o servidor começou a contar. O CastorDB só os mostra: não exclui nada.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-permissions.png" width="1920" height="1230" loading="lazy"
+           alt="O que um usuário de relatórios pode fazer em cada tabela de um banco de dados PostgreSQL"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Usuários e permissões <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Veja os usuários e papéis de um servidor PostgreSQL, MySQL, MariaDB, SQL Server, Oracle ou ClickHouse, e o que cada um pode fazer em cada tabela, por si mesmo e por meio de seus papéis.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Esta tela só lê e nunca mostra senhas. Se a sua conta não puder ver tudo, ela avisa.</p>
       </figcaption>
     </figure>
 
@@ -608,6 +631,10 @@
           <tr><td class="px-5 py-3">Mostrar ou ocultar a barra lateral / os resultados</td><td class="px-5 py-3"><kbd>Ctrl+B</kbd> / <kbd>Ctrl+J</kbd></td></tr>
           <tr><td class="px-5 py-3">Copiar as células, linhas ou intervalos selecionados</td><td class="px-5 py-3"><kbd>Ctrl+C</kbd></td></tr>
           <tr><td class="px-5 py-3">Ampliar a seleção de resultados ou adicionar a ela</td><td class="px-5 py-3"><kbd>Shift+click</kbd> / <kbd>Ctrl+click</kbd></td></tr>
+          <tr><td class="px-5 py-3">Ir do editor para os resultados e voltar <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></td><td class="px-5 py-3"><kbd>F6</kbd></td></tr>
+          <tr><td class="px-5 py-3">Mover-se pelos resultados <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></td><td class="px-5 py-3"><kbd>←/→/↑/↓</kbd> (<kbd>Shift</kbd> seleciona um intervalo)</td></tr>
+          <tr><td class="px-5 py-3">Abrir ou fechar o valor selecionado <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></td><td class="px-5 py-3"><kbd>Enter</kbd></td></tr>
+          <tr><td class="px-5 py-3">Ir para o campo seguinte / anterior de um formulário <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versão</span></td><td class="px-5 py-3"><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td></tr>
         </tbody>
       </table>
     </div>

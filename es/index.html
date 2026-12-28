@@ -414,6 +414,7 @@
         <h3 class="text-xl font-bold">Crear y modificar tablas <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Nuevo</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Rellena un formulario con columnas, tipos, valores por defecto, claves e índices. El SQL siempre está a la vista y no se ejecuta nada hasta que haces clic en el botón.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Para cambiar una tabla, abre su <strong>Structure</strong> y elige <strong>Modify</strong>. Antes de eliminar una columna ves lo que se pierde. Cada motor permite cambios distintos.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span> Haz clic derecho en una tabla del explorador para abrirla, copiar su nombre, modificarla, vaciarla o eliminarla. CastorDB muestra el SQL y pregunta antes de vaciar o eliminar una tabla.</p>
       </figcaption>
     </figure>
 
@@ -458,6 +459,28 @@
         <h3 class="text-xl font-bold">Datos de prueba <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">Nuevo</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Llena una tabla con hasta 1.000.000 de filas inventadas que parecen reales, para probar tus consultas con volumen. CastorDB elige nombres, correos, ciudades, fechas o precios según el nombre y el tipo de cada columna, y puedes elegir otra cosa.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Las columnas únicas no se repiten y las claves foráneas apuntan a filas que existen. Abre la <strong>Structure</strong> de una tabla y elige <strong>Test data</strong>. Las filas que ya había en la tabla no cambian.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-table-sizes.png" width="1920" height="1230" loading="lazy"
+           alt="Seis tablas de una base de datos PostgreSQL por tamaño, con sus datos, índices y filas"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Tamaño de las tablas <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Haz clic en <strong>Table sizes</strong> en el explorador para ver cuánto espacio ocupan cada tabla y sus índices, de mayor a menor. Funciona con todos los motores, y la pantalla dice qué números son estimaciones.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">En PostgreSQL, MySQL, SQL Server y Oracle, <strong>Unused indexes</strong> muestra los que ninguna consulta ha leído desde que el servidor empezó a contar. CastorDB solo los muestra: no elimina nada.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="/assets/workspace-permissions.png" width="1920" height="1230" loading="lazy"
+           alt="Lo que un usuario de informes puede hacer en cada tabla de una base de datos PostgreSQL"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Usuarios y permisos <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Consulta los usuarios y roles de un servidor PostgreSQL, MySQL, MariaDB, SQL Server, Oracle o ClickHouse, y lo que cada uno puede hacer en cada tabla, por sí mismo y a través de sus roles.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">Esta vista solo lee y nunca muestra contraseñas. Si tu cuenta no puede verlo todo, te lo dice.</p>
       </figcaption>
     </figure>
 
@@ -608,6 +631,10 @@
           <tr><td class="px-5 py-3">Mostrar u ocultar la barra lateral / los resultados</td><td class="px-5 py-3"><kbd>Ctrl+B</kbd> / <kbd>Ctrl+J</kbd></td></tr>
           <tr><td class="px-5 py-3">Copiar las celdas, filas o rangos seleccionados</td><td class="px-5 py-3"><kbd>Ctrl+C</kbd></td></tr>
           <tr><td class="px-5 py-3">Ampliar la selección de resultados o añadir más</td><td class="px-5 py-3"><kbd>Shift+click</kbd> / <kbd>Ctrl+click</kbd></td></tr>
+          <tr><td class="px-5 py-3">Ir del editor a los resultados y volver <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></td><td class="px-5 py-3"><kbd>F6</kbd></td></tr>
+          <tr><td class="px-5 py-3">Moverse por los resultados <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></td><td class="px-5 py-3"><kbd>←/→/↑/↓</kbd> (<kbd>Shift</kbd> selecciona un rango)</td></tr>
+          <tr><td class="px-5 py-3">Abrir o cerrar el valor seleccionado <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></td><td class="px-5 py-3"><kbd>Enter</kbd></td></tr>
+          <tr><td class="px-5 py-3">Ir al campo siguiente / anterior de un formulario <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Próxima versión</span></td><td class="px-5 py-3"><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td></tr>
         </tbody>
       </table>
     </div>

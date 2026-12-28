@@ -430,6 +430,7 @@
         <h3 class="text-xl font-bold">Create and modify tables <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">New</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Fill in a form with columns, types, defaults, keys and indexes. The SQL is always in view and nothing runs until you click the button.</p>
         <p class="mt-3 leading-relaxed text-ink/80">To change a table, open its <strong>Structure</strong> and choose <strong>Modify</strong>. You see what is lost before you drop a column. Each engine allows different changes.</p>
+        <p class="mt-3 leading-relaxed text-ink/80"><span class="mr-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span> Right-click a table in the explorer to open it, copy its name, modify it, empty it or drop it. CastorDB shows the SQL and asks before it empties or drops a table.</p>
       </figcaption>
     </figure>
 
@@ -474,6 +475,28 @@
         <h3 class="text-xl font-bold">Test data <span class="ml-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-semibold text-brand">New</span></h3>
         <p class="mt-3 leading-relaxed text-ink/80">Fill a table with up to 1,000,000 invented rows that look real, to try your queries with volume. CastorDB picks names, emails, cities, dates or prices from the name and type of each column, and you can choose something else.</p>
         <p class="mt-3 leading-relaxed text-ink/80">Unique columns do not repeat and foreign keys point to rows that exist. Open the <strong>Structure</strong> of a table and choose <strong>Test data</strong>. Rows already in the table do not change.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-table-sizes.png" width="1920" height="1230" loading="lazy"
+           alt="Six tables of a PostgreSQL database by size, with their data, indexes and rows"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:order-2 lg:col-span-3">
+      <figcaption class="lg:order-1 lg:col-span-2">
+        <h3 class="text-xl font-bold">Table sizes <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">Click <strong>Table sizes</strong> in the explorer to see how much space each table and its indexes take, the largest first. It works on every engine, and the screen says which numbers are estimates.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">On PostgreSQL, MySQL, SQL Server and Oracle, <strong>Unused indexes</strong> lists the ones that no query has read since the server began to count. CastorDB only shows them: it drops nothing.</p>
+      </figcaption>
+    </figure>
+
+    <figure class="grid items-center gap-6 lg:grid-cols-5">
+      <img src="assets/workspace-permissions.png" width="1920" height="1230" loading="lazy"
+           alt="What a reporting user can do on each table of a PostgreSQL database"
+           class="w-full rounded-2xl border border-line shadow-xl shadow-brand/10 lg:col-span-3">
+      <figcaption class="lg:col-span-2">
+        <h3 class="text-xl font-bold">Users and permissions <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></h3>
+        <p class="mt-3 leading-relaxed text-ink/80">See the users and roles of a PostgreSQL, MySQL, MariaDB, SQL Server, Oracle or ClickHouse server, and what each one can do on every table, by itself and through its roles.</p>
+        <p class="mt-3 leading-relaxed text-ink/80">This view only reads, and it never shows passwords. If your account cannot see everything, it tells you so.</p>
       </figcaption>
     </figure>
 
@@ -629,6 +652,10 @@
           <tr><td class="px-5 py-3">Toggle the sidebar / show or hide results</td><td class="px-5 py-3"><kbd>Ctrl+B</kbd> / <kbd>Ctrl+J</kbd></td></tr>
           <tr><td class="px-5 py-3">Copy the selected cells, rows or ranges</td><td class="px-5 py-3"><kbd>Ctrl+C</kbd></td></tr>
           <tr><td class="px-5 py-3">Extend or add to the result selection</td><td class="px-5 py-3"><kbd>Shift+click</kbd> / <kbd>Ctrl+click</kbd></td></tr>
+          <tr><td class="px-5 py-3">Go between the editor and the results <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></td><td class="px-5 py-3"><kbd>F6</kbd></td></tr>
+          <tr><td class="px-5 py-3">Move through the results <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></td><td class="px-5 py-3"><kbd>←/→/↑/↓</kbd> (<kbd>Shift</kbd> selects a range)</td></tr>
+          <tr><td class="px-5 py-3">Open or close the selected value <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></td><td class="px-5 py-3"><kbd>Enter</kbd></td></tr>
+          <tr><td class="px-5 py-3">Go to the next / previous field of a form <span class="ml-1 whitespace-nowrap rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent">Next release</span></td><td class="px-5 py-3"><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></td></tr>
         </tbody>
       </table>
     </div>
