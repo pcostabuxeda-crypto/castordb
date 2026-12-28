@@ -14,6 +14,7 @@ mod editing;
 mod editor;
 mod filters;
 mod find;
+mod focus;
 mod formatting;
 mod grid;
 mod highlighter;

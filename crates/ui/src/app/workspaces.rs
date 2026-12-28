@@ -177,7 +177,7 @@ impl Desktop {
             match &action {
                 Action::Current(Message::Cancel) => return self.compare(Command::Close),
                 Action::Current(Message::CloseWindow(_)) => self.comparison = None,
-                Action::Compare(_) | Action::Scoped(..) => {}
+                Action::Compare(_) | Action::Scoped(..) | Action::Current(Message::Tab { .. }) => {}
                 _ => return Task::none(),
             }
         }

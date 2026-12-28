@@ -1355,6 +1355,33 @@ impl Driver {
         texts.0
     }
 
+    /// Runs an operation with what it chains, as Iced does.
+    fn operate(
+        &mut self,
+        app: &App,
+        height: f32,
+        operation: impl iced::advanced::widget::Operation + 'static,
+    ) {
+        use iced::advanced::widget::operation::Outcome;
+        let mut view = app.view();
+        self.tree.diff(view.as_widget());
+        let root = view.as_widget_mut();
+        let limits = layout::Limits::new(Size::ZERO, Size::new(1280.0, height));
+        let node = root.layout(&mut self.tree, &self.renderer, &limits);
+        let mut next: Option<Box<dyn iced::advanced::widget::Operation>> = Some(Box::new(operation));
+        while let Some(mut operation) = next.take() {
+            root.operate(
+                &mut self.tree,
+                Layout::new(&node),
+                &self.renderer,
+                operation.as_mut(),
+            );
+            if let Outcome::Chain(chained) = operation.finish() {
+                next = Some(chained);
+            }
+        }
+    }
+
     fn moved(&mut self, app: &mut App, to: iced::Point) -> Vec<Message> {
         self.cursor = to;
         self.send(
@@ -1747,6 +1774,138 @@ async fn drive_grid_with_window_events() -> Result<()> {
         })
         .map(|(_, text)| text);
     assert_eq!(first.as_deref(), Some("cancelled"));
+    Ok(())
+}
+
+/// Where the focused field is on screen, and how many fields there are.
+#[derive(Clone, Default)]
+struct Focused(
+    std::sync::Arc<std::sync::Mutex<(Option<Rectangle>, usize)>>,
+    f32,
+    f32,
+);
+
+impl iced::advanced::widget::Operation for Focused {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        let scrolled = self.1;
+        self.1 += std::mem::take(&mut self.2);
+        operate(self);
+        self.1 = scrolled;
+    }
+
+    fn scrollable(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        _: Rectangle,
+        _: Rectangle,
+        translation: iced::Vector,
+        _: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        self.2 = translation.y;
+    }
+
+    fn focusable(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        bounds: Rectangle,
+        state: &mut dyn iced::advanced::widget::operation::Focusable,
+    ) {
+        let mut found = self.0.lock().expect("lock");
+        found.1 += 1;
+        if state.is_focused() {
+            found.0 = Some(bounds - iced::Vector::new(0.0, self.1));
+        }
+    }
+}
+
+#[tokio::test]
+async fn tab_shows_every_field_of_a_long_connection_form() -> Result<()> {
+    use iced::advanced::widget::operation::focusable::{focus_next, focus_previous};
+    // The smallest window.
+    const HEIGHT: f32 = 540.0;
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::NewPostgres);
+    let _ = app.update(Message::Form(crate::connection_form::FormMessage::SshEnabled(
+        true,
+    )));
+    let mut driver = Driver::new(&app, renderer);
+    let focused = |driver: &mut Driver, app: &App| {
+        let found = Focused::default();
+        driver.operate(app, HEIGHT, found.clone());
+        let found = found.0.lock().expect("lock");
+        *found
+    };
+    let (_, fields) = focused(&mut driver, &app);
+    assert!(fields > 8, "{fields} fields");
+    let mut lowest = 0.0_f32;
+    let mut highest = f32::MAX;
+    for step in 0..2 * fields - 1 {
+        if step < fields {
+            driver.operate(&app, HEIGHT, focus_next::<()>());
+        } else {
+            driver.operate(&app, HEIGHT, focus_previous::<()>());
+        }
+        driver.operate(&app, HEIGHT, crate::focus::show_focused::<()>());
+        let (Some(bounds), _) = focused(&mut driver, &app) else {
+            return Err(format!("Nothing focused after {step} steps").into());
+        };
+        assert!(
+            bounds.y >= 0.0 && bounds.y + bounds.height <= HEIGHT,
+            "step {step}: {bounds:?}"
+        );
+        lowest = lowest.max(bounds.y);
+        highest = highest.min(bounds.y);
+    }
+    assert!(lowest - highest > 200.0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn arrows_scroll_the_results_to_the_selected_cell() -> Result<()> {
+    let (mut app, mut driver, _temp) = sample_diagram("tiny-skia").await?;
+    let _ = app.update(Message::Diagram(diagram::Action::Close));
+    let columns: Vec<_> = (0..30)
+        .map(|index| castordb_core::ColumnMeta {
+            name: format!("c{index}"),
+            type_name: "TEXT".into(),
+        })
+        .collect();
+    let rows = (0..200)
+        .map(|row| {
+            (0..30)
+                .map(|column| Value::Text(format!("{row}:{column}")))
+                .collect()
+        })
+        .collect();
+    let _ = app.update(Message::SelectTab(0));
+    app.tab_mut().grid.append(castordb_core::Page {
+        columns: Arc::from(columns),
+        rows,
+        done: true,
+        ..castordb_core::Page::default()
+    });
+    assert!(app.grid_shown());
+    let step = Message::Grid(GridAction::Step {
+        step: crate::grid::Step::Last,
+        extend: false,
+    });
+    let _ = app.update(step);
+    let (row, column) = app.tab().grid.cell_area(199, 29);
+    driver.operate(
+        &app,
+        820.0,
+        crate::focus::showing::<()>(crate::grid::body_id(), row, column),
+    );
+    // Iced reports the new position when it next draws.
+    driver.send(
+        &mut app,
+        iced::Event::Window(iced::window::Event::RedrawRequested(std::time::Instant::now())),
+    );
+    let last = driver.texts(&app).into_iter().any(|(_, text)| text == "199:29");
+    assert!(last, "the last cell is not drawn");
     Ok(())
 }
 

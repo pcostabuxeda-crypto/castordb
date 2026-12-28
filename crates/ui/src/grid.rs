@@ -187,7 +187,7 @@ fn header_id() -> Id {
     Id::new("result-grid-header")
 }
 
-fn body_id() -> Id {
+pub fn body_id() -> Id {
     Id::new("result-grid-body")
 }
 
@@ -204,6 +204,23 @@ pub enum MenuTarget {
     Row(usize),
 }
 
+/// Where a key takes the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Left,
+    Right,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    /// The first and last columns of the row.
+    Home,
+    End,
+    /// The first and last cells loaded.
+    First,
+    Last,
+}
+
 #[derive(Debug, Clone)]
 pub enum GridAction {
     /// A background calculation published its result. Only a redraw is needed.
@@ -214,6 +231,11 @@ pub enum GridAction {
     Click {
         position: usize,
         column: Option<usize>,
+    },
+    /// A key that moves the selection, or extends it from where it started.
+    Step {
+        step: Step,
+        extend: bool,
     },
     /// The cell or header under a right-click, followed by `Menu`.
     Target(MenuTarget),
@@ -628,6 +650,7 @@ impl ResultGrid {
         match action {
             GridAction::Pressed(modifiers) => self.modifiers = modifiers,
             GridAction::Click { position, column } => return self.click(position, column),
+            GridAction::Step { step, extend } => return self.step(step, extend),
             GridAction::Target(target) => self.target(target),
             GridAction::Menu(point) => self.menu = self.target.take().map(|target| (target, point)),
             GridAction::CloseMenu => self.menu = None,
@@ -765,6 +788,97 @@ impl ResultGrid {
         self.select(selection);
         self.anchor = Some((position, display));
         Task::none()
+    }
+
+    /// Moves the selection with a key and scrolls to it. Without a selection,
+    /// the first press picks the first cell in view.
+    fn step(&mut self, step: Step, extend: bool) -> Task<Message> {
+        let display = self.layout.display();
+        let (Some(last_row), Some(last_column)) =
+            (self.visible_count().checked_sub(1), display.len().checked_sub(1))
+        else {
+            return Task::none();
+        };
+        let whole_row = matches!(self.selected, Some(Selection::Row(_)));
+        let sideways = matches!(step, Step::Left | Step::Right | Step::Home | Step::End);
+        let active = self.selected_block().map(|block| (block.top, block.left));
+        let (row, column) = match active {
+            None => (((self.scroll_y / ROW_HEIGHT).ceil() as usize).min(last_row), 0),
+            // A whole row has no side to grow to.
+            Some(_) if whole_row && extend && sideways => return Task::none(),
+            Some(active) => {
+                let (row, column) = if extend { self.moving_end(active) } else { active };
+                let page = ((self.viewport_height / ROW_HEIGHT) as usize)
+                    .saturating_sub(1)
+                    .max(1);
+                match step {
+                    Step::Left => (row, column.saturating_sub(1)),
+                    // From a whole row, the first step goes into its first cell.
+                    Step::Right => (row, (column + usize::from(!whole_row)).min(last_column)),
+                    Step::Up => (row.saturating_sub(1), column),
+                    Step::Down => ((row + 1).min(last_row), column),
+                    Step::PageUp => (row.saturating_sub(page), column),
+                    Step::PageDown => ((row + page).min(last_row), column),
+                    Step::Home => (row, 0),
+                    Step::End => (row, last_column),
+                    Step::First => (0, 0),
+                    Step::Last => (last_row, last_column),
+                }
+            }
+        };
+        let target = (!whole_row || sideways || active.is_none()).then(|| display[column]);
+        self.menu = None;
+        if self.blocks.is_empty() {
+            self.anchor = active;
+        }
+        self.modifiers = if extend {
+            keyboard::Modifiers::SHIFT
+        } else {
+            keyboard::Modifiers::empty()
+        };
+        let task = self.click(row, target);
+        self.modifiers = keyboard::Modifiers::empty();
+        Task::batch([task, self.show_cell(row, target.and(Some(column)))])
+    }
+
+    /// Scrolls to the selected cell or row.
+    pub fn show_selected(&self) -> Task<Message> {
+        let whole_row = matches!(self.selected, Some(Selection::Row(_)));
+        match self.selected_block() {
+            Some(block) => self.show_cell(block.top, (!whole_row).then_some(block.left)),
+            None => Task::none(),
+        }
+    }
+
+    fn show_cell(&self, row: usize, column: Option<usize>) -> Task<Message> {
+        let (down, across) = self.cell_area(row, column.unwrap_or(0));
+        crate::focus::show(body_id(), down, column.and(across))
+    }
+
+    /// Where a displayed cell is in the scrolling part of the grid, down and
+    /// across. A pinned column is not in it.
+    pub fn cell_area(&self, row: usize, column: usize) -> ((f32, f32), Option<(f32, f32)>) {
+        let display = self.layout.display();
+        let across = display
+            .get(self.layout.pinned_count()..=column)
+            .and_then(<[usize]>::split_last)
+            .map(|(&last, before)| (before.iter().map(|&c| self.width(c)).sum(), self.width(last)));
+        ((row as f32 * ROW_HEIGHT, ROW_HEIGHT), across)
+    }
+
+    /// The corner of the newest block that Shift moves: the one opposite the anchor.
+    fn moving_end(&self, active: (usize, usize)) -> (usize, usize) {
+        let (Some(block), Some((row, column))) = (self.blocks.last(), self.anchor) else {
+            return active;
+        };
+        (
+            if block.top == row { block.bottom } else { block.top },
+            if block.left == column {
+                block.right
+            } else {
+                block.left
+            },
+        )
     }
 
     /// Right-click: remembers the target and selects it unless it is already
@@ -1839,6 +1953,52 @@ mod tests {
         click(&mut grid, Modifiers::empty(), 2, Some(3));
         assert!(grid.blocks.is_empty());
         assert_eq!(grid.selected_text().unwrap().0, "23");
+    }
+
+    #[test]
+    fn keys_move_and_extend_the_selection() {
+        let mut grid = wide_grid();
+        let press = |grid: &mut ResultGrid, step, extend| {
+            let _ = grid.apply(GridAction::Step { step, extend });
+            grid.selected_text().map(|(text, _)| text).unwrap_or_default()
+        };
+        // Nothing selected: the first key picks the first cell.
+        assert_eq!(press(&mut grid, Step::Down, false), "00");
+        assert_eq!(press(&mut grid, Step::Left, false), "00");
+        assert_eq!(press(&mut grid, Step::Right, false), "01");
+        assert_eq!(press(&mut grid, Step::Down, false), "11");
+        assert_eq!(press(&mut grid, Step::End, false), "13");
+        assert_eq!(press(&mut grid, Step::PageDown, false), "23");
+        assert_eq!(press(&mut grid, Step::Down, false), "23");
+        assert_eq!(press(&mut grid, Step::First, false), "00");
+        assert_eq!(press(&mut grid, Step::Last, false), "23");
+
+        // Shift grows the range, then shrinks it past the cell it started from.
+        assert_eq!(press(&mut grid, Step::Left, true), "22\t23");
+        assert_eq!(press(&mut grid, Step::Up, true), "\t13\r\n22\t23");
+        assert_eq!(press(&mut grid, Step::Right, true), "13\r\n23");
+        assert_eq!(press(&mut grid, Step::Down, true), "23");
+        // A plain key continues from the first cell of the range.
+        press(&mut grid, Step::Home, true);
+        assert_eq!(grid.selected_cell_count(), 4);
+        assert_eq!(press(&mut grid, Step::Up, false), "13");
+        assert!(grid.blocks.is_empty());
+
+        // Pinned and hidden columns are walked as they are shown.
+        let _ = grid.apply(GridAction::Pin(3, true));
+        let _ = grid.apply(GridAction::Hide(0));
+        assert_eq!(press(&mut grid, Step::Right, false), "11");
+        assert_eq!(press(&mut grid, Step::Home, false), "13");
+
+        // Whole rows move by rows, and sideways goes into their cells.
+        click(&mut grid, keyboard::Modifiers::empty(), 0, None);
+        assert_eq!(press(&mut grid, Step::Down, false), "13\t11\t");
+        assert_eq!(press(&mut grid, Step::Up, true), "03\t01\t02\r\n13\t11\t");
+        assert_eq!(press(&mut grid, Step::Left, true), "03\t01\t02\r\n13\t11\t");
+        assert_eq!(press(&mut grid, Step::Right, false), "13");
+
+        // An empty result has nowhere to go.
+        assert_eq!(press(&mut ResultGrid::default(), Step::Down, false), "");
     }
 
     #[test]

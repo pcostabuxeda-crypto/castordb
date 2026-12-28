@@ -171,6 +171,9 @@ impl Desktop {
                     self.session.dirty |= match message {
                         Message::GridScrolled(_)
                         | Message::GridSelect(_)
+                        | Message::GridKey(_)
+                        | Message::SwitchPane(_)
+                        | Message::Tab { .. }
                         | Message::Diagram(_)
                         | Message::Grid(_)
                         | Message::EngineReady(_)

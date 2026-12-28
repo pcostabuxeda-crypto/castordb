@@ -4,8 +4,9 @@ use crate::app::Message;
 use crate::design::{self as ui, Icon};
 use castordb_core::permissions::{Access, Account, Accounts, Reach};
 use castordb_core::DriverKind;
+use iced::keyboard::{self, key::Named, Key};
 use iced::widget::{button, column, container, responsive, row, scrollable, space, text, text_input, Column};
-use iced::{Center, Element, Fill, Font};
+use iced::{event, window, Center, Element, Fill, Font};
 
 /// A longer list is slow to draw. The filters reach the rest.
 const SHOWN: usize = 200;
@@ -28,6 +29,20 @@ fn msg(action: Action) -> Message {
 }
 
 pub use castordb_core::permissions::available;
+
+/// Works while a filter has the focus too, and leaves out the other shortcuts.
+pub fn navigation(event: iced::Event, _: event::Status, _: window::Id) -> Option<Message> {
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+        return None;
+    };
+    match key.as_ref() {
+        Key::Named(Named::Escape) => Some(msg(Action::Close)),
+        Key::Named(Named::Tab) if !modifiers.command() && !modifiers.alt() => Some(Message::Tab {
+            backwards: modifiers.shift(),
+        }),
+        _ => None,
+    }
+}
 
 pub struct View {
     pub id: u64,

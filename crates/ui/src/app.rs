@@ -47,7 +47,7 @@ use crate::editing::{self, Editing, Effect};
 use crate::editor::{self, RunScope};
 use crate::filters::{Action, Filters};
 use crate::formatting;
-use crate::grid::{CopyFormat, Selection};
+use crate::grid::{CopyFormat, GridAction, Selection, Step};
 use crate::history::{self, History, HistoryFile, HistoryStore, Outcome};
 use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWizard};
 use crate::permissions;
@@ -62,6 +62,9 @@ use crate::{backup, designer, routines, test_data, value_search};
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
 const SIDEBAR_WIDTH: f32 = 280.0;
+const EDITOR: &str = "sql-editor";
+/// The import wizard, which covers other fields.
+const IMPORT: &str = "import-wizard";
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -193,6 +196,15 @@ pub enum Message {
     /// Shows another result of the script.
     ShowResult(usize),
     GridSelect(Selection),
+    /// Tab: the next or previous field.
+    Tab {
+        backwards: bool,
+    },
+    /// A key for the results, unless a field is taking what is typed.
+    GridKey(Box<Message>),
+    /// Goes between the editor and the results. The answer to whether the
+    /// editor has the focus comes back in the same message.
+    SwitchPane(Option<bool>),
     Grid(crate::grid::GridAction),
     OpenInspector,
     ToggleInspector,
@@ -493,8 +505,10 @@ impl App {
                 event::listen_with(snippets::navigation)
             } else if self.prompt.is_some() {
                 event::listen_with(params::navigation)
-            } else if self.table_menu.is_some() || self.permissions.is_some() {
+            } else if self.table_menu.is_some() {
                 event::listen_with(table_menu::navigation)
+            } else if self.permissions.is_some() {
+                event::listen_with(permissions::navigation)
             } else {
                 keyboard::listen().filter_map(global_shortcut)
             },
@@ -561,6 +575,14 @@ impl App {
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
+        if let Message::Tab { backwards } = message {
+            // Fields behind a question must not take what is typed.
+            if self.pending_run.is_some() || self.leaving.is_some() || self.palette.is_some() {
+                return Task::none();
+            }
+            let scope = self.import.is_some().then(|| IMPORT.into());
+            return crate::focus::step(backwards, scope);
+        }
         if self.snippets.is_some() {
             match message {
                 Message::Cancel => return self.snippet_action(snippets::Action::Close),
@@ -1538,11 +1560,40 @@ impl App {
                     Task::none()
                 }
             }
+            Message::GridKey(key)
+                if matches!(*key, Message::ToggleInspector) && self.tab().grid.selected_row().is_none() =>
+            {
+                Task::none()
+            }
+            Message::GridKey(key) if matches!(*key, Message::CopyCell) && !self.grid_shown() => {
+                self.handle(*key)
+            }
+            Message::GridKey(key) if self.grid_shown() => crate::focus::unless_typing(*key),
+            Message::SwitchPane(None) => {
+                iced::widget::operation::is_focused(EDITOR).map(|focused| Message::SwitchPane(Some(focused)))
+            }
+            Message::SwitchPane(Some(false)) => iced::widget::operation::focus(EDITOR),
+            Message::SwitchPane(Some(true)) if self.grid_shown() => {
+                let step = GridAction::Step {
+                    step: Step::First,
+                    extend: false,
+                };
+                let select = match self.tab().grid.selected_row() {
+                    Some(_) => Task::none(),
+                    None => self.grid_action(step),
+                };
+                Task::batch([crate::focus::clear(), select])
+            }
+            Message::Tab { .. } | Message::GridKey(_) | Message::SwitchPane(Some(true)) => Task::none(),
             Message::Grid(action) => self.grid_action(action),
             Message::OpenInspector => self.tab_mut().grid.inspect(true),
             Message::ToggleInspector => {
                 let grid = &mut self.tab_mut().grid;
-                grid.inspect(!grid.inspecting())
+                let open = !grid.inspecting();
+                let task = grid.inspect(open);
+                // The panel takes room from the grid and could cover the cell.
+                let show = if open { grid.show_selected() } else { Task::none() };
+                Task::batch([task, show])
             }
             Message::InspectorRaw(raw) => self.tab_mut().grid.show_raw(raw),
             Message::InspectorProfile(open) => self.tab_mut().grid.profile(open),
@@ -3454,8 +3505,18 @@ impl App {
         self.tab_mut().start(id)
     }
 
-    fn grid_action(&mut self, action: crate::grid::GridAction) -> Task<Message> {
-        use crate::grid::GridAction;
+    /// True if the results are on screen, with rows a key can move through.
+    fn grid_shown(&self) -> bool {
+        let tab = self.tab();
+        !self.home
+            && !self.editor_expanded
+            && self.import.is_none()
+            && tab.chart.is_none()
+            && tab.plan.is_none()
+            && tab.grid.visible_count() > 0
+    }
+
+    fn grid_action(&mut self, action: GridAction) -> Task<Message> {
         // `active_tab` is kept in range by every tab operation.
         let tab = &mut self.tabs[self.active_tab];
         let grid = &mut tab.grid;
@@ -3491,7 +3552,7 @@ impl App {
                 let open = grid.inspect(true);
                 Task::batch([open, grid.profile(true)])
             }
-            GridAction::Click { .. } => {
+            GridAction::Click { .. } | GridAction::Step { .. } => {
                 let task = grid.apply(action);
                 if grid.inspecting() {
                     Task::batch([task, crate::inspector::Inspector::scroll_top()])
@@ -3817,7 +3878,7 @@ impl App {
             .center_x(Fill)
             .height(Fill)
             .style(ui::surface(ui::BASE.scale_alpha(0.78)));
-        layers.push(opaque(wizard)).into()
+        layers.push(opaque(wizard.id(IMPORT))).into()
     }
 
     /// "Save changes?" bar above a tab with unsaved changes that is being closed.
@@ -4033,17 +4094,50 @@ fn dropped_file(event: iced::Event, _status: event::Status, _window: window::Id)
     }
 }
 
+/// Keys that move through the results. Enter opens the value of the selected cell.
+fn grid_key(key: &Key, modifiers: keyboard::Modifiers, repeat: bool) -> Option<Message> {
+    let Key::Named(key) = key else { return None };
+    if modifiers.alt() || modifiers.logo() && !modifiers.command() {
+        return None;
+    }
+    let step = match (key, modifiers.command()) {
+        (Named::Enter, false) if modifiers.is_empty() && !repeat => {
+            return Some(Message::GridKey(Box::new(Message::ToggleInspector)));
+        }
+        (Named::ArrowLeft, false) => Step::Left,
+        (Named::ArrowRight, false) => Step::Right,
+        (Named::ArrowUp, false) => Step::Up,
+        (Named::ArrowDown, false) => Step::Down,
+        (Named::PageUp, false) => Step::PageUp,
+        (Named::PageDown, false) => Step::PageDown,
+        (Named::Home, false) => Step::Home,
+        (Named::End, false) => Step::End,
+        (Named::Home, true) => Step::First,
+        (Named::End, true) => Step::Last,
+        _ => return None,
+    };
+    let extend = modifiers.shift();
+    Some(Message::GridKey(Box::new(Message::Grid(GridAction::Step {
+        step,
+        extend,
+    }))))
+}
+
 /// Shortcuts that work when no widget captured the key.
 fn global_shortcut(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed {
         key,
         modifiers,
         physical_key,
+        repeat,
         ..
     } = event
     else {
         return None;
     };
+    if let Some(message) = grid_key(&key, modifiers, repeat) {
+        return Some(message);
+    }
     if let Some(message) = palette_shortcut(&key, modifiers) {
         return Some(message);
     }
@@ -4061,8 +4155,13 @@ fn global_shortcut(event: keyboard::Event) -> Option<Message> {
             Some(Message::Find(crate::find::Action::Open))
         }
         Key::Named(Named::Escape) => Some(Message::Cancel),
+        Key::Named(Named::F6) => Some(Message::SwitchPane(None)),
+        Key::Named(Named::Tab) if !modifiers.command() && !modifiers.alt() => Some(Message::Tab {
+            backwards: modifiers.shift(),
+        }),
         Key::Character("f") if modifiers.command() => Some(Message::Filter(Action::Open)),
-        Key::Character("c") if modifiers.command() => Some(Message::CopyCell),
+        // Behind the keys that select, or it would copy what was selected before them.
+        Key::Character("c") if modifiers.command() => Some(Message::GridKey(Box::new(Message::CopyCell))),
         Key::Character("t") if modifiers.command() => Some(Message::NewTab),
         Key::Character("b") if modifiers.command() => Some(Message::ToggleSidebar),
         Key::Character("j") if modifiers.command() => Some(Message::ToggleEditor),
@@ -4570,7 +4669,7 @@ mod tests {
 
     #[test]
     fn grid_header_clicks_sort_and_menu_choices_run_then_close() {
-        use crate::grid::{GridAction, MenuTarget};
+        use crate::grid::MenuTarget;
         use castordb_core::Value;
         let (mut app, _) = App::with_startup(None);
         let _ = app.update(Message::SelectTab(0));
@@ -4697,7 +4796,7 @@ mod tests {
     }
 
     fn menu_references(app: &mut App, position: usize, column: usize) -> Vec<Reference> {
-        use crate::grid::{GridAction, MenuTarget};
+        use crate::grid::MenuTarget;
         let target = MenuTarget::Cell { position, column };
         let _ = app.update(Message::Grid(GridAction::Target(target)));
         let _ = app.update(Message::Grid(GridAction::Menu(iced::Point::ORIGIN)));
@@ -5373,6 +5472,71 @@ mod startup_tests {
 
     fn loaded(path: &str, contents: &str) -> Message {
         Message::SqlFileLoaded(PathBuf::from(path), Ok(contents.into()))
+    }
+
+    #[test]
+    fn keys_reach_the_results_and_the_fields() {
+        use keyboard::Modifiers;
+        let press = |named, modifiers, repeat| {
+            global_shortcut(keyboard::Event::KeyPressed {
+                key: Key::Named(named),
+                modified_key: Key::Named(named),
+                physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+                location: keyboard::Location::Standard,
+                modifiers,
+                text: None,
+                repeat,
+            })
+        };
+        let step = |named, modifiers| match press(named, modifiers, true) {
+            Some(Message::GridKey(key)) => match *key {
+                Message::Grid(GridAction::Step { step, extend }) => Some((step, extend)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let none = Modifiers::empty();
+        assert_eq!(step(Named::ArrowDown, none), Some((Step::Down, false)));
+        assert_eq!(step(Named::ArrowLeft, Modifiers::SHIFT), Some((Step::Left, true)));
+        assert_eq!(step(Named::Home, none), Some((Step::Home, false)));
+        assert_eq!(
+            step(Named::End, Modifiers::COMMAND | Modifiers::SHIFT),
+            Some((Step::Last, true))
+        );
+        // Alt and the arrows move lines in the editor.
+        assert_eq!(step(Named::ArrowDown, Modifiers::ALT), None);
+        // Holding Enter must not open and close the value.
+        assert!(press(Named::Enter, none, true).is_none());
+        assert!(matches!(
+            press(Named::Enter, none, false),
+            Some(Message::GridKey(key)) if matches!(*key, Message::ToggleInspector)
+        ));
+        assert!(matches!(
+            press(Named::Enter, Modifiers::COMMAND, false),
+            Some(Message::Run(RunScope::Current))
+        ));
+        assert!(matches!(
+            press(Named::Tab, Modifiers::SHIFT, false),
+            Some(Message::Tab { backwards: true })
+        ));
+        assert!(press(Named::Tab, Modifiers::ALT, false).is_none());
+        assert!(matches!(
+            global_shortcut(keyboard::Event::KeyPressed {
+                key: Key::Character("c".into()),
+                modified_key: Key::Character("c".into()),
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers: Modifiers::COMMAND,
+                text: None,
+                repeat: false,
+            }),
+            Some(Message::GridKey(key)) if matches!(*key, Message::CopyCell)
+        ));
+        // Keys do nothing without results on screen.
+        let (app, _) = App::with_startup(None);
+        assert!(!app.grid_shown());
     }
 
     #[test]
