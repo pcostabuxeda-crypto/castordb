@@ -763,7 +763,13 @@ async fn a_script_returns_every_result() {
 async fn users_and_permissions_are_shown() {
     let url = require_mssql!();
     let admin = fixture(&url, "castor_perm").await;
-    let clean = "IF SUSER_ID('castor ana') IS NOT NULL DROP LOGIN [castor ana]";
+    // The server takes a moment to forget a connection that has just closed.
+    let clean = "DECLARE @n INT = 0;
+         WHILE SUSER_ID('castor ana') IS NOT NULL AND @n < 50 BEGIN
+           BEGIN TRY DROP LOGIN [castor ana] END TRY
+           BEGIN CATCH WAITFOR DELAY '00:00:00.1' END CATCH;
+           SET @n = @n + 1;
+         END";
     permissions::run(admin.as_ref(), clean).await;
     for sql in [
         "CREATE LOGIN [castor ana] WITH PASSWORD = 'Castor-secret-1'",

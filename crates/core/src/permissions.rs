@@ -258,7 +258,7 @@ async fn postgres(
          JOIN pg_catalog.pg_roles r ON r.rolname = {account}
          WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
            AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp)'
-        "
+         ORDER BY 1, 2"
     );
     let rows = rows(driver, sql).await?;
     let tables = rows.iter().map(|row| {

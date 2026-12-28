@@ -1,5 +1,5 @@
 use castordb_core::permissions::{self, Account, Reach};
-use castordb_core::{DatabaseDriver, QueryOptions};
+use castordb_core::{DatabaseDriver, QueryOptions, TableRef};
 
 pub async fn run(driver: &dyn DatabaseDriver, sql: &str) {
     let mut cursor = driver.execute(sql.to_owned(), QueryOptions::new(100));
@@ -33,6 +33,12 @@ pub async fn can(driver: &dyn DatabaseDriver, account: &str, expected: &[&str]) 
             format!("{}: {}", table.name, actions.collect::<Vec<_>>().join(", "))
         })
         .collect();
+    // In the order of the explorer. Other tests create tables meanwhile.
+    let own = |table: &&TableRef| table.name.to_lowercase().starts_with("perm_");
+    let explorer = driver.list_tables().await.expect("tables");
+    let explorer: Vec<_> = explorer.iter().map(|info| &info.table).filter(own).collect();
+    let shown: Vec<_> = access.tables.iter().map(|(table, _)| table).filter(own).collect();
+    assert_eq!(shown, explorer);
     for line in expected {
         assert!(
             lines.iter().any(|found| found == line),

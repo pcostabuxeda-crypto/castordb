@@ -10,8 +10,8 @@ use iced::{Center, Element, Fill, Font};
 /// A longer list is slow to draw. The filters reach the rest.
 const SHOWN: usize = 200;
 const LIST_WIDTH: f32 = 290.0;
-const NAME_WIDTH: f32 = 220.0;
-const ACTION_WIDTH: f32 = 84.0;
+const NAME_WIDTH: f32 = 170.0;
+const ACTION_WIDTH: f32 = 78.0;
 
 #[derive(Clone, Debug)]
 pub enum Action {
@@ -228,7 +228,7 @@ impl View {
         let needed = NAME_WIDTH + ACTION_WIDTH * access.actions.len() as f32 + 24.0;
         responsive(move |size| {
             let cell = |label, color: ui::Tone| {
-                container(text(label).size(12).color(color).align_x(Center)).center_x(ACTION_WIDTH)
+                container(text(label).size(11).color(color).align_x(Center)).center_x(ACTION_WIDTH)
             };
             let mut head = row![text("Table").size(12).color(ui::SOFT).width(Fill)].align_y(Center);
             for action in access.actions {
@@ -272,7 +272,10 @@ impl View {
             .width(size.width.max(needed))
             .height(Fill);
             scrollable(table)
-                .direction(scrollable::Direction::Horizontal(Default::default()))
+                .direction(scrollable::Direction::Horizontal(
+                    // Its own place, not over the last row.
+                    scrollable::Scrollbar::new().spacing(4),
+                ))
                 .width(Fill)
                 .height(Fill)
                 .into()
