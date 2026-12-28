@@ -4146,7 +4146,7 @@ async fn pick_sql_save_path(file_name: String) -> Option<PathBuf> {
         .map(|file| file.path().to_path_buf())
 }
 
-fn local_driver(path: &std::path::Path) -> Option<castordb_core::DriverKind> {
+pub(crate) fn local_driver(path: &std::path::Path) -> Option<castordb_core::DriverKind> {
     use castordb_core::DriverKind;
     if path == std::path::Path::new(":memory:") {
         return Some(DriverKind::DuckDb);

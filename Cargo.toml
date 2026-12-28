@@ -83,6 +83,9 @@ toml = "1"
 keyring = "4.2"
 ring = "0.17"
 
+# Attach CLI errors to the parent terminal without opening a console for the GUI.
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_Storage_FileSystem"] }
+
 # Version details in the Windows executable (build script only)
 winresource = "0.1"
 
