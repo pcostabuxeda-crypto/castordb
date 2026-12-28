@@ -19,6 +19,7 @@ pub mod format;
 pub mod import;
 pub mod insert;
 pub mod params;
+pub mod permissions;
 pub mod plan;
 pub mod query;
 pub mod routines;

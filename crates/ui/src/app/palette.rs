@@ -233,6 +233,15 @@ impl Palette {
                 Message::Activity(crate::activity::Action::Open),
             );
         }
+        if matches!(app.connection, ConnectionState::Connected { kind, .. } if crate::permissions::available(kind))
+        {
+            command(
+                "Show users and permissions",
+                Icon::Key,
+                "Server",
+                Message::Permissions(crate::permissions::Action::Open),
+            );
+        }
         use super::transaction::Action as Transaction;
         if app.can_begin() {
             command(

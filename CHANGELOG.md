@@ -12,7 +12,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Right-click a table or view in the explorer for a menu: open it, see its structure, copy its name,
   rename or modify it, empty it or drop it. Emptying and dropping show the SQL and ask first, and
   read-only connections do not offer them.
+- **Users and permissions**, in the explorer and the command palette, shows the users and roles of a
+  PostgreSQL, MySQL, MariaDB, SQL Server, Oracle or ClickHouse server, and what each one can do on
+  every table by itself and through its roles. It only reads, never passwords or their hashes, and
+  it says when your account cannot see everything.
 - The core API adds `design::Removal`, the SQL that empties or drops a table in each engine.
+- The core API adds the `permissions` module, `Request::ListAccounts`, `Request::LoadAccess` and
+  their events.
 
 ### Changed
 

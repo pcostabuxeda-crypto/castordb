@@ -21,6 +21,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/permissions.rs"]
+mod permissions;
 #[path = "common/routines.rs"]
 mod routines;
 #[path = "common/transaction.rs"]
@@ -953,4 +955,68 @@ async fn a_script_returns_every_result() {
     let driver = fixture(&require_pg!(), "castor_results").await;
     let change = "UPDATE castor_results.people SET active = true";
     common::a_script_returns_every_result(driver.as_ref(), "castor_results.people", change).await;
+}
+
+#[tokio::test]
+async fn users_and_permissions_are_shown() {
+    let url = require_pg!();
+    let admin = driver(&url).await;
+    let clean = "DO $$ BEGIN
+           IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'castor ana') THEN
+             DROP OWNED BY \"castor ana\", castor_readers, castor_base CASCADE;
+             DROP ROLE \"castor ana\", castor_readers, castor_base;
+           END IF; END $$";
+    permissions::run(admin.as_ref(), clean).await;
+    permissions::run(
+        admin.as_ref(),
+        "DROP SCHEMA IF EXISTS castor_perm CASCADE; DROP SCHEMA IF EXISTS castor_perm_closed CASCADE;
+         CREATE SCHEMA castor_perm; CREATE SCHEMA castor_perm_closed;
+         CREATE TABLE castor_perm.perm_people (id int, name text);
+         CREATE TABLE castor_perm.perm_mine (id int);
+         CREATE VIEW castor_perm.perm_view AS SELECT 1 AS one;
+         CREATE TABLE castor_perm_closed.perm_closed (id int);
+         CREATE ROLE castor_base; CREATE ROLE castor_readers IN ROLE castor_base;
+         CREATE ROLE \"castor ana\" LOGIN PASSWORD 'castor-secret' IN ROLE castor_readers;
+         GRANT USAGE ON SCHEMA castor_perm TO castor_base;
+         GRANT SELECT ON castor_perm.perm_people TO castor_readers;
+         GRANT UPDATE (name) ON castor_perm.perm_people TO \"castor ana\";
+         GRANT SELECT ON castor_perm_closed.perm_closed TO \"castor ana\";
+         GRANT SELECT ON castor_perm.perm_view TO PUBLIC;
+         ALTER TABLE castor_perm.perm_mine OWNER TO \"castor ana\"",
+    )
+    .await;
+    let mut limited = config(&url);
+    limited.user = "castor ana".into();
+    limited.password = Some("castor-secret".into());
+    let limited = connect(&ConnectionConfig::Postgres(limited))
+        .await
+        .expect("connect");
+    for (driver, current) in [(&admin, false), (&limited, true)] {
+        let accounts = permissions::accounts(driver.as_ref(), true).await;
+        let ana = permissions::find(&accounts, "castor ana");
+        assert_eq!((ana.role, ana.current), (false, current));
+        assert_eq!(ana.member_of, ["castor_readers"]);
+        assert!(permissions::find(&accounts, "castor_readers").role);
+        assert!(!format!("{accounts:?}").contains("SCRAM"));
+        let ana = [
+            "perm_people: SELECT, UPDATE (some columns)",
+            "perm_mine: SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, ALTER",
+            "perm_view: SELECT",
+            "perm_closed: ",
+        ];
+        permissions::can(driver.as_ref(), "castor ana", &ana).await;
+        permissions::can(
+            driver.as_ref(),
+            "castor_readers",
+            &["perm_people: SELECT", "perm_mine: "],
+        )
+        .await;
+    }
+    limited.close().await;
+    permissions::run(
+        admin.as_ref(),
+        "DROP SCHEMA castor_perm, castor_perm_closed CASCADE",
+    )
+    .await;
+    permissions::run(admin.as_ref(), clean).await;
 }

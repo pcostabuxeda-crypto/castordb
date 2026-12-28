@@ -22,6 +22,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/permissions.rs"]
+mod permissions;
 #[path = "common/routines.rs"]
 mod routines;
 #[path = "common/transaction.rs"]
@@ -639,4 +641,61 @@ async fn a_script_returns_every_result() {
     let rows: Vec<_> = pages.iter().flat_map(|page| page.rows.clone()).collect();
     assert_eq!(rows, [1, 2, 3].map(|n| vec![Value::Int(n)]));
     assert_eq!(pages.last().map(|page| (page.result, page.done)), Some((2, true)));
+}
+
+#[tokio::test]
+async fn users_and_permissions_are_shown() {
+    let url = require_mysql!();
+    let admin = fixture(&url, "castor_perm").await;
+    let clean = "DROP USER IF EXISTS 'castor ana'@'%', 'castor_all'@'%'; DROP ROLE IF EXISTS castor_readers, castor_base";
+    permissions::run(admin.as_ref(), clean).await;
+    permissions::run(
+        admin.as_ref(),
+        "CREATE TABLE perm_other (id INT);
+         CREATE ROLE castor_readers, castor_base; GRANT castor_base TO castor_readers;
+         CREATE USER 'castor ana'@'%' IDENTIFIED BY 'castor-secret', 'castor_all'@'%' IDENTIFIED BY 'castor-secret';
+         GRANT castor_readers TO 'castor ana'@'%'; GRANT SELECT ON `castor\\_perm`.* TO castor_base;
+         GRANT DELETE ON castor_perm.people TO 'castor ana'@'%';
+         GRANT UPDATE (name, small) ON castor_perm.people TO 'castor ana'@'%';
+         GRANT INSERT ON *.* TO castor_all",
+    )
+    .await;
+    // MariaDB roles have no host.
+    let version = run_all(&admin, "SELECT VERSION()", 1).await.expect("version");
+    let maria = version[0].rows[0][0].to_text().contains("MariaDB");
+    let role = |name: &str| {
+        if maria {
+            name.to_owned()
+        } else {
+            format!("'{name}'@'%'")
+        }
+    };
+    let accounts = permissions::accounts(admin.as_ref(), true).await;
+    let ana = permissions::find(&accounts, "'castor ana'@'%'");
+    assert!(!ana.role);
+    assert_eq!(ana.member_of, [role("castor_readers")]);
+    let readers = permissions::find(&accounts, &role("castor_readers"));
+    assert!(readers.role);
+    assert_eq!(readers.member_of, [role("castor_base")]);
+    let ana = [
+        "people: SELECT, UPDATE (some columns), DELETE",
+        "perm_other: SELECT",
+    ];
+    permissions::can(admin.as_ref(), "'castor ana'@'%'", &ana).await;
+    permissions::can(admin.as_ref(), "'castor_all'@'%'", &["perm_other: INSERT"]).await;
+
+    let mut limited = config(&url, "castor_perm");
+    limited.user = "castor ana".into();
+    limited.password = Some("castor-secret".into());
+    let limited = connect(&ConnectionConfig::MySql(limited)).await.expect("connect");
+    let accounts = permissions::accounts(limited.as_ref(), false).await;
+    assert!(permissions::find(&accounts, "'castor ana'@'%'").current);
+    permissions::can(
+        limited.as_ref(),
+        "'castor ana'@'%'",
+        &["people: UPDATE (some columns), DELETE"],
+    )
+    .await;
+    limited.close().await;
+    permissions::run(admin.as_ref(), clean).await;
 }

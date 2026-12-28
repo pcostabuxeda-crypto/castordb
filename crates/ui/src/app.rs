@@ -50,6 +50,7 @@ use crate::formatting;
 use crate::grid::{CopyFormat, Selection};
 use crate::history::{self, History, HistoryFile, HistoryStore, Outcome};
 use crate::import_wizard::{self, Effect as ImportEffect, ImportAction, ImportWizard};
+use crate::permissions;
 use crate::plan::{self, Plan};
 use crate::profiles::{self, Profile, ProfileStore, Secret};
 use crate::query_tab::{ExportChoice, QueryTab};
@@ -70,6 +71,7 @@ pub enum Message {
     Diagram(diagram::Action),
     Structure(structure::Action),
     Activity(activity::Action),
+    Permissions(permissions::Action),
     Routines(routines::Action),
     ValueSearch(value_search::Action),
     Backup(backup::Action),
@@ -239,6 +241,7 @@ pub struct App {
     diagram: Option<Diagram>,
     structure: Option<structure::View>,
     activity: Option<activity::View>,
+    permissions: Option<permissions::View>,
     /// Functions and procedures, while their list is open in the explorer.
     routines: Option<routines::List>,
     value_search: value_search::View,
@@ -410,6 +413,7 @@ impl App {
             diagram: None,
             structure: None,
             activity: None,
+            permissions: None,
             routines: None,
             value_search: Default::default(),
             backup: Default::default(),
@@ -486,7 +490,7 @@ impl App {
                 event::listen_with(snippets::navigation)
             } else if self.prompt.is_some() {
                 event::listen_with(params::navigation)
-            } else if self.table_menu.is_some() {
+            } else if self.table_menu.is_some() || self.permissions.is_some() {
                 event::listen_with(table_menu::navigation)
             } else {
                 keyboard::listen().filter_map(global_shortcut)
@@ -718,21 +722,28 @@ impl App {
                 _ => return Task::none(),
             }
         }
-        if self.diagram.is_some() || self.structure.is_some() || self.activity.is_some() {
+        if self.diagram.is_some()
+            || self.structure.is_some()
+            || self.activity.is_some()
+            || self.permissions.is_some()
+        {
             match message {
                 Message::Cancel
                 | Message::Diagram(diagram::Action::Close)
                 | Message::Structure(structure::Action::Close)
-                | Message::Activity(activity::Action::Close) => {
+                | Message::Activity(activity::Action::Close)
+                | Message::Permissions(permissions::Action::Close) => {
                     self.diagram = None;
                     self.structure = None;
                     self.activity = None;
+                    self.permissions = None;
                     return self.tab().grid.restore_scroll();
                 }
                 Message::CloseWindow(id) => {
                     self.diagram = None;
                     self.structure = None;
                     self.activity = None;
+                    self.permissions = None;
                     return self.request_close_all(CloseTarget::Window(id));
                 }
                 Message::Diagram(_)
@@ -740,6 +751,7 @@ impl App {
                 | Message::Designer(_)
                 | Message::TestData(_)
                 | Message::Activity(_)
+                | Message::Permissions(_)
                 | Message::ChartSaved(_)
                 | Message::Engine(_)
                 | Message::FileSaved { .. }
@@ -875,6 +887,10 @@ impl App {
             }
             Message::Activity(action) => {
                 self.activity_action(action);
+                Task::none()
+            }
+            Message::Permissions(action) => {
+                self.permissions_action(action);
                 Task::none()
             }
             Message::Structure(structure::Action::Open(table)) => {
@@ -1836,6 +1852,51 @@ impl App {
         }
     }
 
+    fn permissions_action(&mut self, action: permissions::Action) {
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            return;
+        };
+        match action {
+            permissions::Action::Open => {
+                if self.import.is_none() && permissions::available(kind) {
+                    let id = self.next_query_id;
+                    self.next_query_id += 1;
+                    if self.send(Request::ListAccounts { id }) {
+                        self.pending_edit = None;
+                        self.permissions = Some(permissions::View::loading(id, kind));
+                    }
+                }
+            }
+            permissions::Action::Refresh => {
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                if self.permissions.is_some() && self.send(Request::ListAccounts { id }) {
+                    if let Some(view) = &mut self.permissions {
+                        view.reload(id);
+                    }
+                }
+            }
+            permissions::Action::Pick(account) => {
+                if let Some(view) = &mut self.permissions {
+                    let id = view.id;
+                    view.pick(account.clone());
+                    self.send(Request::LoadAccess { id, account });
+                }
+            }
+            permissions::Action::FindAccount(filter) => {
+                if let Some(view) = &mut self.permissions {
+                    view.find_account(filter);
+                }
+            }
+            permissions::Action::FindTable(filter) => {
+                if let Some(view) = &mut self.permissions {
+                    view.find_table(filter);
+                }
+            }
+            permissions::Action::Close => {}
+        }
+    }
+
     fn engine_and_kind(&self) -> Option<(EngineHandle, castordb_core::DriverKind)> {
         match (&self.engine, &self.connection) {
             (Some(engine), ConnectionState::Connected { kind, .. }) => Some((engine.clone(), *kind)),
@@ -2062,6 +2123,7 @@ impl App {
             self.diagram = None;
             self.structure = None;
             self.activity = None;
+            self.permissions = None;
             self.value_search = Default::default();
             self.backup = Default::default();
             self.designer = None;
@@ -2126,6 +2188,17 @@ impl App {
                 if let Some(view) = self.activity.as_mut().filter(|view| view.id == id) {
                     view.stopped(result);
                     self.activity_action(activity::Action::Refresh);
+                }
+            }
+            Event::AccountsListed { id, result } => {
+                let view = self.permissions.as_mut().filter(|view| view.id == id);
+                if let Some(account) = view.and_then(|view| view.loaded(result)) {
+                    self.permissions_action(permissions::Action::Pick(account));
+                }
+            }
+            Event::AccessLoaded { id, account, result } => {
+                if let Some(view) = self.permissions.as_mut().filter(|view| view.id == id) {
+                    view.access_loaded(&account, result);
                 }
             }
             Event::RoutinesListed { id, result } => {
@@ -3549,6 +3622,9 @@ impl App {
         }
         if let Some(activity) = &self.activity {
             return activity.view();
+        }
+        if let Some(permissions) = &self.permissions {
+            return permissions.view();
         }
         if self.value_search.open {
             return self.value_search.view();
