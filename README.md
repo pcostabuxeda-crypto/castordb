@@ -279,7 +279,7 @@ original JSON and **Copy** always copies the original value. Large or deeply nes
 documents open as plain text. Drag a header divider to resize a column, or double-click
 the divider to restore automatic widths.
 
-**Edit a table preview.** Open a SQLite, DuckDB, PostgreSQL, MySQL or SQL Server table with a primary key in the
+**Edit a table preview.** Open a table with a primary key, from any engine except ClickHouse, in the
 explorer and choose **Edit data**. Double-click a cell to open the [row editor](docs/assets/workspace-edit.png).
 Use **Add row** or **Delete row** to stage inserts or deletions. **Revert** resets a field
 and **Undo** reverses a pending row change. On inserts, **Default** leaves the column out
@@ -424,7 +424,12 @@ on row numbers to select whole rows. **Ctrl+C** copies the selection as
 tab-separated rows in the displayed column order, ready to paste into Excel,
 LibreOffice or Google Sheets. Cells between separate ranges stay empty so
 values keep their positions. Right-click and choose **Copy with headers** to
-include column names. **Copy selection as** copies one rectangular range as
+include column names.
+
+In the next release, the keyboard does the same. Press **F6** to go from the editor to the results,
+move with the arrows and hold **Shift** to select a range. **Enter** opens the value of the cell.
+
+**Copy selection as** copies one rectangular range as
 CSV, JSON, Markdown or INSERT, with the visible rows and columns in their displayed
 order; separate ranges are refused so no unselected cell is copied. The same
 menu offers **Copy row as**, **Inspect** and **Profile column**.
@@ -1061,7 +1066,13 @@ On macOS, use **Cmd** in place of **Ctrl** and **Option** in place of **Alt**.
 | Undo / redo in the editor | **Ctrl+Z** / **Ctrl+Y** or **Ctrl+Shift+Z** |
 | Find and replace in the editor | **Ctrl+H** (**Cmd+Option+F** on macOS) |
 | Cancel a running query | **Esc** |
+| Go between the editor and the results | **F6** |
+| Move through the results | **Arrows**, **Page Up**, **Page Down**, **Home**, **End** |
+| Go to the first or last loaded cell | **Ctrl+Home** / **Ctrl+End** |
+| Extend the result selection | **Shift** with any of those keys |
+| Open or close the selected value | **Enter** |
 | Copy the selected cells, rows or ranges | **Ctrl+C** |
+| Go to the next or previous field of a form | **Tab** / **Shift+Tab** |
 | Extend or add to the result selection | **Shift+click** / **Ctrl+click** |
 | Close the result context menu | **Esc** |
 

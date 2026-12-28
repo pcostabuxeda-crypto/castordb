@@ -22,15 +22,18 @@ scale setting.
   and opening and closing tabs have shortcuts; see [Shortcuts](README.md#shortcuts).
 - **Keyboard in the editor.** You can write and run SQL, accept suggestions and move through the
   palette and suggestion lists with the keyboard alone.
+- **Keyboard in the results.** **F6** goes from the editor to the results and back. The arrows, **Page Up**,
+  **Page Down**, **Home** and **End** move through the cells, **Shift** extends the selection, **Ctrl/Cmd+C**
+  copies it and **Enter** opens the value.
+- **Keyboard in forms.** **Tab** and **Shift+Tab** go from one text field to the next and scroll to it.
 
 ## Known limitations
 
 - **Screen readers are not supported.** CastorDB is built with [Iced](https://iced.rs), which does
   not yet expose an accessibility tree to the OS. NVDA, JAWS, VoiceOver and Orca cannot read the
   interface.
-- **Keyboard navigation is incomplete.** **Tab** does not move focus between form fields or
-  buttons, and the result grid has no arrow-key navigation. Selecting cells, the data inspector,
-  table editing, resizing columns, the schema diagram and charts need a mouse or trackpad.
+- **Keyboard navigation is incomplete.** **Tab** skips buttons, lists and check boxes. Table editing,
+  resizing columns, the schema diagram and charts need a mouse or trackpad.
 - **No high-contrast theme**, and the OS high-contrast mode is not applied.
 
 ## Report a barrier

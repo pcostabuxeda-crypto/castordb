@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use crate::design::{self as ui, Icon};
 use castordb_core::engine::QueryId;
 use castordb_core::{DriverKind, ExportFormat, Page, TableRef};
+use iced::keyboard::{key::Named, Key};
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text_editor::{self, Binding, KeyPress};
 use iced::widget::{button, column, container, row, space, text, text_editor as editor_widget};
@@ -796,6 +797,12 @@ fn editor_key_binding(key_press: KeyPress, menu: Option<&Menu>) -> Option<Bindin
     }
     if let Some(message) = history_shortcut(&key_press.key, key_press.modifiers) {
         return Some(Binding::Custom(message));
+    }
+    // Tab goes from field to field, but must not leave the SQL being written.
+    if matches!(key_press.key.as_ref(), Key::Named(Named::Tab))
+        && matches!(key_press.status, text_editor::Status::Focused { .. })
+    {
+        return Some(Binding::Sequence(Vec::new()));
     }
     match run_shortcut(&key_press.key, key_press.modifiers) {
         Some(scope) => Some(Binding::Custom(Message::Run(scope))),
