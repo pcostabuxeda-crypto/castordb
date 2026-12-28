@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
 ### Added
 
 - A script with several queries shows every result, each in its own tab under the editor. Before,
@@ -62,7 +64,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Imports into DuckDB, MySQL, MariaDB and SQL Server write many rows at a time and take
-  much less.
+  much less time.
 
 ### Fixed
 
@@ -410,7 +412,8 @@ First public version. Requires Rust 1.94 or newer to build from source.
   row copy as tab-separated values, streaming CSV export.
 - Status bar with row counts, affected rows and execution time.
 
-[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.3.0...v0.4.0
