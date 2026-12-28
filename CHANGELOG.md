@@ -16,9 +16,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Move through the results with the arrows, **Page Up**, **Page Down**, **Home** and **End**, select ranges
   with **Shift** and open a value with **Enter**. **F6** goes from the editor to the results and back.
 - **Tab** and **Shift+Tab** go from one field to the next in every form.
-- See how much space each table and its indexes take, in every engine, with **Show table sizes and unused
-  indexes** in the command palette. PostgreSQL, MySQL, SQL Server and Oracle also list the indexes that no
-  query has read.
+- **Table sizes** in the explorer shows how much space each table and its indexes take, in every engine.
+  On PostgreSQL, MySQL, SQL Server and Oracle it also lists the indexes that no query has read.
+- The core API adds the `sizes` module.
 
 ### Changed
 

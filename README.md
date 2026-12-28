@@ -597,8 +597,8 @@ database, use the backup tool of its server.
 
 ### Table sizes
 
-In the next release, choose **Show table sizes and unused indexes** in the command palette to see how much space each table
-and its indexes take, the largest first.
+In the next release, click **Table sizes** in the explorer to see how much space each table and its indexes
+take, the largest first.
 
 ![Tables of a PostgreSQL database by size, with their data, indexes and rows](docs/assets/workspace-table-sizes.png)
 
