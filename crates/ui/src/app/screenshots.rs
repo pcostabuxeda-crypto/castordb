@@ -1841,12 +1841,22 @@ async fn sample_structure() -> Result<(App, Driver, tempfile::TempDir)> {
         .ok_or("order_items is not in the explorer")?;
     driver.moved(&mut app, bounds.center());
     driver.press(&mut app, mouse::Button::Right);
+    let texts = driver.texts(&app);
+    let (choice, _) = texts
+        .iter()
+        .find(|(_, text)| text == "Structure")
+        .ok_or("The menu did not open")?;
+    // It opens at the pointer.
+    assert!(choice.x > bounds.center().x && choice.y > bounds.center().y);
+    driver.moved(&mut app, choice.center());
+    driver.press(&mut app, mouse::Button::Left);
+    driver.release(&mut app, mouse::Button::Left);
     receive(&mut app, &mut events).await?;
     Ok((app, driver, temp))
 }
 
 #[tokio::test]
-async fn a_right_click_in_the_explorer_shows_the_structure() -> Result<()> {
+async fn the_menu_of_a_table_shows_its_structure() -> Result<()> {
     let (mut app, mut driver, _temp) = sample_structure().await?;
     let shown: Vec<_> = driver.texts(&app).into_iter().map(|(_, text)| text).collect();
     for expected in [
@@ -2421,4 +2431,24 @@ async fn render_test_data() -> Result<()> {
     let mut events = sample(&mut app, temp.path()).await?;
     open_test_data(&mut app, &mut events, "customers").await?;
     capture(&app, &mut renderer, "test-data")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_table_menu() -> Result<()> {
+    use super::table_menu::{Action, Choice};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let _events = sample(&mut app, temp.path()).await?;
+    let orders = app.tables.iter().find(|node| node.info.table.name == "orders");
+    let orders = orders.ok_or("orders")?.info.clone();
+    let _ = app.update(Message::TableMenu(Action::Target(orders)));
+    let _ = app.update(Message::TableMenu(Action::At(iced::Point::new(120.0, 522.0))));
+    capture(&app, &mut renderer, "table-menu")?;
+    let empty = Choice::Remove(castordb_core::design::Removal::Empty);
+    let _ = app.update(Message::TableMenu(Action::Choose(empty)));
+    capture(&app, &mut renderer, "table-empty")
 }

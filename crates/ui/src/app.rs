@@ -11,6 +11,7 @@ mod params;
 #[cfg(test)]
 mod screenshots;
 pub(crate) mod snippets;
+pub(crate) mod table_menu;
 mod transaction;
 mod workspaces;
 pub use palette::shortcut as palette_shortcut;
@@ -74,6 +75,7 @@ pub enum Message {
     Backup(backup::Action),
     Designer(designer::Action),
     TestData(test_data::Action),
+    TableMenu(table_menu::Action),
     Transaction(transaction::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
@@ -243,6 +245,7 @@ pub struct App {
     backup: backup::View,
     designer: Option<designer::View>,
     test_data: Option<test_data::View>,
+    table_menu: Option<table_menu::Popup>,
     /// What to say when the tables arrive after a change.
     changed_table: Option<String>,
     files: data_files::Browser,
@@ -412,6 +415,7 @@ impl App {
             backup: Default::default(),
             designer: None,
             test_data: None,
+            table_menu: None,
             changed_table: None,
             files: Default::default(),
             editing: None,
@@ -482,6 +486,8 @@ impl App {
                 event::listen_with(snippets::navigation)
             } else if self.prompt.is_some() {
                 event::listen_with(params::navigation)
+            } else if self.table_menu.is_some() {
+                event::listen_with(table_menu::navigation)
             } else {
                 keyboard::listen().filter_map(global_shortcut)
             },
@@ -587,6 +593,9 @@ impl App {
                     | Message::Disconnect
             )
         {
+            return Task::none();
+        }
+        if self.table_menu_holds(&message) {
             return Task::none();
         }
         if self.pending_run.is_some() || self.prompt.is_some() {
@@ -858,6 +867,7 @@ impl App {
             Message::ValueSearch(action) => self.value_search_action(action),
             Message::Backup(action) => self.backup_action(action),
             Message::Designer(action) => self.designer_action(action),
+            Message::TableMenu(action) => self.table_menu_action(action),
             Message::TestData(action) => self.test_data_action(action),
             Message::Routines(action) => {
                 self.routines_action(action);
@@ -2056,6 +2066,7 @@ impl App {
             self.backup = Default::default();
             self.designer = None;
             self.test_data = None;
+            self.table_menu = None;
             self.transaction = None;
             self.leaving = None;
             self.keys = Keys::default();
@@ -2137,6 +2148,9 @@ impl App {
             Event::StructureLoaded { id, result } => {
                 if let Some(view) = self.structure.as_mut().filter(|view| view.id == id) {
                     view.loaded(result);
+                    if let Some(action) = view.form() {
+                        return self.designer_action(action);
+                    }
                 }
             }
             Event::EditsApplied { id, result } => {
@@ -3682,6 +3696,9 @@ impl App {
                         .style(ui::surface(ui::BASE.scale_alpha(0.78))),
                 ))
                 .into();
+        }
+        if let Some(menu) = self.table_menu_view() {
+            return layers.push(menu).into();
         }
         if let Some(prompt) = &self.prompt {
             return layers.push(self.prompt_view(prompt)).into();

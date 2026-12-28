@@ -6,7 +6,7 @@ use iced::widget::{button, column, container, mouse_area, row, scrollable, space
 use iced::{Element, Fill, Padding};
 
 use crate::activity;
-use crate::app::{data_files, Message};
+use crate::app::{data_files, table_menu, Message};
 use crate::connection_form::ConnectionForm;
 use crate::design::{self as ui, Icon};
 use crate::history::History;
@@ -239,7 +239,7 @@ impl<'a> SidebarView<'a> {
         let sample = ui::action(Icon::Database, "Open sample SQLite DB", Message::OpenSample)
             .on_press_maybe((!busy).then_some(Message::OpenSample))
             .width(Fill);
-        column![
+        table_menu::pointer(column![
             brand,
             ui::divider(),
             container(panels).padding([8, 14]),
@@ -254,8 +254,7 @@ impl<'a> SidebarView<'a> {
                 .spacing(4)
             )
             .padding(8)
-        ]
-        .into()
+        ])
     }
 
     /// Connections without a folder come first, then the folders by name.
@@ -404,8 +403,8 @@ fn table_tree<'a>(tables: &'a [TableNode], filter: &str, preview: Option<&TableR
         .width(Fill)
         .on_press(Message::OpenTable(index));
         let structure = Message::Structure(structure::Action::Open(node.info.table.clone()));
-        list =
-            list.push(mouse_area(row![expand, open].align_y(iced::Center)).on_right_press(structure.clone()));
+        let menu = Message::TableMenu(table_menu::Action::Target(node.info.clone()));
+        list = list.push(mouse_area(row![expand, open].align_y(iced::Center)).on_right_press(menu));
         if node.expanded {
             let details = column![
                 columns_view(&node.columns),
