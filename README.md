@@ -177,7 +177,9 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   rows, in one file that creates them again.
 - **[Functions and procedures](#functions-and-procedures)**. See the ones in your
   database and open their code to change it.
-- **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
+- **[Table menu](#table-menu)**. In the next release, right-click a table to open it, copy its name,
+  rename it, empty it or drop it.
+- **[See a table's structure](#table-structure)**. Right-click a table or view and choose **Structure** for its keys, indexes,
   triggers and SQL definition.
 - **[Compare rows](#compare-rows)**. Find the rows that are missing, extra or
   changed between two tables, even in different engines.
@@ -460,10 +462,27 @@ with the same columns; [Table structure](#table-structure) shows the SQL that cr
 
 ![The grid menu with INSERT, and an INSERT export for PostgreSQL](docs/assets/workspace-insert.png)
 
+### Table menu
+
+This will be part of the next release. Right-click a table or view in the explorer:
+
+- **Open** shows its rows and **Structure** its keys, indexes and SQL.
+- **Copy name** copies it with its schema.
+- **Rename or modify** opens the form of [Create and modify tables](#create-and-modify-tables).
+- **Empty table** deletes every row and keeps the table. **Drop table** and **Drop view** delete it.
+
+Empty and drop show the SQL and the environment of the connection, and wait for you to confirm.
+They do not run inside an open transaction: commit it or roll it back first. CastorDB never
+adds `CASCADE`: if another table needs the rows, you see the error of the server and nothing changes. SQLite and libSQL
+do delete the rows that point to them with `ON DELETE CASCADE`, and the question says so.
+Read-only connections only offer the first three options.
+
+![The menu of a table in the explorer](docs/assets/workspace-table-menu.png)
+
 ### Table structure
 
-Right-click a table or view in the explorer, or expand it and choose
-**Structure**, to see its keys, indexes and triggers beside the SQL that creates it. The command palette offers **Show table structure** for the
+Right-click a table or view in the explorer, or expand it, and choose
+**Structure** to see its keys, indexes and triggers beside the SQL that creates it. The command palette offers **Show table structure** for the
 table you are previewing. Select part of the SQL or choose **Copy SQL** to take all of it.
 
 SQLite, libSQL, DuckDB, MySQL and ClickHouse return the definition they keep. PostgreSQL and SQL Server do not keep
