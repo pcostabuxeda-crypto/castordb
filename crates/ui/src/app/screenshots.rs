@@ -2245,6 +2245,8 @@ async fn table_sizes_show_the_tables_and_then_the_unused_indexes() -> Result<()>
     driver.release(&mut app, mouse::Button::Left);
     assert!(shows(&mut driver, &app, "events_old_type_idx"));
     assert!(shows(&mut driver, &app, "94.0 MiB"));
+    let since = "since 2026-09-14 03:12 (server time). ";
+    assert!(driver.texts(&app).iter().any(|(_, text)| text.contains(since)));
     let _ = app.update(Message::Cancel);
     assert!(app.sizes.is_none());
     // The answer to a view that has closed is dropped.

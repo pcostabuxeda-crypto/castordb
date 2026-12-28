@@ -173,12 +173,16 @@ impl View {
                 return note(format!("{error}{permission}"));
             }
         };
-        let since = &unused.since;
+        // Some engines answer with words, like "the database was created".
+        let mut since = unused.since.clone();
+        if since.starts_with(|first: char| first.is_ascii_digit()) {
+            since.push_str(" (server time)");
+        }
         if unused.indexes.is_empty() {
             return note(format!("No unused indexes since {since}."));
         }
         let warning = format!(
-            "No query has read these since {since}, by the clock of the server. Before you drop one, think of \
+            "No query has read these since {since}. Before you drop one, think of \
              the reports that run once a month and of the replicas, which count on their own."
         );
         let line = |index: &'a Index| {
