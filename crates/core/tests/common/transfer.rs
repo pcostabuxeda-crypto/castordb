@@ -170,8 +170,10 @@ fn duckdb() -> ConnectionConfig {
 /// Changes the rows of a copy and makes it equal again with a script.
 async fn make_equal(duck: &Database, server: &mut Database, into: Option<&str>) {
     let main = Some("main");
-    let parents = [duck.tables(main)[1], server.tables(into)[1]];
-    let table = server.schema.tables[parents[1]].table.sql_name_for(server.kind);
+    let parent = duck.tables(main)[1];
+    let table = server.schema.tables[server.tables(into)[1]]
+        .table
+        .sql_name_for(server.kind);
     let clickhouse = server.kind == DriverKind::ClickHouse;
     for key in [0, 1] {
         let changes = if clickhouse {
@@ -185,7 +187,8 @@ async fn make_equal(duck: &Database, server: &mut Database, into: Option<&str>) 
              INSERT INTO castor_copy_parent (id, name) VALUES (9002, 'more')"
         };
         server.run(&changes.replace("castor_copy_parent", &table)).await;
-        let sides = [duck.side(parents[0], &[]), server.side(parents[1], &[])];
+        // The tables of other tests move the positions each time it reads them.
+        let sides = [duck.side(parent, &[]), server.side(server.tables(into)[1], &[])];
         let read = AtomicU64::new(0);
         let script = |delete| {
             let changes = sync::Changes {
