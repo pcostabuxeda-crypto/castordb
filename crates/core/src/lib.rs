@@ -25,6 +25,7 @@ pub mod routines;
 pub mod sample;
 pub mod schema;
 pub mod search;
+pub mod sizes;
 pub mod sql;
 pub mod structure;
 pub mod sync;

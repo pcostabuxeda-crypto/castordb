@@ -2172,6 +2172,105 @@ async fn stopping_an_active_query_asks_first() -> Result<()> {
     Ok(())
 }
 
+/// The sizes of a PostgreSQL database, as if it had just answered.
+fn table_sizes(unused: std::result::Result<(), &str>) -> Result<App> {
+    use crate::sizes::Action;
+    use castordb_core::sizes::{Index, Size, Sizes, Unused};
+    use castordb_core::{DriverKind, TableRef};
+    let (mut app, _) = App::with_startup(None);
+    let (handle, _events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    app.connection = ConnectionState::Connected {
+        label: "reporting@orders.db.example.com/orders".into(),
+        kind: DriverKind::Postgres,
+    };
+    let _ = app.update(Message::Sizes(Action::Open));
+    let table = |name: &str| TableRef {
+        schema: Some("public".into()),
+        name: name.into(),
+    };
+    let size = |name, rows, data, indexes| Size {
+        table: table(name),
+        rows: Some(rows),
+        data: Some(data),
+        indexes: Some(indexes),
+    };
+    let index = |name: &str, of, bytes| Index {
+        table: table(of),
+        name: name.into(),
+        bytes: Some(bytes),
+    };
+    let _ = app.update(Message::Sizes(Action::Loaded(Ok(Sizes {
+        tables: vec![
+            size("order_items", 18_402_311, 2_040_109_465, 1_181_116_006),
+            size("events", 9_120_554, 1_932_735_283, 212_860_928),
+            size("orders", 4_210_877, 612_368_384, 402_653_184),
+            size("customers", 310_442, 88_080_384, 41_943_040),
+            size("products", 12_408, 9_437_184, 2_097_152),
+            size("countries", 249, 40_960, 16_384),
+        ],
+        unused: Some(unused.map_err(String::from).map(|()| Unused {
+            since: "2026-09-14 03:12".into(),
+            indexes: vec![
+                index("order_items_discount_idx", "order_items", 413_138_944),
+                index("events_old_type_idx", "events", 98_566_144),
+                index("customers_phone_idx", "customers", 7_340_032),
+            ],
+        })),
+    }))));
+    Ok(app)
+}
+
+#[tokio::test]
+async fn table_sizes_show_the_tables_and_then_the_unused_indexes() -> Result<()> {
+    use crate::sizes::Action;
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let mut app = table_sizes(Ok(()))?;
+    let mut driver = Driver::new(&app, renderer);
+    let shows = |driver: &mut Driver, app: &App, label: &str| {
+        let texts = driver.texts(app);
+        texts.iter().any(|(_, text)| text == label)
+    };
+    assert!(shows(&mut driver, &app, "public.order_items"));
+    assert!(shows(&mut driver, &app, "3.0 GiB"));
+    assert!(shows(&mut driver, &app, "18,402,311"));
+    assert!(!shows(&mut driver, &app, "events_old_type_idx"));
+    let texts = driver.texts(&app);
+    let label = "Unused indexes  3";
+    let (bounds, _) = texts.iter().find(|(_, text)| text == label).ok_or(label)?;
+    driver.moved(&mut app, bounds.center());
+    driver.press(&mut app, mouse::Button::Left);
+    driver.release(&mut app, mouse::Button::Left);
+    assert!(shows(&mut driver, &app, "events_old_type_idx"));
+    assert!(shows(&mut driver, &app, "94.0 MiB"));
+    let _ = app.update(Message::Cancel);
+    assert!(app.sizes.is_none());
+    // The answer to a view that has closed is dropped.
+    let _ = app.update(Message::Sizes(Action::Loaded(Err("late".into()))));
+    assert!(app.sizes.is_none());
+
+    // Without permission to see the use of the indexes, the sizes still show.
+    let mut app = table_sizes(Err("permission denied"))?;
+    assert!(shows(&mut driver, &app, "3.0 GiB"));
+    let _ = app.update(Message::Sizes(Action::Unused(true)));
+    assert!(shows(&mut driver, &app, "permission denied"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_table_sizes() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let mut app = table_sizes(Ok(()))?;
+    capture(&app, &mut renderer, "table-sizes")?;
+    let _ = app.update(Message::Sizes(crate::sizes::Action::Unused(true)));
+    capture(&app, &mut renderer, "unused-indexes")
+}
+
 #[tokio::test]
 #[ignore = "generates README images in target/readme"]
 async fn render_active_queries() -> Result<()> {
