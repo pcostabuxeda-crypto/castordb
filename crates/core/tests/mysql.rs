@@ -22,6 +22,12 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
+#[path = "common/transaction.rs"]
+mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 fn mysql_url() -> Option<String> {
     std::env::var("CASTORDB_MYSQL_URL")
@@ -353,8 +359,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
     let preview = import::preview(&csv, None).expect("preview");
     let plan = ImportPlan {
         path: csv.clone(),
-        delimiter: preview.delimiter,
-        has_header: preview.has_header,
+        options: preview.options,
         table: TableRef {
             schema: None,
             name: "Imported".into(),
@@ -368,7 +373,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
             })
             .collect(),
     };
-    let rows = import::import_csv(
+    let rows = import::import_file(
         Arc::clone(&driver),
         plan.clone(),
         CancellationToken::new(),
@@ -409,7 +414,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
         ],
         ..plan
     };
-    let error = import::import_csv(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
+    let error = import::import_file(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
         .await
         .expect_err("check violation");
     assert!(error.to_string().contains("points_check"), "{error}");
@@ -497,4 +502,141 @@ async fn rows_match_another_engine() {
         "DOUBLE",
     ];
     common::rows_match_another_engine(ConnectionConfig::MySql(config), None, types, "").await;
+}
+
+#[tokio::test]
+async fn transactions() {
+    let url = require_mysql!();
+    fixture(&url, "castor_tx").await.close().await;
+    transaction::exercise(ConnectionConfig::MySql(config(&url, "castor_tx"))).await;
+}
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() {
+    let driver = fixture(&require_mysql!(), "castor_backup").await;
+    let script = common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &[],
+        [
+            "CREATE TABLE parent (id INT AUTO_INCREMENT PRIMARY KEY, next INT, at TIMESTAMP NULL, raw BLOB,
+               CONSTRAINT `next, one` FOREIGN KEY (next) REFERENCES parent (id) ON DELETE SET NULL);
+             CREATE TABLE `a ch``ild` (id INT PRIMARY KEY, parent INT, twice INT GENERATED ALWAYS AS (id * 2) STORED,
+               note TEXT, made DATETIME DEFAULT CURRENT_TIMESTAMP, KEY notes (note(5)), FOREIGN KEY (parent) REFERENCES parent (id));
+             ALTER TABLE parent ADD child INT, ADD FOREIGN KEY (child) REFERENCES `a ch``ild` (id);
+             INSERT INTO parent (at, raw) WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 900)
+               SELECT '2026-01-02 03:04:05', X'00FF' FROM n;
+             INSERT INTO `a ch``ild` (id, parent, note) VALUES (0, 2, 'it''s \\\\ \n:one;'), (7, NULL, NULL);
+             UPDATE parent SET next = id + 1, child = 7 WHERE id < 900;
+             CREATE TRIGGER wipe BEFORE INSERT ON parent FOR EACH ROW BEGIN SET NEW.raw = NULL; SET NEW.at = NULL; END;
+             CREATE TRIGGER trimmed BEFORE INSERT ON `a ch``ild` FOR EACH ROW SET NEW.note = TRIM(NEW.note);
+             CREATE VIEW z_view AS SELECT note FROM `a ch``ild`; CREATE VIEW a_view AS SELECT * FROM z_view;",
+            "DROP VIEW a_view, z_view, top_people; SET foreign_key_checks = 0; DROP TABLE people, parent, `a ch``ild`; SET foreign_key_checks = 1",
+            "INSERT INTO parent (child) VALUES (0)",
+        ],
+    )
+    .await;
+    assert_eq!(script.matches("DELIMITER $$").count(), 1, "{script}");
+}
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() {
+    let driver = fixture(&require_mysql!(), "castor_failed").await;
+    common::a_failed_script_leaves_no_transaction(driver.as_ref(), "START TRANSACTION", "people").await;
+}
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() {
+    let driver = fixture(&require_mysql!(), "castor_design").await;
+    common::a_design_creates_and_changes_a_table(
+        driver.as_ref(),
+        None,
+        ["VARCHAR(20)", "BIGINT", "varchar(50)"],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() {
+    let url = require_mysql!();
+    for database in ["castor_copy", "castor_copy2"] {
+        fixture(&url, database).await.close().await;
+    }
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, big BIGINT UNSIGNED, flag TINYINT(1),
+                 kind ENUM('a', 'b'), kinds SET('x', 'y'), made YEAR, at TIMESTAMP(3) NULL, clock TIME, doc JSON, raw BINARY(3),
+                 price DECIMAL(30, 10), note TINYTEXT, ratio FLOAT);;
+               INSERT INTO castor_copy_own VALUES
+                 (1, 18446744073709551615, 1, 'b', 'x,y', 2026, '2026-01-02 03:04:05.678', '12:00:00', '{\"a\": 1}', 'abc',
+                  12345678901234567890.0123456789, 'x', 0.5),
+                 (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)";
+    let config = |database| ConnectionConfig::MySql(config(&url, database));
+    transfer::exercise(
+        config("castor_copy"),
+        None,
+        [drop, own],
+        Some((config("castor_copy2"), None, drop)),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() {
+    let url = require_mysql!();
+    for database in ["castor_sync", "castor_sync2"] {
+        fixture(&url, database).await.close().await;
+    }
+    let config = |database| ConnectionConfig::MySql(config(&url, database));
+    transfer::match_structures(config("castor_sync"), config("castor_sync2")).await;
+
+    let new = "CREATE TABLE castor_sync_many (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, price DECIMAL(9, 2) NOT NULL DEFAULT 0,
+          double_price DECIMAL(10, 2) AS (price * 2) STORED, kind ENUM('a', 'b') NOT NULL DEFAULT 'a' COMMENT 'it''s a, b',
+          at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);;
+        CREATE TRIGGER castor_sync_t BEFORE INSERT ON castor_sync_many FOR EACH ROW SET NEW.price = 1;;
+        CREATE TABLE castor_sync_noted (id INT PRIMARY KEY);;
+        CREATE TRIGGER castor_sync_u BEFORE INSERT ON castor_sync_noted FOR EACH ROW BEGIN SET NEW.id = 1; SET NEW.id = 2; END";
+    let there =
+        "CREATE TABLE castor_sync_many (price DECIMAL(5, 2));; INSERT INTO castor_sync_many VALUES (1)";
+    transfer::match_own(config("castor_sync"), config("castor_sync2"), [new, there], &[]).await;
+}
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() {
+    let url = require_mysql!();
+    fixture(&url, "castor_fake").await.close().await;
+    transfer::invent(ConnectionConfig::MySql(config(&url, "castor_fake"))).await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() {
+    let driver = fixture(&require_mysql!(), "castor_routines").await;
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function add one",
+                "CREATE FUNCTION `add one`(a INT) RETURNS INT DETERMINISTIC RETURN a + 1",
+                "DROP FUNCTION `add one`",
+            ),
+            (
+                "procedure tidy",
+                "CREATE PROCEDURE tidy(IN n INT) BEGIN DECLARE x INT; SET x = n; SELECT x; END",
+                "DROP PROCEDURE tidy",
+            ),
+        ],
+    )
+    .await
+    .expect("routines");
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() {
+    let driver = fixture(&require_mysql!(), "castor_results").await;
+    let change = "UPDATE people SET small = 0";
+    common::a_script_returns_every_result(driver.as_ref(), "people", change).await;
+    // The answers of a routine cannot be told from the ones of the script.
+    let script = "CREATE PROCEDURE two_results() BEGIN SELECT 1; SELECT 2; END; CALL two_results(); SELECT 3";
+    let pages = run_all(&driver, script, 10).await.expect("procedure");
+    let rows: Vec<_> = pages.iter().flat_map(|page| page.rows.clone()).collect();
+    assert_eq!(rows, [1, 2, 3].map(|n| vec![Value::Int(n)]));
+    assert_eq!(pages.last().map(|page| (page.result, page.done)), Some((2, true)));
 }

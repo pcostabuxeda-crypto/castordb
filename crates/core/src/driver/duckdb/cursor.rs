@@ -1,19 +1,27 @@
 use super::{blocking, session, Anchor};
+use crate::transaction::{self, Session, State};
 use crate::{
-    query::{self, PageSender},
+    query::{self, PageSender, Results},
     sql, ColumnMeta, DbError, DriverKind, Page, QueryCursor, QueryOptions, Value,
 };
+use async_trait::async_trait;
 use duckdb::arrow::{
     array::{
-        Array, AsArray, BinaryArray, BooleanArray, Decimal128Array, Float32Array, Float64Array, Int16Array,
-        Int32Array, Int64Array, Int8Array, LargeBinaryArray, StringArray, UInt16Array, UInt32Array,
-        UInt64Array, UInt8Array,
+        Array, ArrayRef, AsArray, BinaryArray, BooleanArray, Decimal128Array, Float32Array, Float64Array,
+        Int16Array, Int32Array, Int64Array, Int8Array, LargeBinaryArray, StringArray,
+        TimestampMicrosecondArray, UInt16Array, UInt32Array, UInt64Array, UInt8Array,
     },
     datatypes::DataType,
     util::display::{ArrayFormatter, FormatOptions},
 };
 use duckdb::core::LogicalTypeId;
+use duckdb::Connection;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+/// How long a cancelled run has to notice it between two rows.
+const GRACE: Duration = Duration::from_millis(200);
 
 pub(super) fn execute(anchor: Anchor, read_only: bool, sql: String, options: QueryOptions) -> QueryCursor {
     let (tx, cursor) = QueryCursor::channel(options.cancel.clone());
@@ -37,6 +45,85 @@ pub(super) fn execute(anchor: Anchor, read_only: bool, sql: String, options: Que
     cursor
 }
 
+/// The connection of an open transaction.
+pub(super) struct Open {
+    /// Empty if a run took it and never returned.
+    db: Option<Connection>,
+    /// The server's number for the transaction.
+    id: u64,
+    state: State,
+}
+
+/// `None` if the transaction is over or can only be rolled back.
+fn transaction_id(db: &Connection) -> Option<u64> {
+    db.query_row("SELECT txid_current()", [], |row| row.get(0)).ok()
+}
+
+impl Open {
+    pub(super) fn begin(db: Connection) -> Result<Self, DbError> {
+        db.execute_batch("BEGIN TRANSACTION")?;
+        let id = db.query_row("SELECT txid_current()", [], |row| row.get(0))?;
+        Ok(Self {
+            db: Some(db),
+            id,
+            state: State::Open,
+        })
+    }
+}
+
+#[async_trait]
+impl Session for Open {
+    async fn run(
+        &mut self,
+        sql: &str,
+        page_size: usize,
+        pages: &PageSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        let db = self.db.take().ok_or(DbError::NotConnected)?;
+        let (sql, pages, id) = (sql.to_owned(), pages.clone(), self.id);
+        let options = QueryOptions {
+            page_size,
+            cancel: cancel.clone(),
+        };
+        let (db, open, result) = blocking(move || {
+            let (cancel, handle) = (options.cancel.clone(), db.interrupt_handle());
+            let interrupt = tokio::spawn(async move {
+                cancel.cancelled().await;
+                // It would end the transaction, and rows stop without it.
+                tokio::time::sleep(GRACE).await;
+                handle.interrupt();
+            });
+            let result = stream(&db, false, &sql, &options, &pages);
+            interrupt.abort();
+            let kept = match &result {
+                Ok(()) => true,
+                Err(DbError::Cancelled) => transaction::abandonable(DriverKind::DuckDb, &sql),
+                Err(_) => false,
+            };
+            let open = kept && transaction_id(&db) == Some(id);
+            Ok((db, open, result))
+        })
+        .await?;
+        self.db = Some(db);
+        self.state = if open { State::Open } else { State::Over };
+        result
+    }
+
+    /// DuckDB has no savepoints, and an error ends its transactions.
+    async fn settle(&mut self, _keep: bool) -> State {
+        match self.db {
+            Some(_) => self.state,
+            None => State::Over,
+        }
+    }
+
+    async fn end(&mut self, commit: bool) -> Result<(), DbError> {
+        let db = self.db.take().ok_or(DbError::NotConnected)?;
+        blocking(move || Ok(db.execute_batch(if commit { "COMMIT" } else { "ROLLBACK" })?)).await
+    }
+}
+
 fn stream(
     db: &duckdb::Connection,
     read_only: bool,
@@ -49,24 +136,15 @@ fn stream(
     } else {
         sql
     };
-    let size = options.page_size.max(1);
-    let mut buffer = Vec::new();
-    let mut columns: Option<Arc<[ColumnMeta]>> = None;
+    let mut results = Results::new(options.page_size);
     let mut affected = 0u64;
-    let send = |columns, rows, done: bool| {
-        tokio::runtime::Handle::current().block_on(query::send_page(
-            tx,
-            &options.cancel,
-            Page {
-                columns,
-                rows,
-                done,
-                rows_affected: None,
-            },
-        ))
+    let send = |page: Option<Page>| {
+        tokio::runtime::Handle::current().block_on(query::send(tx, &options.cancel, page))
     };
     let format = FormatOptions::default().with_null("NULL");
-    for range in sql::split_statements(sql) {
+    let statements = sql::split_statements(sql);
+    let count = statements.len();
+    for (index, range) in statements.into_iter().enumerate() {
         if options.cancel.is_cancelled() {
             return Err(DbError::Cancelled);
         }
@@ -110,15 +188,6 @@ fn stream(
             .map(|i| stmt.column_logical_type(i).id())
             .collect::<Vec<_>>();
         let mut stream = stmt.stream_arrow([])?;
-        if columns.is_some() {
-            for batch in stream {
-                batch?;
-                if options.cancel.is_cancelled() {
-                    return Err(DbError::Cancelled);
-                }
-            }
-            continue;
-        }
         let schema = stream.get_schema();
         let meta: Arc<[ColumnMeta]> = schema
             .fields()
@@ -132,49 +201,58 @@ fn stream(
                     .unwrap_or_else(|| f.data_type().to_string()),
             })
             .collect();
-        columns = Some(meta.clone());
+        send(results.begin(meta, index + 1 == count))?;
         for batch in &mut stream {
+            if results.is_cut() {
+                break;
+            }
             let batch = batch?;
-            let formatters = batch
-                .columns()
+            let columns: Vec<_> = batch.columns().iter().map(in_utc).collect();
+            let formatters = columns
                 .iter()
-                .map(|c| ArrayFormatter::try_new(c.as_ref(), &format))
+                .map(|c| {
+                    // `nested` writes these, and Arrow would refuse a time zone inside them.
+                    let formatter = !c.data_type().is_nested();
+                    formatter
+                        .then(|| ArrayFormatter::try_new(c.as_ref(), &format))
+                        .transpose()
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| DbError::Internal(e.to_string()))?;
             for row in 0..batch.num_rows() {
                 if options.cancel.is_cancelled() {
                     return Err(DbError::Cancelled);
                 }
-                let values = batch
-                    .columns()
+                let values = columns
                     .iter()
                     .enumerate()
-                    .map(|(i, array)| cell(array.as_ref(), &formatters[i], types.get(i), row))
+                    .map(|(i, array)| cell(array.as_ref(), formatters[i].as_ref(), types.get(i), row))
                     .collect::<Result<_, _>>()?;
-                buffer.push(values);
-                if buffer.len() >= size {
-                    send(meta.clone(), std::mem::take(&mut buffer), false)?;
-                }
+                send(results.push(values))?;
             }
         }
+        send(results.end_statement())?;
     }
-    tokio::runtime::Handle::current().block_on(query::send_page(
-        tx,
-        &options.cancel,
-        Page {
-            columns: columns.unwrap_or_default(),
-            rows: buffer,
-            done: true,
-            rows_affected: Some(affected),
-        },
-    ))
+    send(Some(results.finish(Some(affected))))
+}
+
+/// Arrow does not know zones by name, not even `UTC`. The values are in UTC
+/// whatever the name says.
+fn in_utc(array: &ArrayRef) -> ArrayRef {
+    match (array.data_type(), array.as_any().downcast_ref()) {
+        (DataType::Timestamp(_, Some(_)), Some(times)) => {
+            let times: &TimestampMicrosecondArray = times;
+            Arc::new(times.clone().with_timezone("+00:00"))
+        }
+        _ => Arc::clone(array),
+    }
 }
 
 // Keep exact decimals, temporal values and nested data in Arrow's text format.
 // In particular, never route 128-bit quantities through a float.
 fn cell(
     array: &dyn Array,
-    formatter: &ArrayFormatter<'_>,
+    formatter: Option<&ArrayFormatter<'_>>,
     logical: Option<&LogicalTypeId>,
     row: usize,
 ) -> Result<Value, DbError> {
@@ -222,6 +300,7 @@ fn cell(
         _ => {
             let mut text = String::new();
             formatter
+                .ok_or_else(|| DbError::Internal("DuckDB result type changed.".into()))?
                 .value(row)
                 .write(&mut text)
                 .map_err(|e| DbError::Internal(e.to_string()))?;
@@ -274,9 +353,10 @@ fn nested(array: &dyn Array, row: usize, out: &mut String) -> Result<(), DbError
             return Ok(());
         }
         _ => {
-            let formatter = ArrayFormatter::try_new(array, &FormatOptions::default())
+            let array = in_utc(&array.slice(row, 1));
+            let formatter = ArrayFormatter::try_new(array.as_ref(), &FormatOptions::default())
                 .map_err(|e| DbError::Internal(e.to_string()))?;
-            quote(&formatter.value(row).to_string(), out);
+            quote(&formatter.value(0).to_string(), out);
             return Ok(());
         }
     };

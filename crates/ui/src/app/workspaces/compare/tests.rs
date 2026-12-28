@@ -7,6 +7,7 @@ fn source(id: Id) -> Source {
         id,
         label: format!("shop-{id}.db"),
         kind: DriverKind::Sqlite,
+        read_only: false,
     }
 }
 
@@ -187,8 +188,153 @@ fn rows_match_by_the_primary_key_and_late_results_are_dropped() {
     let _ = c.data_action(done(2), None);
     assert!(!c.running());
 
+    // The script opens in a tab of the target, unless it was stopped.
+    let mut d = Desktop::from_app(App::empty(None, None, History::new(None), None));
+    let _ = d.update(Action::New);
+    let _ = d.update(Action::Select(1));
+    let _ = c.data_action(Rows::Script, sources());
+    let _ = c.data_action(Rows::Stop, None);
+    let _ = c.data_action(Rows::Script, sources());
+    assert!(c.running());
+    d.comparison = Some(c);
+    let written = |run| Action::Compare(Command::Data(Rows::Written(run, Ok("DELETE FROM t;".into()))));
+    let _ = d.update(written(3));
+    assert!(d.comparison.as_ref().is_some_and(Comparison::running));
+    let _ = d.update(written(4));
+    assert!(d.comparison.is_none());
+    assert_eq!(d.current().id, 2);
+    let tab = d.current().app.tabs.last().unwrap();
+    assert_eq!(
+        (tab.title.as_str(), tab.editor.text().trim()),
+        ("Match Orders", "DELETE FROM t;")
+    );
+
     // Swapping keeps the tables and starts again without a result.
+    let mut c = Comparison::new([source(1), source(2)], 12);
+    let _ = c.receive(1, 12, Ok(schemas[0].clone()));
+    let _ = c.receive(2, 13, Ok(schemas[1].clone()));
+    let _ = c.data_action(Rows::Table(0, Choice(schemas[0].tables[0].table.clone())), None);
     let mut data = c.data.carry(true);
     data.match_columns(&[schemas[1].clone(), schemas[0].clone()]);
     assert_eq!(data.pairs(), [([1, 1], false), ([2, 0], true)]);
+}
+
+#[test]
+fn a_copy_adds_only_what_was_chosen_and_keeps_the_view_open() {
+    use castordb_core::schema::Entity;
+    use castordb_core::transfer::{Outcome, Status};
+    use castordb_core::{ColumnInfo, TableRef};
+    use copy::Event as Copy;
+    let schema = |names: &[&str]| {
+        let entity = |name: &&str| Entity {
+            table: TableRef {
+                schema: None,
+                name: (*name).into(),
+            },
+            columns: vec![ColumnInfo {
+                name: "id".into(),
+                data_type: "INTEGER".into(),
+                nullable: false,
+                primary_key: true,
+            }],
+        };
+        Ok(Arc::new(Schema {
+            tables: names.iter().map(entity).collect(),
+            ..Schema::default()
+        }))
+    };
+    let mut d = Desktop::from_app(App::empty(None, None, History::new(None), None));
+    let _ = d.update(Action::New);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (engine, _events) = runtime.block_on(async { castordb_core::engine::spawn(1) });
+    for workspace in &mut d.workspaces {
+        workspace.app.engine = Some(engine.clone());
+        workspace.app.connection = ConnectionState::Connected {
+            label: "shop.db".into(),
+            kind: DriverKind::Sqlite,
+        };
+    }
+    let mut c = Comparison::new([source(1), source(2)], 12);
+    let _ = c.receive(1, 12, schema(&["orders", "people"]));
+    let _ = c.receive(2, 13, schema(&["People"]));
+    d.comparison = Some(c);
+    let act = |d: &mut Desktop, event| {
+        let _ = d.update(Action::Compare(Command::Copy(event)));
+    };
+    let running = |d: &Desktop| d.comparison.as_ref().and_then(|c| c.copy.running());
+
+    // Nothing is chosen at first, and choosing all leaves out what is already there.
+    act(&mut d, Copy::Run);
+    assert!(running(&d).is_none());
+    act(&mut d, Copy::MarkAll(true));
+    if let Some(c) = &mut d.comparison {
+        c.pair[1].read_only = true;
+    }
+    act(&mut d, Copy::Run);
+    assert!(running(&d).is_none());
+    if let Some(c) = &mut d.comparison {
+        c.pair[1].read_only = false;
+    }
+    act(&mut d, Copy::Run);
+    let id = running(&d).expect("running");
+    for command in [
+        Command::Close,
+        Command::Swap,
+        Command::Refresh,
+        Command::Select(0, 2),
+    ] {
+        let _ = d.update(Action::Compare(command));
+        assert_eq!(running(&d), Some(id));
+    }
+    let done = |id| {
+        let status = Status::Done(Arc::new(Outcome {
+            tables: 1,
+            rows: 5,
+            ..Outcome::default()
+        }));
+        Action::Scoped(2, Message::Engine(Event::Copy { id, status }))
+    };
+    let _ = d.update(done(id + 1));
+    assert_eq!(running(&d), Some(id));
+    let _ = d.update(done(id));
+    // It reads the schemas again, and the result stays.
+    let c = d.comparison.as_ref().expect("open");
+    assert!(matches!(c.state, State::Loading(_)) && c.copy.finished());
+    let _ = d.update(Action::Compare(Command::Close));
+    assert!(d.comparison.is_none());
+}
+
+#[test]
+fn the_structure_script_opens_in_the_target_unless_it_was_stopped() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut d = Desktop::from_app(App::empty(None, None, History::new(None), None));
+    let _ = d.update(Action::New);
+    let _ = d.update(Action::Select(1));
+    let (engine, _events) = runtime.block_on(async { castordb_core::engine::spawn(1) });
+    let mut c = Comparison::new([source(1), source(2)], 12);
+    c.schemas = Some([Arc::default(), Arc::default()]);
+    c.state = State::Ready(example().into());
+    d.comparison = Some(c);
+    let _ = d.update(Action::Compare(Command::Script));
+    let script = |d: &Desktop| match d.comparison.as_ref().map(|c| &c.script) {
+        Some(data::Script::Writing(..)) => "writing",
+        Some(data::Script::Failed(_)) => "failed",
+        _ => "none",
+    };
+    assert_eq!(script(&d), "failed");
+
+    for workspace in &mut d.workspaces {
+        workspace.app.engine = Some(engine.clone());
+    }
+    let _ = d.update(Action::Compare(Command::Script));
+    assert!(d.comparison.as_ref().is_some_and(Comparison::running));
+    let _ = d.update(Action::Compare(Command::StopScript));
+    let _ = d.update(Action::Compare(Command::Script));
+    let written = |run| Action::Compare(Command::Written((12, run), Ok("CREATE TABLE t (id INT);".into())));
+    let _ = d.update(written(1));
+    assert_eq!(script(&d), "writing");
+    let _ = d.update(written(2));
+    assert!(d.comparison.is_none());
+    assert_eq!(d.current().id, 2);
+    assert_eq!(d.current().app.tabs.last().unwrap().title, "Match baseline");
 }

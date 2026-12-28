@@ -202,6 +202,28 @@ impl Palette {
                 Message::Diagram(crate::diagram::Action::Open),
             );
         }
+        if connected {
+            command(
+                "Find a value in every table",
+                Icon::Search,
+                "Explorer",
+                Message::ValueSearch(crate::value_search::Action::Open),
+            );
+            if !app.safety.read_only {
+                command(
+                    "Create a table",
+                    Icon::Plus,
+                    "Explorer",
+                    Message::Designer(crate::designer::Action::Create),
+                );
+            }
+            command(
+                "Back up tables to a SQL file",
+                Icon::Download,
+                "Explorer",
+                Message::Backup(crate::backup::Action::Open),
+            );
+        }
         if matches!(app.connection, ConnectionState::Connected { kind, .. } if crate::activity::available(kind))
         {
             command(
@@ -209,6 +231,29 @@ impl Palette {
                 Icon::Clock,
                 "Server",
                 Message::Activity(crate::activity::Action::Open),
+            );
+        }
+        use super::transaction::Action as Transaction;
+        if app.can_begin() {
+            command(
+                "Begin transaction",
+                Icon::Commit,
+                "Commit by hand",
+                Message::Transaction(Transaction::Begin),
+            );
+        }
+        if app.in_transaction() {
+            command(
+                "Commit transaction",
+                Icon::Commit,
+                "Save changes",
+                Message::Transaction(Transaction::Commit),
+            );
+            command(
+                "Roll back transaction",
+                Icon::Commit,
+                "Undo changes",
+                Message::Transaction(Transaction::RollBack),
             );
         }
         let tab = app.tab();
@@ -330,6 +375,14 @@ impl Palette {
                 command(title, Icon::Settings, detail, Message::SetTheme(appearance));
             }
         }
+        command("Zoom in", Icon::Settings, "Ctrl++", Message::Zoom(ui::Zoom::In));
+        command("Zoom out", Icon::Settings, "Ctrl+-", Message::Zoom(ui::Zoom::Out));
+        command(
+            "Reset zoom",
+            Icon::Settings,
+            "Ctrl+0",
+            Message::Zoom(ui::Zoom::Reset),
+        );
         match app.renderer {
             crate::rendering::Renderer::Software => command(
                 "Use GPU rendering",
@@ -344,6 +397,20 @@ impl Palette {
                 Message::SetRenderer(crate::rendering::Renderer::Software),
             ),
         }
+        command(
+            "Import connections",
+            Icon::Upload,
+            "Connections",
+            Message::ImportProfiles,
+        );
+        if !app.profiles.is_empty() {
+            command(
+                "Export connections",
+                Icon::Download,
+                "Connections",
+                Message::ExportProfiles,
+            );
+        }
         if connected {
             command(
                 "Refresh tables and views",
@@ -354,7 +421,7 @@ impl Palette {
         }
         if connected && !app.safety.read_only {
             command(
-                "Import CSV file",
+                "Import file",
                 Icon::Upload,
                 "Database",
                 Message::Import(crate::import_wizard::ImportAction::Open),

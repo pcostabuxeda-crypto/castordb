@@ -23,6 +23,8 @@ use tokio::sync::{Mutex, MutexGuard};
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 static DATABASE: Mutex<()> = Mutex::const_new(());
 
@@ -196,8 +198,9 @@ async fn scripts_keep_their_session_and_their_triggers() -> Result<(), DbError> 
         BEGIN; INSERT INTO people (name) VALUES ('kept'); COMMIT;
         SELECT body FROM log; SELECT 'second result'";
     let pages = run_all(&fx.driver, script, 10).await?;
-    assert_eq!(pages.len(), 1);
+    assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].rows, [[Value::Text("new; kept".into())]]);
+    assert_eq!(pages[1].rows, [[Value::Text("second result".into())]]);
 
     // Statements before an error stay, as in a local file.
     let script = "INSERT INTO log (body) VALUES ('first'); INSERT INTO nowhere VALUES (1); DELETE FROM log";
@@ -331,7 +334,8 @@ async fn cancelling_stops_the_query_on_the_server() -> Result<(), DbError> {
 async fn csv_import_inserts_rows_and_rolls_back_on_error() -> Result<(), DbError> {
     use castordb_core::import::{self, ColumnType, ImportColumn, ImportPlan};
     let fx = require_libsql!();
-    let run = |plan: ImportPlan| import::import_csv(Arc::clone(&fx.driver), plan, Default::default(), |_| {});
+    let run =
+        |plan: ImportPlan| import::import_file(Arc::clone(&fx.driver), plan, Default::default(), |_| {});
     let dir = tempfile::tempdir()?;
     let csv = dir.path().join("people.csv");
     let mut body = String::from("id,name,score,active,born\n");
@@ -345,8 +349,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() -> Result<(), DbError
     let preview = import::preview(&csv, None)?;
     let plan = ImportPlan {
         path: csv.clone(),
-        delimiter: preview.delimiter,
-        has_header: preview.has_header,
+        options: preview.options,
         table: table("Imported people"),
         create: true,
         columns: (0..preview.headers.len())
@@ -503,5 +506,81 @@ async fn connection_problems_are_explained() -> Result<(), DbError> {
         panic!("connected without TLS")
     };
     assert!(error.to_string().contains("set SSL to disable"), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    common::a_backup_can_be_run_again(
+        fx.driver.as_ref(),
+        &[],
+        [
+            "CREATE TABLE a_child (id INTEGER PRIMARY KEY, parent INT REFERENCES parent (id), note TEXT);
+             CREATE TABLE parent (id INTEGER PRIMARY KEY, next INT REFERENCES parent (id), raw BLOB);
+             CREATE INDEX notes ON a_child (note);
+             CREATE VIEW a_view AS SELECT * FROM z_view; CREATE VIEW z_view AS SELECT note FROM a_child;
+             INSERT INTO parent VALUES (2, NULL, x'00ff'), (1, 2, NULL); INSERT INTO a_child VALUES (7, 2, 'it''s; :one');
+             CREATE TRIGGER wipe AFTER INSERT ON a_child BEGIN UPDATE parent SET raw = NULL; SELECT 1; END;",
+            "PRAGMA foreign_keys = OFF; DROP VIEW IF EXISTS top_people; DROP TABLE IF EXISTS people;
+             DROP VIEW a_view; DROP VIEW z_view; DROP TABLE a_child; DROP TABLE parent",
+            "INSERT INTO a_child (note) VALUES ('next')",
+        ],
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    common::a_failed_script_leaves_no_transaction(fx.driver.as_ref(), "BEGIN", "people").await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    common::a_design_creates_and_changes_a_table(
+        fx.driver.as_ref(),
+        None,
+        ["TEXT", "INTEGER", "VARCHAR(50)"],
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id INTEGER PRIMARY KEY, raw BLOB, untyped);;
+               INSERT INTO castor_copy_own VALUES (1, x'00ff', 'x'), (2, NULL, NULL)";
+    transfer::exercise(fx.config.clone(), None, [drop, own], None).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("a.db");
+    std::fs::write(&path, "")?;
+    transfer::match_structures(ConnectionConfig::Sqlite { path }, fx.config.clone()).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    transfer::invent(fx.config.clone()).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() -> Result<(), DbError> {
+    let fx = require_libsql!();
+    let change = "UPDATE people SET score = 1";
+    common::a_script_returns_every_result(fx.driver.as_ref(), "people", change).await;
     Ok(())
 }

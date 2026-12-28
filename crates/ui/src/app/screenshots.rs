@@ -596,6 +596,39 @@ ORDER BY units DESC;";
 
 #[tokio::test]
 #[ignore = "generates a workspace image in target/readme"]
+async fn render_results() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    query(
+        &mut app,
+        "SELECT country, COUNT(*) AS customers FROM customers
+GROUP BY country ORDER BY customers DESC;
+
+SELECT status, COUNT(*) AS orders FROM orders GROUP BY status;
+
+SELECT * FROM products ORDER BY price DESC;",
+    );
+    while app.tab().is_busy() {
+        receive(&mut app, &mut events).await?;
+    }
+    assert!(app.tab().grid.row_count() > 0);
+    let _ = app.update(Message::ShowResult(1));
+    app.notice = None;
+    capture(&app, &mut renderer, "results")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
 async fn render_profile() -> Result<()> {
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await
@@ -1037,7 +1070,12 @@ async fn comparison(
     folder: &std::path::Path,
     baseline: &str,
     target: &str,
-) -> Result<(Desktop, Vec<Arc<castordb_core::schema::Schema>>, u64)> {
+) -> Result<(
+    Desktop,
+    Vec<Arc<castordb_core::schema::Schema>>,
+    u64,
+    Vec<tokio::sync::mpsc::UnboundedReceiver<Event>>,
+)> {
     use workspaces::{Action as Workspace, Command};
     let mut desktop = Desktop::from_app(App::with_startup(None).0);
     let mut engines = Vec::new();
@@ -1073,7 +1111,7 @@ async fn comparison(
         schemas.push(schema.clone());
         let _ = desktop.update(Workspace::Scoped(index as u64 + 1, Message::Engine(event)));
     }
-    Ok((desktop, schemas, token))
+    Ok((desktop, schemas, token, engines))
 }
 
 #[tokio::test]
@@ -1094,7 +1132,7 @@ async fn render_comparison() -> Result<()> {
           total NUMERIC NOT NULL, status TEXT NOT NULL);
         CREATE TABLE products(id INTEGER PRIMARY KEY, price REAL, stock INTEGER NOT NULL);
         CREATE TABLE shipments(id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), carrier TEXT);";
-    let (mut desktop, schemas, token) = comparison(temp.path(), baseline, target).await?;
+    let (mut desktop, schemas, token, _engines) = comparison(temp.path(), baseline, target).await?;
     // The headless renderer has no Iced task executor. Deliver the same result explicitly.
     let report = compare((&schemas[0], Sqlite), (&schemas[1], Sqlite));
     assert_eq!(report.len(), 10);
@@ -1108,6 +1146,7 @@ async fn render_row_comparison() -> Result<()> {
     use castordb_core::diff::{self, Side};
     use castordb_core::DriverKind::Sqlite;
     use workspaces::compare::data::{Choice, Event as Rows};
+    use workspaces::compare::Tab;
     use workspaces::{Action as Workspace, Command};
     let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
         .await
@@ -1122,9 +1161,10 @@ async fn render_row_comparison() -> Result<()> {
           (8, 'Product 8', 19.95, 8), (21, 'Oak desk', 31.5, 3), (340, 'Product 340', 510, NULL);
         INSERT INTO products WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
           SELECT i, 'Product ' || i, i * 1.5, i % 40 FROM n WHERE i NOT IN (8, 21, 77, 340, 902);";
-    let (mut desktop, schemas, _) = comparison(temp.path(), baseline, target).await?;
+    let (mut desktop, schemas, _, _engines) = comparison(temp.path(), baseline, target).await?;
     let table = schemas[0].tables[0].table.clone();
-    for event in [Rows::Show(true), Rows::Table(0, Choice(table.clone())), Rows::Run] {
+    let _ = desktop.update(Workspace::Compare(Command::Show(Tab::Rows)));
+    for event in [Rows::Table(0, Choice(table.clone())), Rows::Run] {
         let _ = desktop.update(Workspace::Compare(Command::Data(event)));
     }
     // The same comparison, because the headless renderer runs no tasks.
@@ -1147,6 +1187,62 @@ async fn render_row_comparison() -> Result<()> {
     let done = Rows::Done(1, Ok(Arc::new(report)));
     let _ = desktop.update(Workspace::Compare(Command::Data(done)));
     draw(desktop.view(), &mut renderer, "compare-rows")
+}
+
+#[tokio::test]
+#[ignore = "generates a workspace image in target/readme"]
+async fn render_copy() -> Result<()> {
+    use castordb_core::transfer::Status;
+    use workspaces::compare::{copy::Event as Copy, Tab};
+    use workspaces::{Action as Workspace, Command};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let live = "CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, email TEXT, country TEXT);
+        CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), total REAL);
+        CREATE TABLE products(id INTEGER PRIMARY KEY, sku TEXT, price REAL);
+        CREATE TABLE stock(id INTEGER PRIMARY KEY, product TEXT REFERENCES products(sku), units INTEGER);
+        CREATE TABLE audit_log(at DATETIME, message TEXT);
+        INSERT INTO customers WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 840)
+          SELECT i, 'Customer ' || i, NULL, 'ES' FROM n;
+        INSERT INTO orders WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 9600)
+          SELECT i, 1 + i % 840, i * 1.5 FROM n;";
+    let preview = "CREATE TABLE products(id INTEGER PRIMARY KEY, sku TEXT, price REAL);";
+    let (mut desktop, _, _, mut engines) = comparison(temp.path(), live, preview).await?;
+    let copy = |desktop: &mut Desktop, event| {
+        let _ = desktop.update(Workspace::Compare(Command::Copy(event)));
+    };
+    let _ = desktop.update(Workspace::Compare(Command::Show(Tab::Copy)));
+    copy(&mut desktop, Copy::MarkAll(true));
+    copy(&mut desktop, Copy::Mark(0, false));
+    draw(desktop.view(), &mut renderer, "copy-tables")?;
+    copy(&mut desktop, Copy::Run);
+    loop {
+        let event = engines[1].recv().await.ok_or("Engine stopped")?;
+        let done = matches!(
+            &event,
+            Event::Copy {
+                status: Status::Done(_),
+                ..
+            }
+        );
+        let _ = desktop.update(Workspace::Scoped(2, Message::Engine(event)));
+        if done {
+            break;
+        }
+    }
+    for (index, events) in engines.iter_mut().enumerate() {
+        loop {
+            let event = events.recv().await.ok_or("Engine stopped")?;
+            let done = matches!(&event, Event::SchemaLoaded { .. });
+            let _ = desktop.update(Workspace::Scoped(index as u64 + 1, Message::Engine(event)));
+            if done {
+                break;
+            }
+        }
+    }
+    draw(desktop.view(), &mut renderer, "copy-tables-done")
 }
 
 fn query(app: &mut App, sql: &str) {
@@ -1884,4 +1980,445 @@ async fn render_active_queries() -> Result<()> {
         .await
         .ok_or("Missing headless renderer")?;
     capture(&active_queries(false)?, &mut renderer, "active-queries")
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_transaction() -> Result<()> {
+    use super::transaction::Action;
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    let _ = app.update(Message::Transaction(Action::Begin));
+    receive(&mut app, &mut events).await?; // Transaction
+    for sql in [
+        "INSERT INTO customers (name, email, country, signup_date) VALUES ('Ada', 'ada@example.com', 'ES', '2026-12-26')",
+        "-- Look at the change before saving it
+SELECT id, name, email FROM customers ORDER BY id DESC;",
+    ] {
+        query(&mut app, sql);
+        receive(&mut app, &mut events).await?;
+    }
+    app.notice = None;
+    capture(&app, &mut renderer, "transaction")
+}
+
+/// Looks for `text` in the sample database, as the runtime would.
+async fn value_search(app: &mut App, temp: &std::path::Path, text: &str) -> Result<()> {
+    use crate::value_search::Action;
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle.clone()));
+    receive(app, &mut events).await?; // SamplePrepared
+    receive(app, &mut events).await?; // Connected
+    let _ = app.update(Message::ValueSearch(Action::Open));
+    let _ = app.update(Message::ValueSearch(Action::Edit(text.into())));
+    let _ = app.update(Message::ValueSearch(Action::Start));
+    let (id, schema) = loop {
+        let event = events.recv().await.ok_or("Sample engine closed")?;
+        let found = match &event {
+            Event::SchemaLoaded { id, result } if app.value_search.waits_for(*id) => {
+                Some((*id, Arc::clone(result.as_ref().map_err(Clone::clone)?)))
+            }
+            _ => None,
+        };
+        let _ = app.update(Message::Engine(event));
+        if let Some(found) = found {
+            break found;
+        }
+    };
+    for (index, entity) in schema.tables.iter().enumerate() {
+        assert!(app.value_search.running());
+        let counts = castordb_core::search::count(
+            handle.clone(),
+            castordb_core::DriverKind::Sqlite,
+            entity.table.clone(),
+            entity.columns.clone(),
+            text.into(),
+        );
+        let counts = counts.await.map_err(|error| error.to_string());
+        let _ = app.update(Message::ValueSearch(Action::Counted(id, index, counts)));
+    }
+    assert!(!app.value_search.running());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_found_value_opens_its_rows_and_keeps_the_search() -> Result<()> {
+    use crate::value_search::Action;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    value_search(&mut app, temp.path(), "CUSTOMER42@example.com").await?;
+    // Late counts and an unknown column change nothing.
+    let _ = app.update(Message::ValueSearch(Action::Counted(0, 0, Ok(vec![(0, 9)]))));
+    let _ = app.update(Message::ValueSearch(Action::Show(99, 0)));
+    assert!(app.value_search.open);
+    let schema = app.value_search.schema().ok_or("schema")?;
+    let table = schema
+        .tables
+        .iter()
+        .position(|entity| entity.table.name == "customers")
+        .ok_or("customers")?;
+    let column = schema.tables[table]
+        .columns
+        .iter()
+        .position(|column| column.name == "email")
+        .ok_or("email")?;
+    let _ = app.update(Message::ValueSearch(Action::Show(table, column)));
+    assert!(!app.value_search.open);
+    assert_eq!(app.tab().title, "customers");
+    let sql = app.tab().editor.text();
+    assert!(
+        sql.contains("\"email\"") && sql.contains("'CUSTOMER42@example.com'"),
+        "{sql}"
+    );
+    // The results are still there to look at the next one.
+    let _ = app.update(Message::ValueSearch(Action::Open));
+    assert!(app.value_search.target(table, column).is_some());
+    let _ = app.update(Message::Cancel);
+    assert!(!app.value_search.open);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_value_search() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    value_search(&mut app, temp.path(), "99").await?;
+    app.notice = None;
+    capture(&app, &mut renderer, "value-search")
+}
+
+#[tokio::test]
+async fn a_backup_goes_on_behind_and_says_when_it_ends() -> Result<()> {
+    use crate::backup::Action;
+    use castordb_core::backup::Status;
+    let temp = tempfile::tempdir()?;
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let (mut app, _) = App::with_startup(None);
+    let _ = app.update(Message::EngineReady(handle));
+    receive(&mut app, &mut events).await?; // SamplePrepared
+    receive(&mut app, &mut events).await?; // Connected
+    let file = temp.path().join("backup.sql");
+
+    // Nothing is written without tables.
+    let _ = app.update(Message::Backup(Action::Open));
+    let _ = app.update(Message::Backup(Action::MarkAll(false)));
+    assert!(app.backup.marked().is_empty());
+    let products = app
+        .tables
+        .iter()
+        .position(|node| node.info.table.name == "products");
+    let _ = app.update(Message::Backup(Action::Mark(products.ok_or("products")?, true)));
+    let _ = app.update(Message::Backup(Action::Picked(Some(file.clone()))));
+    assert!(app.backup.running().is_some());
+    // A transaction would lock the tables that it reads.
+    let _ = app.update(Message::Cancel);
+    assert!(!app.backup.open);
+    app.transaction_action(super::transaction::Action::Begin);
+    assert!(app.transaction.is_none());
+    app.notice = None;
+    while app.backup.running().is_some() {
+        receive(&mut app, &mut events).await?;
+    }
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("rows saved to") && notice.contains("backup.sql"),
+        "{notice}"
+    );
+    let script = std::fs::read_to_string(&file)?;
+    assert!(script.contains("INSERT INTO \"products\"") && !script.contains("orders"));
+
+    // Stopping the next one keeps that file.
+    let _ = app.update(Message::Backup(Action::Open));
+    assert_eq!(app.backup.marked().len(), app.tables.len());
+    let _ = app.update(Message::Backup(Action::Picked(Some(file.clone()))));
+    let _ = app.update(Message::Backup(Action::Stop));
+    while app.backup.running().is_some() {
+        receive(&mut app, &mut events).await?;
+    }
+    assert_eq!(std::fs::read_to_string(&file)?, script);
+    // Late news of an unknown backup change nothing.
+    assert!(app.backup.update(0, Status::Cancelled).is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_backup() -> Result<()> {
+    use castordb_core::backup::{Progress, Status};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    value_search(&mut app, temp.path(), "laia").await?;
+    let _ = app.update(Message::Cancel);
+    app.notice = None;
+    let _ = app.update(Message::Backup(crate::backup::Action::Open));
+    app.backup.start(7);
+    let progress = Progress {
+        table: "order_items".into(),
+        tables: 1,
+        rows: 48_000,
+    };
+    app.backup.update(7, Status::Running(progress));
+    capture(&app, &mut renderer, "backup")
+}
+
+/// Opens the sample database, ready to change its tables.
+async fn sample(
+    app: &mut App,
+    temp: &std::path::Path,
+) -> Result<tokio::sync::mpsc::UnboundedReceiver<Event>> {
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    handle.send(Request::OpenSample {
+        path: temp.join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    receive(app, &mut events).await?; // SamplePrepared
+    receive(app, &mut events).await?; // Connected
+    Ok(events)
+}
+
+/// Runs what the form says, as its button does, and waits for the tables.
+async fn run_design(app: &mut App, events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>) -> Result<()> {
+    use crate::designer::Action;
+    let engine = app.engine.clone().ok_or("engine")?;
+    let script = app.designer.as_ref().and_then(|view| view.design());
+    let script = script.ok_or("design")?.script()?;
+    let _ = app.update(Message::Designer(Action::Run));
+    assert!(app.designer.as_ref().is_some_and(|view| view.running()));
+    let result = castordb_core::design::run(engine, script).await;
+    let result = result.map_err(|error| error.to_string());
+    let _ = app.update(Message::Designer(Action::Done(result)));
+    // The sample opens a query of its own, which can still be sending.
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(30), events.recv()).await?;
+        let event = event.ok_or("Sample engine closed")?;
+        let tables = matches!(event, Event::Tables(_));
+        let _ = app.update(Message::Engine(event));
+        if tables {
+            return Ok(());
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_form_creates_a_table_and_changes_it() -> Result<()> {
+    use crate::designer::{Action, Edit};
+    let edit = |app: &mut App, edit| {
+        let _ = app.update(Message::Designer(Action::Edit(edit)));
+    };
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let mut events = sample(&mut app, temp.path()).await?;
+    let _ = app.update(Message::Designer(Action::Create));
+    receive(&mut app, &mut events).await?; // SchemaLoaded
+
+    // Nothing runs without a name, and Escape loses no work.
+    let _ = app.update(Message::Designer(Action::Run));
+    assert!(app.designer.as_ref().is_some_and(|view| !view.running()));
+    edit(&mut app, Edit::Table("notes".into()));
+    edit(&mut app, Edit::AddColumn);
+    edit(&mut app, Edit::Name(1, "body".into()));
+    edit(&mut app, Edit::AddIndex);
+    edit(&mut app, Edit::IndexName(0, "bodies".into()));
+    edit(&mut app, Edit::IndexAdd(0, 1));
+    let _ = app.update(Message::Cancel);
+    assert!(app.designer.is_some());
+    run_design(&mut app, &mut events).await?;
+    assert!(app.designer.is_none());
+    assert_eq!(app.notice.as_deref(), Some("Created notes"));
+
+    // Its structure opens the form again with what it has.
+    let table = app.tables.iter().map(|node| node.info.table.clone());
+    let table = table
+        .into_iter()
+        .find(|table| table.name == "notes")
+        .ok_or("notes")?;
+    let open = Message::Structure(structure::Action::Open(table.clone()));
+    let _ = app.update(open);
+    let structure = loop {
+        let event = events.recv().await.ok_or("engine closed")?;
+        if let Event::StructureLoaded { result, .. } = &event {
+            break result.clone()?;
+        }
+    };
+    let _ = app.update(Message::Designer(Action::Modify(table, structure)));
+    receive(&mut app, &mut events).await?; // SchemaLoaded
+    edit(&mut app, Edit::Name(1, "text".into()));
+    edit(&mut app, Edit::DropIndex(0, true));
+    run_design(&mut app, &mut events).await?;
+    assert_eq!(app.notice.as_deref(), Some("Changed notes"));
+
+    // A failure keeps the form and says why.
+    let _ = app.update(Message::Designer(Action::Create));
+    receive(&mut app, &mut events).await?; // SchemaLoaded
+    edit(&mut app, Edit::Table("notes".into()));
+    run_design(&mut app, &mut events).await?;
+    assert!(app.designer.as_ref().is_some_and(|view| !view.running()));
+
+    // A read-only connection offers no form.
+    let _ = app.update(Message::Designer(Action::Close));
+    app.safety.read_only = true;
+    let _ = app.update(Message::Designer(Action::Create));
+    assert!(app.designer.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_designer() -> Result<()> {
+    use crate::designer::{Action, Edit};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let mut events = sample(&mut app, temp.path()).await?;
+    let _ = app.update(Message::Designer(Action::Create));
+    receive(&mut app, &mut events).await?; // SchemaLoaded
+    let link = app
+        .designer
+        .as_ref()
+        .and_then(|view| view.link("customers"))
+        .ok_or("customers")?;
+    for edit in [
+        Edit::Table("invoices".into()),
+        Edit::AddColumn,
+        Edit::Name(1, "customer_id".into()),
+        Edit::Type(1, "INTEGER".into()),
+        Edit::Nullable(1, false),
+        Edit::References(1, link),
+        Edit::AddColumn,
+        Edit::Name(2, "code".into()),
+        Edit::Nullable(2, false),
+        Edit::AddColumn,
+        Edit::Name(3, "status".into()),
+        Edit::Default(3, "'draft'".into()),
+        Edit::AddIndex,
+        Edit::IndexName(0, "invoice_codes".into()),
+        Edit::IndexUnique(0, true),
+        Edit::IndexAdd(0, 1),
+        Edit::IndexAdd(0, 2),
+    ] {
+        let _ = app.update(Message::Designer(Action::Edit(edit)));
+    }
+    capture(&app, &mut renderer, "table-form")
+}
+
+/// Opens the form that adds invented rows to `name`, with its columns read.
+async fn open_test_data(
+    app: &mut App,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+    name: &str,
+) -> Result<()> {
+    let mut tables = app.tables.iter().map(|node| node.info.table.clone());
+    let table = tables.find(|table| table.name == name).ok_or("table")?;
+    let engine = app.engine.clone().ok_or("engine")?;
+    engine.send(Request::LoadStructure {
+        id: 900,
+        table: table.clone(),
+    })?;
+    let structure = loop {
+        let event = events.recv().await.ok_or("engine closed")?;
+        if let Event::StructureLoaded { result, .. } = event {
+            break result?;
+        }
+        let _ = app.update(Message::Engine(event));
+    };
+    let _ = app.update(Message::TestData(test_data::Action::Open(table, structure)));
+    while app
+        .test_data
+        .as_ref()
+        .is_some_and(|view| view.request().is_none())
+    {
+        receive(app, events).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_form_adds_invented_rows() -> Result<()> {
+    use castordb_core::fake::{Maker, Status};
+    use test_data::Action;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let mut events = sample(&mut app, temp.path()).await?;
+    open_test_data(&mut app, &mut events, "orders").await?;
+
+    // Only a sensible number of rows can be added.
+    let ready = |app: &App| app.test_data.as_ref().and_then(|view| view.request());
+    for (rows, count) in [("", None), ("0", None), ("x", None), ("1,500", Some(1500))] {
+        let _ = app.update(Message::TestData(Action::Rows(rows.into())));
+        assert_eq!(ready(&app).map(|(_, count)| count), count, "{rows}");
+    }
+    let (plan, _) = ready(&app).ok_or("plan")?;
+    let customer = plan.fields.iter().find(|field| field.name == "customer_id");
+    assert_eq!(customer.ok_or("customer_id")?.maker, Maker::Reference);
+
+    // Escape closes an open list of choices, not the form with what was chosen.
+    let _ = app.update(Message::TestData(Action::Choose(3, Maker::Words)));
+    let _ = app.update(Message::Cancel);
+    assert!(app.test_data.is_some());
+
+    let _ = app.update(Message::TestData(Action::Run));
+    assert!(app.test_data.as_ref().is_some_and(|view| view.running()));
+    // It stays until it ends.
+    let _ = app.update(Message::Cancel);
+    assert!(app.test_data.is_some());
+    let status = loop {
+        let event = tokio::time::timeout(Duration::from_secs(30), events.recv()).await?;
+        let event = event.ok_or("Sample engine closed")?;
+        let status = match &event {
+            Event::Fill { status, .. } => Some(status.clone()),
+            _ => None,
+        };
+        let _ = app.update(Message::Engine(event));
+        if let Some(status) = status.filter(|status| !matches!(status, Status::Running(_))) {
+            break status;
+        }
+    };
+    assert_eq!(status, Status::Done(1500));
+    assert!(app.test_data.as_ref().is_some_and(|view| view.added));
+    let _ = app.update(Message::TestData(Action::Close));
+    assert!(app.test_data.is_none());
+
+    // A read-only connection offers no form.
+    app.safety.read_only = true;
+    open_test_data(&mut app, &mut events, "orders").await?;
+    assert!(app.test_data.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_test_data() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let mut events = sample(&mut app, temp.path()).await?;
+    open_test_data(&mut app, &mut events, "customers").await?;
+    capture(&app, &mut renderer, "test-data")
 }

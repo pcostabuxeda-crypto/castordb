@@ -303,6 +303,10 @@ impl DatabaseDriver for TunneledDriver {
         self.inner.stop_query(id).await
     }
 
+    async fn begin(&self) -> Result<Box<dyn crate::transaction::Session>, DbError> {
+        self.inner.begin().await
+    }
+
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
         self.inner.apply_edits(plan).await
     }

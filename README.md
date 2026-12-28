@@ -25,26 +25,43 @@
   &nbsp;
   <a href="https://castordb.dev">castordb.dev</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.6.0">v0.6.0 release notes</a>
+  <a href="https://github.com/pcostabuxeda-crypto/castordb/releases/tag/v0.7.0">v0.7.0 release notes</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">MIT license</a>
 </p>
 
 ## Download
 
-**CastorDB v0.6.0** is an early desktop release. Try the sample database first. SQL runs
+**CastorDB v0.7.0** is an early desktop release. Try the sample database first. SQL runs
 against the connected database and can change or delete data.
 
 | Download | Start CastorDB |
 | --- | --- |
-| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
-| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
-| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/castordb-v0.6.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
+| [Windows x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.7.0/castordb-v0.7.0-windows-x86_64.zip) | Extract the ZIP and open `castordb.exe`. |
+| [Linux x64](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.7.0/castordb-v0.7.0-linux-x86_64.tar.gz) | Extract the archive and run `./castordb` inside the folder. Built on Ubuntu 22.04. |
+| [macOS Apple Silicon](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.7.0/castordb-v0.7.0-macos-arm64.zip) · [macOS Intel](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.7.0/castordb-v0.7.0-macos-x86_64.zip) | Extract the ZIP and move `CastorDB.app` to Applications. |
 
 On X11, install `libxkbcommon-x11-0` on Ubuntu or Debian if your desktop lacks it.
-Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.6.0/SHA256SUMS).
+Compare the archive's SHA-256 with [SHA256SUMS](https://github.com/pcostabuxeda-crypto/castordb/releases/download/v0.7.0/SHA256SUMS).
 Windows builds are unsigned and macOS builds are ad hoc signed without notarization.
 If your system blocks the app, [build from source](#build).
+See the [code signing policy](CODE_SIGNING.md).
+
+### Uninstall
+
+CastorDB has no installer. Close it, then delete the extracted folder, or `CastorDB.app` on macOS.
+
+To remove your data too, delete these folders. They hold saved connections, settings, query
+history, snippets, recovered sessions and the sample database.
+
+| System | Folders |
+| --- | --- |
+| Windows | `%APPDATA%\CastorDB` |
+| macOS | `~/Library/Application Support/CastorDB` |
+| Linux | `~/.config/castordb` and `~/.local/share/castordb` |
+
+Saved passwords, auth tokens and the session recovery key stay in Windows Credential Manager, macOS
+Keychain or Secret Service. Search there for `castordb` and delete the entries you find.
 
 ## Try it
 
@@ -100,7 +117,7 @@ memory on the same machine.
 | Built with | Rust, Iced | Java, Eclipse | Electron | Native | Java, IntelliJ Platform |
 | Startup | 0.12 s¹ | 4.44 s | 0.61 s | Not measured | Not measured |
 | Private memory | 12 MiB¹ | 501 MiB | 1,068 MiB | Not measured | Not measured |
-| Size on disk | 80 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
+| Size on disk | 83 MiB | 197 MiB | 1,193 MiB | Not measured | Not measured |
 | Linux | Yes | Yes | Yes | Yes | Yes |
 
 Measured as in the cards above with DBeaver 26.3.0 CE and Beekeeper Studio 6.3.5. TablePlus
@@ -121,12 +138,12 @@ median startup time of 0.76 s and used 211 MiB of private memory.
 - **[Query files with DuckDB](docs/assets/workspace-duckdb.png)**. Choose **Start DuckDB in memory** on Home.
   Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
   You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
-  `SELECT * FROM 'sales.parquet' LIMIT 100;`. Outside the file explorer, dropping a CSV opens the import wizard.
+  `SELECT * FROM 'sales.parquet' LIMIT 100;`. Outside the file explorer, dropping a CSV or Excel file opens the import wizard.
   Use absolute paths for files outside the working directory. Only run trusted SQL and open
   trusted files. [DuckDB can access local files](https://duckdb.org/docs/current/operations_manual/securing_duckdb/overview).
   The engine includes Parquet and JSON support and disables automatic extension downloads.
-  In-memory tables disappear on disconnect. Run statements that share temporary tables
-  or a transaction in one script, as each submission gets its own connection.
+  In-memory tables disappear on disconnect. Run statements that share temporary tables in one
+  script or [in a transaction](#transactions), as each submission gets its own connection.
 - **Query history.** Open **History** in the sidebar to see what you ran, where, how long it
   took, how many rows it returned and whether it failed. Search it, star favorites and reopen any
   query in a new tab. You can turn off local storage. Common password patterns are masked, but other sensitive SQL values may remain.
@@ -140,6 +157,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   before discarding them. Line endings are kept.
 - **Save connections.** CastorDB keeps profiles in `connections.toml` in your config directory.
   Saved passwords go to Windows Credential Manager, macOS Keychain or Secret Service on Linux.
+- **[Organize and share connections](#organize-and-share-connections)**. Group
+  connections in folders and take them to another computer in a file without passwords.
 - **[Active queries](#active-queries)**. See what the server is running and stop a query that
   takes too long or blocks others.
 - **[Check the server's certificate](#encryption-and-certificates)**. Refuse a server that is not
@@ -148,14 +167,29 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   host with a password or a private key.
 - **Explore the schema.** Click a table or view to preview rows. Expand it to see
   column names and types.
+- **[Find a value](#find-a-value)**. Look for an email or a code in every table and
+  column at once.
+- **[Create and modify tables](#create-and-modify-tables)**. Fill in a form with columns, types,
+  keys and indexes, and see the SQL before it runs.
+- **[Add test data](#add-test-data)**. Fill a table with invented rows that look real, to
+  try queries with volume.
+- **[Back up to a SQL file](#back-up-to-a-sql-file)**. Save the tables you choose, with their
+  rows, in one file that creates them again.
+- **[Functions and procedures](#functions-and-procedures)**. See the ones in your
+  database and open their code to change it.
 - **[See a table's structure](#table-structure)**. Right-click a table or view for its keys, indexes,
   triggers and SQL definition.
 - **[Compare rows](#compare-rows)**. Find the rows that are missing, extra or
   changed between two tables, even in different engines.
+- **[Copy tables](#copy-tables)**. Copy tables with their rows from one
+  connection to another, even to a different engine.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
-  a single statement or a script. The status bar shows elapsed time and row counts.
+  a single statement or a script. Each query of a script shows
+  [its own result](#several-results). The status bar shows elapsed time and row counts.
   Cancelling stops the row stream and requests server-side cancellation on
   PostgreSQL, MySQL, SQL Server, ClickHouse, Oracle and libSQL.
+- **[Transactions](#transactions)**. Run changes, look at the result and then commit them or
+  roll them back.
 - **Browse results.** The grid fetches blocks of 500 rows as you scroll and renders only visible
   cells. A tinted background and italics distinguish `NULL` from text.
 - **Copy or export.** Click a cell or a row number to select it. Copied rows paste into
@@ -172,15 +206,22 @@ median startup time of 0.76 s and used 211 MiB of private memory.
     that changes type later stops the export with a message: export it as CSV or JSON instead.
   - **INSERT** writes a `.sql` file for the engine you pick, even another
     one. See [Rows as INSERT statements](#rows-as-insert-statements).
-- **Import CSV.** Choose **Import CSV** in the tab bar or drop a `.csv` or `.tsv` file on the window.
-  CastorDB detects the separator, the header row and each column's type, which you can change,
-  and previews the first 100 rows. Create a new table or match the CSV columns to an existing one.
+- **Import files.** Choose **Import file** in the tab bar to load a CSV, Excel, OpenDocument, JSON or Parquet
+  file into a table of any engine. You can also drop a `.csv`, `.tsv` or workbook on the window. A JSON or Parquet
+  file dropped on DuckDB opens as a query; on the other engines it opens the import.
+  CastorDB previews the first 100 rows and detects each column's type, which you can change.
+  Create a new table or match the file columns to an existing one.
   The whole file goes in one transaction: if a value does not fit, or you cancel, nothing is imported.
-  Use UTF-8 or UTF-16 with a byte order mark (Excel's **Unicode Text**). Pick `.txt` files through
-  **Import CSV**. A first line such as `sep=;` sets the separator and stays out of the data.
-  Quoted values can contain separators, quotes and line breaks.
+  - **CSV**: CastorDB detects the separator and the header row.
+    Use UTF-8 or UTF-16 with a byte order mark (Excel's **Unicode Text**). Pick `.txt` files through
+    **Import file**. A first line such as `sep=;` sets the separator and stays out of the data.
+    Quoted values can contain separators, quotes and line breaks.
+  - **Excel and OpenDocument** (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods`): choose the sheet. Blank cells become
+    `NULL` and formulas give their last saved result. The sheet is read whole into memory.
+  - **JSON and Parquet**: column names and types come from the file. Lists and objects are stored as JSON text,
+    and times with a zone are converted to UTC. JSON can be one list of objects or one object per line.
 
-Version 0.6.0 does not support SSH agents or jump chains, client certificates or plugins.
+Version 0.7.0 does not support SSH agents or jump chains, client certificates or plugins.
 
 ### Explore data files with DuckDB
 
@@ -351,6 +392,20 @@ JSON operators are kept exactly as written. Formatting is a single
 
 ![A query with a CTE, joins and a CASE expression after formatting, with the formatter options open](docs/assets/workspace-formatter.png)
 
+### Several results
+
+A script with more than one query shows a tab for each result under the
+editor. Each one keeps its own filters, sorting and selection, and **Export**, **Chart** and the copy
+options use the one on screen. If a statement fails, its error opens in a last tab and the
+results before it stay.
+
+![A script with three results, each in its own tab](docs/assets/workspace-results.png)
+
+The last result loads more rows as you scroll. The others keep up to 10,000 rows each and 100,000 in
+total, because the next statement can only run once they are read. If a result has
+more, the status bar says so: run its statement alone to see or export all of it. Up to 50
+results get a tab.
+
 ### Result grid layout and selection
 
 Drag a column header onto another to move it, or click it to sort. Right-click a
@@ -418,6 +473,102 @@ tools for backups. Unique keys are listed with the keys. The other indexes have 
 
 ![The keys, indexes and SQL definition of order_items in the sample database](docs/assets/workspace-structure.png)
 
+### Functions and procedures
+
+Open **Functions and procedures** in the explorer to list the
+ones in your database. The filter above the list finds them by name. Click one to open its code in a new
+query tab, change it and click **Run**. Nothing changes on the server until then.
+
+| Engine | What the list has |
+| --- | --- |
+| PostgreSQL | Functions and procedures, without aggregates or those of extensions |
+| MySQL and MariaDB | Functions and procedures of the current database |
+| SQL Server | Functions and procedures written in T-SQL |
+| Oracle | Functions, procedures and packages, with the body of a package apart |
+| ClickHouse | Functions created with SQL |
+| DuckDB | Macros. Their code does not show the default values of parameters, so add them again before you run it |
+
+SQLite and libSQL cannot store functions. For SQL Server, change `CREATE` to `ALTER` or
+`CREATE OR ALTER` before you run the code of one that exists. For ClickHouse, change it to
+`CREATE OR REPLACE`. MySQL has no way to replace one, so drop it first.
+If the server does not show the code, it is encrypted or your user needs another permission.
+
+### Find a value
+
+Click **Find a value** in the explorer to see which tables and columns have a text, such as
+an email or an order code. CastorDB counts the matching rows of each column. Click
+a column to open those rows in a new tab, and **Find a value** again to go back to the results.
+
+The search ignores case and also finds the text inside longer values, numbers and dates, written as
+the server writes them. It skips views and binary columns. It reads every table whole, one at a time,
+so it takes a while in a big database: **Stop** or **Esc** cancels it and keeps what it found. Tables that
+you cannot read are listed with their error. End an open transaction first.
+
+![The tables and columns of the sample database that have a text](docs/assets/workspace-value-search.png)
+
+### Create and modify tables
+
+Click **+** next to **Explorer** to create a table, or open the **Structure** of one and
+click **Modify**. Write the name and type of each column, or choose a common type, and add defaults, a primary
+key, foreign keys and indexes. The SQL is always in view below and nothing runs until you click the button.
+Dropping a column shows what is lost. Read-only connections have no form.
+
+If something fails, nothing changes, except on Oracle and ClickHouse, which keep the statements before the one
+that failed. Each engine changes what it can change without copying the table:
+
+| | SQLite, libSQL | DuckDB | PostgreSQL, MySQL, SQL Server, Oracle | ClickHouse |
+| --- | --- | --- | --- | --- |
+| Rename the table and its columns, add and drop columns | Yes | Yes | Yes | Yes |
+| Change a type, allow or refuse `NULL` | No | Yes | Yes | Type only |
+| Add indexes | Yes | Yes | Yes | No |
+| Add a primary key to a table without one | No | Yes | Yes | No |
+| Add a foreign key | To new columns | No | Yes | No |
+| Drop keys | No | No | Yes | No |
+
+A foreign key has one column and points to a primary key of one column. The default of an existing column
+does not change here. DuckDB refuses most changes to a table with indexes or foreign keys.
+
+![Creating a table in the sample database](docs/assets/workspace-table-form.png)
+
+### Add test data
+
+Open the **Structure** of a table and click **Test data** to add up to 1,000,000 invented
+rows to it. CastorDB chooses what to write in each column from its name and type: names, emails, cities,
+dates, prices and so on, with a few examples of each. Choose something else for a column, or leave it to the
+database, and click **Add rows**.
+
+- Foreign keys point to rows of the other table (the first 10,000), so fill that one first.
+- Primary keys and unique columns do not repeat. Numbers go on from the highest one.
+- Values fit the length of their column, and enum columns get one of their values.
+- One in ten values is `NULL` where the column allows it.
+- Checks and triggers are not read. If a value breaks a check, the database refuses it and CastorDB
+  shows why: choose something else for that column.
+
+All the rows go in one transaction, so if something fails or you stop it, none is added. ClickHouse has no
+transactions and keeps the rows already sent. Emails, web addresses and phone numbers belong to no one.
+Read-only connections cannot add rows.
+
+![Invented rows for the customers of the sample database](docs/assets/workspace-test-data.png)
+
+### Back up to a SQL file
+
+Click **Back up** in the explorer, choose the tables and views, and save them as one `.sql`
+file with their structure and rows. It works on every engine, also on read-only connections. You can close
+the view while it runs: a message tells you when it ends. If it fails or you stop it, no file is
+written and an existing one stays as it was.
+
+To restore it, run the file in an empty database of the same engine, with its own client (`psql`, `mysql`,
+`sqlcmd`, `sqlite3`…) or, if it is not very big, by opening it in CastorDB and clicking **Run all**.
+
+The file has tables, rows, primary and foreign keys, checks, indexes, triggers and views, and counters go on
+from the last number. It does not have users, permissions, functions, procedures or events. For PostgreSQL it does
+include enum types and the functions that triggers use, but no other custom types or separate sequences.
+Materialized views of ClickHouse come back without the rows they had. Tables are read
+one after another, so changes made meanwhile can leave them out of step: for a busy or very large
+database, use the backup tool of its server.
+
+![Backing up the sample database](docs/assets/workspace-backup.png)
+
 ### Active queries
 
 Click **Active queries** in the explorer to see what a PostgreSQL, MySQL,
@@ -441,6 +592,32 @@ What you see depends on your user:
 | Oracle | the `SELECT_CATALOG_ROLE` role; without it you see an error. Stopping needs `ALTER SYSTEM` and Oracle 18c or later |
 
 ![Four active queries on a PostgreSQL server, two of them blocked](docs/assets/workspace-active-queries.png)
+
+### Transactions
+
+By default every run is saved at once. To decide later, click **Begin transaction**
+in the tab bar or find it in the command palette. From then on, every tab of that connection runs in the same
+transaction: you see your changes and other users do not. **Commit** saves them and **Roll back** undoes
+them. Disconnecting, or closing the workspace or the window, asks for one of the two first. If the
+connection is lost, the server rolls back.
+
+If a run fails or you cancel it, only that run is undone. Some engines behave differently, and a bar above
+the editor says so when it happens:
+
+| Engine | Difference |
+|---|---|
+| DuckDB | Any error, or cancelling a run that may write, ends the transaction and undoes all of it |
+| MySQL, MariaDB and Oracle | `CREATE`, `ALTER`, `DROP` and other definitions commit what came before |
+| SQL Server | Some errors, such as a deadlock, end the whole transaction |
+| SQLite | Beginning closes the results that are still loading rows |
+| ClickHouse, Turso and libSQL | Not available |
+
+A transaction runs one query at a time, so a new run closes the previous result: the rows already loaded stay,
+but to see more you run it again. Grid edits and file imports have their own transaction
+and wait until you end yours. Read-only connections have nothing to commit. An open transaction
+can block other users, so do not leave one waiting.
+
+![A new customer inside an open transaction, with Commit and Roll back](docs/assets/workspace-transaction.png)
 
 ### Follow a foreign key
 
@@ -514,6 +691,21 @@ unsaved SQL. CastorDB asks about those tabs before closing a workspace or the wi
 
 ![Store and warehouse connections with a stock query open in the warehouse workspace](docs/assets/workspace-connections.png)
 
+### Organize and share connections
+
+Write a name in **Folder** when you save a connection and it
+appears under that folder in the explorer. Click a folder to close or open it. Connections without
+a folder stay at the top.
+
+The arrows beside **Connections** import and export the saved ones as a `.toml` file. Use it to change
+computer or to give your team the same list.
+
+- **No passwords.** The file has the name, folder, server, port, database, user, SSH server, colors and
+  file paths, so share it only with people who can know them. Everyone types their own
+  passwords and confirms the SSH server's key again.
+- **Nothing is replaced.** Import adds the connections you do not have yet and leaves yours as they are.
+- **Check the paths.** Database files, certificates and private keys may be in another place on the other computer.
+
 ### ClickHouse
 
 Choose **ClickHouse** in the connection form or paste a
@@ -527,7 +719,7 @@ Some things differ from the other engines, because ClickHouse has no transaction
 several rows can share a primary key:
 
 - Table previews are read-only. To change data, write the SQL in the editor.
-- A CSV import into a new table removes the table again if a value does not fit. In an
+- A file import into a new table removes the table again if a value does not fit. In an
   existing table, rows are added in steps of about 16 MB and the earlier steps stay. The
   error says how many rows were added.
 - A script runs in one session, so `SET`, `USE` and temporary tables work for the rest of
@@ -583,9 +775,9 @@ paste its `http://127.0.0.1:8080` address, which turns SSL off.
 - The SQL is SQLite's. A script runs statement by statement in one session, so a `BEGIN` lasts
   until `COMMIT` or the end of the script. As in a local file, what ran before an error stays
   unless you opened a transaction.
-- Grid edits and CSV imports run in one transaction. The server ends a transaction that keeps
+- Grid edits and file imports run in one transaction. The server ends a transaction that keeps
   other writers waiting for a few seconds; CastorDB then reports it and nothing is saved.
-- The protocol cannot carry infinite numbers. They show as `±Infinity`, and a CSV import refuses
+- The protocol cannot carry infinite numbers. They show as `±Infinity`, and a file import refuses
   them.
 - `ATTACH`, `VACUUM` and some `PRAGMA` statements are refused by the server.
 - Read-only connections ask the server whether a statement writes before running it. Use a
@@ -650,7 +842,7 @@ live environment and access mode even while you edit the form.
 In read-only mode, run one `SELECT`, `WITH` or `VALUES` statement at a time.
 DuckDB, PostgreSQL, MySQL and ClickHouse also accept `SHOW` and `TABLE`. Browsing and exports stay available.
 DuckDB requires an existing file in read-only mode and disables external file access.
-CastorDB disables grid edits and CSV imports, opens SQLite files read-only with
+CastorDB disables grid edits and file imports, opens SQLite files read-only with
 [`query_only`](https://www.sqlite.org/pragma.html#pragma_query_only) enabled and
 runs PostgreSQL and MySQL queries in [read-only transactions](https://www.postgresql.org/docs/17/sql-set-transaction.html).
 SQL Server has no read-only session, so CastorDB asks the server to compile the
@@ -667,7 +859,7 @@ reuse its protections.
 
 ### Compare schemas
 
-Connect two workspaces and choose **Compare** in the top bar. Pick a **Baseline** and a **Target**. Green additions exist only in the target. Red
+Connect two workspaces and choose **Compare or copy** in the top bar. Pick a **Baseline** and a **Target**. Green additions exist only in the target. Red
 removals exist only in the baseline. Orange changes show both definitions.
 Use **Swap** to reverse the comparison and **Refresh** to read both schemas again.
 
@@ -686,6 +878,16 @@ primary key membership and visible foreign key column pairs. It skips data,
 views, indexes, defaults, constraint names and key order. A whole table added
 or removed counts once. When comparing engines, SQLite and DuckDB `main`, the MySQL or ClickHouse
 database and SQL Server `dbo` map to PostgreSQL `public` and types keep their native names.
+The schema of an Oracle user does too.
+
+**SQL to match baseline** writes a script that gives the target the tables, columns,
+types, primary keys and foreign keys of the baseline. It opens in a new tab of the target, so you can check it,
+and nothing changes until you run it. Between databases of the same engine, new tables also get
+their defaults, indexes, checks and triggers. Between different engines, types are converted and a wider type
+stays as it is. What would delete data, such as `DROP TABLE` and `DROP COLUMN`, is written as comments
+at the end, for you to decide. The script starts with a list of what it leaves to you. SQLite, for example,
+cannot change the type of a column. MySQL, Oracle and ClickHouse keep the changes made before an error, and the
+others undo them all.
 
 ![A read-only comparison of the live and preview schemas for a sample store](docs/assets/workspace-compare.png)
 
@@ -693,7 +895,7 @@ database and SQL Server `dbo` map to PostgreSQL `public` and types keep their na
 
 Find the rows that differ between two tables.
 
-Connect two workspaces, choose **Compare** and open **Rows**. Pick a table on each side;
+Connect two workspaces, choose **Compare or copy** and open **Rows**. Pick a table on each side;
 the one with the same name is chosen for you. Rows pair up by the primary key. Select
 other columns under **Match rows by** when there is none or the keys differ. They must
 identify a single row. **Compare rows** then counts the equal, added, removed and changed
@@ -710,7 +912,43 @@ and the counts include all. Up to ten million rows can be waiting for their part
 once. The two tables are read at the same time but not in one transaction, so rows
 that change meanwhile can appear as differences.
 
+**SQL to match baseline** writes the `DELETE`, `UPDATE` and `INSERT`
+statements that give the target the rows of the baseline. They open in a new tab of the target, so you can
+check them, and nothing changes until you run them. Choose **Added**, **Removed** or
+**Changed** first to write only that part, or **Swap** to go the other way. A script changes up to
+10,000 rows, in one transaction. Automatic columns are left to the server. ClickHouse
+targets only get the missing rows.
+
 ![Changed, removed and added products between the live and preview stores](docs/assets/workspace-compare-rows.png)
+
+### Copy tables
+
+Copy tables with their rows from one connection to another, for example from
+MySQL to PostgreSQL.
+
+Connect two workspaces, choose **Compare or copy** and open **Copy tables**. Pick the connection
+to copy **From** and the one to copy **To**, tick the tables and choose **Copy**. A table
+that is not there yet is created with its columns, primary key and foreign keys. A table that
+is already there, with the same column names, gets the rows added to the ones it has.
+
+Each column gets the closest type of the other engine, and the same type when both are the same
+engine. Types that the other engine does not have, such as arrays, become text. A value that
+does not fit is an error, never a rounded or shortened value. To choose the types
+yourself, create the table in the target first.
+
+Each table is copied whole or not at all, and one that fails does not stop the others. **Stop**
+keeps the tables that were already complete. ClickHouse has no transactions, so a table that
+was already there can keep some of the rows. The tables are read one after another, so do not
+change them meanwhile.
+
+Defaults, automatic numbers, checks, triggers and indexes other than the primary key are not
+copied, and foreign keys do nothing on delete. The view says which foreign keys stay behind, such as
+those that point to a table that is not copied. ClickHouse has no foreign keys, and
+a table copied from it gets no primary key, because its rows can repeat it. Oracle
+stores empty text as `NULL`. SQLite and libSQL keep dates as text, and only the first 15 digits
+of numbers with decimals are safe there, so longer ones are an error.
+
+![Choosing which tables of the live store to copy to the preview store](docs/assets/workspace-copy-tables.png)
 
 ### Schema diagram
 
@@ -740,6 +978,12 @@ search for `theme` in the command palette. The change applies at once and Castor
 **System** follows the operating system while the app is open. Charts and diagrams are exported with the colors you see.
 
 ![Query results in the light theme](docs/assets/workspace-light.png)
+
+## Zoom
+
+Press **Ctrl/Cmd and +** or **Ctrl/Cmd and -** to make everything in the window larger or
+smaller, from 80% to 200%, and **Ctrl/Cmd+0** to go back to 100%. The home page has the same
+buttons. CastorDB remembers the size. Large sizes need a large window: text can be cut off in a small one.
 
 ## Shortcuts
 
@@ -783,6 +1027,7 @@ On macOS, use **Cmd** in place of **Ctrl** and **Option** in place of **Alt**.
 | Action | Keys |
 | --- | --- |
 | Search commands, tabs and database objects | **Ctrl+Shift+P** |
+| Zoom in / out / back to 100% | **Ctrl and +** / **Ctrl and -** / **Ctrl+0** |
 | Open SQL snippets | **Ctrl+Shift+K** |
 | Find a table or view | **Ctrl+P** |
 | Open or close a query tab | **Ctrl+T** / **Ctrl+W** |
@@ -837,7 +1082,7 @@ instead of the release tag below.
 | Ubuntu / Debian | `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libdbus-1-dev` |
 
 ```sh
-git clone --branch v0.6.0 https://github.com/pcostabuxeda-crypto/castordb.git
+git clone --branch v0.7.0 https://github.com/pcostabuxeda-crypto/castordb.git
 cd castordb
 cargo run --release --locked -p castordb-ui
 ```
@@ -862,7 +1107,7 @@ See the [changelog](CHANGELOG.md) for release history. Everyone taking part foll
 [SECURITY.md](SECURITY.md), never in a public issue. [ACCESSIBILITY.md](ACCESSIBILITY.md) lists
 what works with assistive technology, known limitations and how to report a barrier.
 
-- [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON/Excel/Parquet/INSERT export and CSV import.
+- [castordb-core](crates/core) contains the SQL drivers, query engine, CSV/JSON/Excel/Parquet/INSERT export and file import.
 - [castordb-ui](crates/ui) provides the Iced desktop app and talks to the engine over channels.
 
 <details>
@@ -894,7 +1139,7 @@ crates/
       export.rs            streaming CSV, JSON, JSON Lines, Excel, Parquet and INSERT export
       diff.rs              rows that differ between two tables
       insert.rs            rows as INSERT statements for each engine
-      import.rs            CSV sniffing, preview and transactional import
+      import.rs            preview and transactional import of CSV, Excel, JSON and Parquet
       sample.rs            generated sample SQLite database
       activity.rs          queries running on the server
       structure.rs         keys, indexes, triggers and SQL definition of a table
@@ -902,7 +1147,7 @@ crates/
       params.rs            `:name` query parameters, quoted for each engine
       engine.rs            Request/Event channels used by front-ends
     tests/sqlite.rs        end-to-end tests (SQLite)
-    tests/import.rs        CSV import into SQLite: types, mapping, rollback
+    tests/import.rs        file import into SQLite: types, mapping, rollback
     tests/postgres.rs      end-to-end tests (PostgreSQL, opt-in)
     tests/mysql.rs         end-to-end tests (MySQL and MariaDB, opt-in)
     tests/sqlserver.rs     end-to-end tests (SQL Server, opt-in)
@@ -923,7 +1168,7 @@ crates/
       editor.rs            what to run: selection, statement at cursor or script
       highlighter.rs       SQL syntax highlighting
       grid.rs              virtualised result grid
-      import_wizard.rs     CSV import wizard: preview, types, mapping, progress
+      import_wizard.rs     file import wizard: preview, types, mapping, progress
 ```
 
 </details>

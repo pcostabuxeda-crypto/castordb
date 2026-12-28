@@ -161,14 +161,8 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
     let mut clauses = Vec::new();
     for (column, value) in columns.iter().zip(row) {
         let name = kind.quote(&column.name);
-        // These SQL Server types have no equality operator; the key still matches.
-        let incomparable = ["text", "ntext", "image", "xml", "geography", "geometry"];
-        if kind == DriverKind::SqlServer
-            && incomparable.contains(&column.data_type.to_ascii_lowercase().as_str())
-        {
-            continue;
-        }
-        if kind == DriverKind::Oracle && !oracle_comparable(&column.data_type) {
+        // The key still matches.
+        if !comparable(kind, &column.data_type) {
             continue;
         }
         if value.is_null() {
@@ -198,6 +192,16 @@ fn guard(kind: DriverKind, columns: &[ColumnInfo], row: &Row) -> Result<String, 
     Ok(clauses.join("\n  AND "))
 }
 
+/// Whether the engine has an equality operator for the type.
+pub(crate) fn comparable(kind: DriverKind, data_type: &str) -> bool {
+    let incomparable = ["text", "ntext", "image", "xml", "geography", "geometry"];
+    match kind {
+        DriverKind::SqlServer => !incomparable.contains(&data_type.to_ascii_lowercase().as_str()),
+        DriverKind::Oracle => oracle_comparable(data_type),
+        _ => true,
+    }
+}
+
 /// Oracle has no equality for large objects, documents and vectors, and reads
 /// text for a local time zone column without the zone that CastorDB shows.
 fn oracle_comparable(data_type: &str) -> bool {
@@ -214,15 +218,20 @@ fn oracle_comparable(data_type: &str) -> bool {
 fn oracle_text(text: &str) -> Result<String, &'static str> {
     // A character takes up to four bytes.
     const PIECE: usize = 1000;
+    // SQL*Plus ends a statement at a line that ends in `;`, even inside a string.
+    let literal = |text: &str| {
+        let text = literal(DriverKind::Oracle, text)?;
+        Ok(text.replace('\n', "' || CHR(10) ||\n'"))
+    };
     if text.len() <= 4 * PIECE {
-        return literal(DriverKind::Oracle, text);
+        return literal(text);
     }
     let chars: Vec<char> = text.chars().collect();
     let pieces = chars
         .chunks(PIECE)
         .map(|piece| {
             let piece: String = piece.iter().collect();
-            Ok(format!("TO_CLOB({})", literal(DriverKind::Oracle, &piece)?))
+            Ok(format!("TO_CLOB({})", literal(&piece)?))
         })
         .collect::<Result<Vec<_>, &str>>()?;
     Ok(pieces.join(" || "))

@@ -3,10 +3,12 @@
 
 mod activity;
 mod app;
+mod backup;
 mod chart;
 mod completion;
 mod connection_form;
 mod design;
+mod designer;
 mod diagram;
 mod editing;
 mod editor;
@@ -23,9 +25,12 @@ mod profiles;
 mod profiling;
 mod query_tab;
 mod rendering;
+mod routines;
 mod safety;
 mod sidebar;
 mod structure;
+mod test_data;
+mod value_search;
 mod welcome;
 
 use app::Desktop;
@@ -36,15 +41,21 @@ compile_error!("keep `+crt-static` from .cargo/config.toml when setting RUSTFLAG
 
 fn main() -> iced::Result {
     rendering::apply();
+    // Iced scales these sizes too. Only the contents zoom, so that the window fits the screen.
+    let size = |width: f32, height: f32| {
+        let zoom = f32::from(design::zoom()) / 100.0;
+        iced::Size::new(width / zoom, height / zoom)
+    };
     iced::application(Desktop::new, Desktop::update, Desktop::view)
         .title(Desktop::title)
         .subscription(Desktop::subscription)
         .theme(Desktop::theme)
         .style(Desktop::style)
+        .scale_factor(|_| f32::from(design::zoom()) / 100.0)
         .window(iced::window::Settings {
             exit_on_close_request: false,
-            size: iced::Size::new(1240.0, 780.0),
-            min_size: Some(iced::Size::new(820.0, 540.0)),
+            size: size(1240.0, 780.0),
+            min_size: Some(size(820.0, 540.0)),
             ..Default::default()
         })
         .antialiasing(true)

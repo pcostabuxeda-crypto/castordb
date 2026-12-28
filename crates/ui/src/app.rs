@@ -11,6 +11,7 @@ mod params;
 #[cfg(test)]
 mod screenshots;
 pub(crate) mod snippets;
+mod transaction;
 mod workspaces;
 pub use palette::shortcut as palette_shortcut;
 pub use workspaces::Desktop;
@@ -54,6 +55,7 @@ use crate::query_tab::{ExportChoice, QueryTab};
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
 use crate::structure;
+use crate::{backup, designer, routines, test_data, value_search};
 
 /// Rows per page requested from the engine (spec: blocks of 200–500 rows).
 const PAGE_SIZE: usize = 500;
@@ -67,6 +69,12 @@ pub enum Message {
     Diagram(diagram::Action),
     Structure(structure::Action),
     Activity(activity::Action),
+    Routines(routines::Action),
+    ValueSearch(value_search::Action),
+    Backup(backup::Action),
+    Designer(designer::Action),
+    TestData(test_data::Action),
+    Transaction(transaction::Action),
     Edit(editing::Action),
     CloseWindow(window::Id),
     EngineReady(EngineHandle),
@@ -118,6 +126,13 @@ pub enum Message {
     SaveProfile,
     /// Updated list, plus a warning if the password could not be stored.
     ProfilesSaved(Result<(Vec<Profile>, Option<String>), String>),
+    /// Opens or closes a folder of saved connections.
+    ToggleProfileFolder(String),
+    ImportProfiles,
+    /// The connections of the chosen file; `None` if the dialog was closed.
+    ProfilesPicked(Result<Option<Vec<Profile>>, String>),
+    ExportProfiles,
+    ProfilesExported(Result<Option<usize>, String>),
     DeleteProfile(String),
     ConfirmDeleteProfile(String),
     CancelDeleteProfile,
@@ -157,6 +172,7 @@ pub enum Message {
     Format(formatting::Action),
     /// Save the renderer for the next start.
     SetTheme(ui::Appearance),
+    Zoom(ui::Zoom),
     SetRenderer(Renderer),
     RendererSaved(Result<(), String>),
     Find(crate::find::Action),
@@ -170,6 +186,8 @@ pub enum Message {
     Filter(Action),
     GridScrolled(Viewport),
     LoadMore,
+    /// Shows another result of the script.
+    ShowResult(usize),
     GridSelect(Selection),
     Grid(crate::grid::GridAction),
     OpenInspector,
@@ -219,12 +237,24 @@ pub struct App {
     diagram: Option<Diagram>,
     structure: Option<structure::View>,
     activity: Option<activity::View>,
+    /// Functions and procedures, while their list is open in the explorer.
+    routines: Option<routines::List>,
+    value_search: value_search::View,
+    backup: backup::View,
+    designer: Option<designer::View>,
+    test_data: Option<test_data::View>,
+    /// What to say when the tables arrive after a change.
+    changed_table: Option<String>,
     files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
+    transaction: Option<transaction::Transaction>,
+    /// What to do once the open transaction ends, if it would close the connection.
+    leaving: Option<Box<Message>>,
     engine: Option<EngineHandle>,
     store: Option<ProfileStore>,
     profiles: Vec<Profile>,
+    closed_folders: std::collections::HashSet<String>,
     pending_delete: Option<String>,
     history: History,
     history_open: bool,
@@ -377,9 +407,17 @@ impl App {
             diagram: None,
             structure: None,
             activity: None,
+            routines: None,
+            value_search: Default::default(),
+            backup: Default::default(),
+            designer: None,
+            test_data: None,
+            changed_table: None,
             files: Default::default(),
             editing: None,
             pending_edit: None,
+            transaction: None,
+            leaving: None,
             safety: Default::default(),
             pending_run: None,
             prompt: None,
@@ -387,6 +425,7 @@ impl App {
             engine: None,
             store,
             profiles: Vec::new(),
+            closed_folders: Default::default(),
             pending_delete: None,
             history,
             history_open: false,
@@ -423,13 +462,13 @@ impl App {
         }
     }
 
-    fn save_look(&self) -> Task<Message> {
+    pub(crate) fn save_look(&self) -> Task<Message> {
         let Some(store) = rendering::Store::default_location() else {
             return Task::none();
         };
-        let (renderer, appearance) = (self.renderer, ui::appearance());
+        let (renderer, appearance, zoom) = (self.renderer, ui::appearance(), ui::zoom());
         Task::perform(
-            run_io(move || store.save(renderer, appearance)),
+            run_io(move || store.save(renderer, appearance, zoom)),
             Message::RendererSaved,
         )
     }
@@ -628,6 +667,48 @@ impl App {
                 _ => return Task::none(),
             }
         }
+        if let Some(designer) = &self.designer {
+            match message {
+                Message::Designer(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                Message::Cancel if designer.touched => return Task::none(),
+                Message::Cancel => return self.designer_action(designer::Action::Close),
+                Message::CloseWindow(id) if !designer.running() => {
+                    self.designer = None;
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                _ => return Task::none(),
+            }
+        }
+        if let Some(filling) = &self.test_data {
+            match message {
+                Message::TestData(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                Message::Cancel if filling.touched => return Task::none(),
+                Message::Cancel => return self.test_data_action(test_data::Action::Close),
+                Message::CloseWindow(id) if !filling.running() => {
+                    self.test_data = None;
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                _ => return Task::none(),
+            }
+        }
         if self.diagram.is_some() || self.structure.is_some() || self.activity.is_some() {
             match message {
                 Message::Cancel
@@ -647,6 +728,8 @@ impl App {
                 }
                 Message::Diagram(_)
                 | Message::Structure(_)
+                | Message::Designer(_)
+                | Message::TestData(_)
                 | Message::Activity(_)
                 | Message::ChartSaved(_)
                 | Message::Engine(_)
@@ -657,6 +740,47 @@ impl App {
                 | Message::ProfilesLoaded(_)
                 | Message::RendererSaved(_)
                 | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                _ => return Task::none(),
+            }
+        }
+        if self.value_search.open {
+            match message {
+                Message::ValueSearch(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                Message::Cancel => return self.value_search_action(value_search::Action::Close),
+                Message::CloseWindow(id) => {
+                    self.value_search.stop();
+                    self.value_search.open = false;
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
+                _ => return Task::none(),
+            }
+        }
+        if self.backup.open {
+            match message {
+                Message::Backup(_)
+                | Message::Engine(_)
+                | Message::ChartSaved(_)
+                | Message::FileSaved { .. }
+                | Message::HistoryLoaded(_)
+                | Message::HistorySaved(_)
+                | Message::ProfilesSaved(_)
+                | Message::ProfilesLoaded(_)
+                | Message::RendererSaved(_)
+                | Message::Format(formatting::Action::Loaded(_) | formatting::Action::Saved(_)) => {}
+                Message::Cancel => return self.backup_action(backup::Action::Close),
+                Message::CloseWindow(id) => {
+                    self.backup.open = false;
+                    return self.request_close_all(CloseTarget::Window(id));
+                }
                 _ => return Task::none(),
             }
         }
@@ -704,7 +828,15 @@ impl App {
         ) {
             self.tab_mut().completion = None;
         }
+        if self.leaves_transaction(&message) {
+            self.leaving = Some(Box::new(message));
+            return Task::none();
+        }
         match message {
+            Message::Transaction(action) => {
+                self.transaction_action(action);
+                Task::none()
+            }
             Message::DataFiles(action) => self.file_action(action),
             Message::Snippets(action) => self.snippet_action(action),
             Message::Palette(action) => self.palette_action(action),
@@ -723,6 +855,14 @@ impl App {
                 }
                 Task::none()
             }
+            Message::ValueSearch(action) => self.value_search_action(action),
+            Message::Backup(action) => self.backup_action(action),
+            Message::Designer(action) => self.designer_action(action),
+            Message::TestData(action) => self.test_data_action(action),
+            Message::Routines(action) => {
+                self.routines_action(action);
+                Task::none()
+            }
             Message::Activity(action) => {
                 self.activity_action(action);
                 Task::none()
@@ -731,7 +871,7 @@ impl App {
                 if matches!(self.connection, ConnectionState::Connected { .. }) && self.import.is_none() {
                     let id = self.next_query_id;
                     self.next_query_id += 1;
-                    let view = structure::View::loading(id, &table);
+                    let view = structure::View::loading(id, table.clone(), self.is_table(&table));
                     if self.send(Request::LoadStructure { id, table }) {
                         self.pending_edit = None;
                         self.structure = Some(view);
@@ -752,6 +892,7 @@ impl App {
                 self.notice = Some("Read-only connection. Editing is disabled.".into());
                 Task::none()
             }
+            Message::Edit(editing::Action::Start) if self.blocked_by_transaction() => Task::none(),
             Message::Edit(editing::Action::Start) => {
                 if let (Some(id), Some(table)) = (self.tab().query, self.tab().preview_of.clone()) {
                     if self.send(Request::LoadColumns(table)) {
@@ -794,7 +935,7 @@ impl App {
                 }
             }
             Message::FileDropped(path) if is_sql_file(&path) => self.open_sql_file(path),
-            Message::FileDropped(path) if import_wizard::is_csv_file(&path) => {
+            Message::FileDropped(path) if import_wizard::is_import_file(&path) => {
                 self.import_action(ImportAction::FilePicked(Some(path)))
             }
             Message::FileDropped(path) if data_reader(&path).is_some() => self.open_data_file(path),
@@ -805,7 +946,7 @@ impl App {
                 Task::none()
             }
             // Commands invoked through the palette return to Desktop.
-            Message::SetSession(_) => Task::done(message),
+            Message::SetSession(_) | Message::Zoom(_) => Task::done(message),
             Message::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
                 Task::none()
@@ -831,7 +972,7 @@ impl App {
             }
             Message::RendererSaved(Ok(())) => Task::none(),
             Message::RendererSaved(Err(error)) => {
-                self.notice = Some(format!("Theme and renderer not saved: {error}"));
+                self.notice = Some(format!("Theme, zoom and renderer not saved: {error}"));
                 Task::none()
             }
             Message::ChartSaved(result) => {
@@ -1101,6 +1242,59 @@ impl App {
                 self.notice = Some(format!("Could not save connections: {error}"));
                 Task::none()
             }
+            Message::ToggleProfileFolder(folder) => {
+                if !self.closed_folders.remove(&folder) {
+                    self.closed_folders.insert(folder);
+                }
+                Task::none()
+            }
+            Message::ImportProfiles => Task::perform(
+                async {
+                    let Some(file) = profile_dialog().pick_file().await else {
+                        return Ok(None);
+                    };
+                    let store = ProfileStore::at(file.path().to_owned());
+                    profiles::run_blocking(move || store.load().map(Some)).await
+                },
+                Message::ProfilesPicked,
+            ),
+            Message::ProfilesPicked(Ok(None)) | Message::ProfilesExported(Ok(None)) => Task::none(),
+            Message::ProfilesPicked(Ok(Some(imported))) => self.merge_profiles(&imported),
+            Message::ProfilesPicked(Err(error)) => {
+                self.notice = Some(format!("Could not import connections: {error}"));
+                Task::none()
+            }
+            Message::ExportProfiles => {
+                let profiles = self.profiles.clone();
+                let own = self.store.as_ref().map(|store| store.path().to_owned());
+                Task::perform(
+                    async move {
+                        let dialog = profile_dialog().set_file_name("castordb-connections.toml");
+                        let Some(file) = dialog.save_file().await else {
+                            return Ok(None);
+                        };
+                        let path = file.path().to_owned();
+                        if Some(&path) == own.as_ref() {
+                            return Err(
+                                "CastorDB keeps your connections in that file. Choose another name.".into(),
+                            );
+                        }
+                        let count = profiles.len();
+                        profiles::run_blocking(move || profiles::export(path, &profiles))
+                            .await
+                            .map(|()| Some(count))
+                    },
+                    Message::ProfilesExported,
+                )
+            }
+            Message::ProfilesExported(Ok(Some(count))) => {
+                self.notice = Some(format!("Exported {count} connections, without passwords"));
+                Task::none()
+            }
+            Message::ProfilesExported(Err(error)) => {
+                self.notice = Some(format!("Could not export connections: {error}"));
+                Task::none()
+            }
             Message::DeleteProfile(id) => {
                 self.pending_delete = Some(id);
                 Task::none()
@@ -1284,6 +1478,11 @@ impl App {
                 }
                 task
             }
+            Message::ShowResult(index) => {
+                let tab = self.tab_mut();
+                tab.show_result(index);
+                tab.grid.restore_scroll()
+            }
             Message::LoadMore => {
                 if self.tab_mut().grid.begin_fetch() {
                     self.fetch_more();
@@ -1385,14 +1584,20 @@ impl App {
 
     fn import_action(&mut self, action: ImportAction) -> Task<Message> {
         if self.safety.read_only && self.import.is_none() {
-            self.notice = Some("Read-only connection. CSV import is disabled.".into());
+            self.notice = Some("Read-only connection. Importing is disabled.".into());
+            return Task::none();
+        }
+        if matches!(action, ImportAction::Open | ImportAction::FilePicked(Some(_)))
+            && self.import.is_none()
+            && self.blocked_by_transaction()
+        {
             return Task::none();
         }
         let effect = match (&mut self.import, action) {
             (Some(wizard), action) => wizard.update(action),
             (None, action @ (ImportAction::Open | ImportAction::FilePicked(Some(_)))) => {
                 if !matches!(self.connection, ConnectionState::Connected { .. }) {
-                    self.notice = Some(String::from("Connect to a database to import a CSV file"));
+                    self.notice = Some(String::from("Connect to a database to import a file"));
                     return Task::none();
                 }
                 match action {
@@ -1415,7 +1620,7 @@ impl App {
         match effect {
             ImportEffect::None => {}
             ImportEffect::PickFile => {
-                return Task::perform(import_wizard::pick_csv_file(), |path| {
+                return Task::perform(import_wizard::pick_import_file(), |path| {
                     Message::Import(ImportAction::FilePicked(path))
                 })
             }
@@ -1571,6 +1776,22 @@ impl App {
         Task::none()
     }
 
+    fn routines_action(&mut self, action: routines::Action) {
+        match action {
+            routines::Action::Toggle if self.routines.is_some() => self.routines = None,
+            routines::Action::Toggle => {
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                if self.send(Request::ListRoutines { id }) {
+                    self.routines = Some(routines::List { id, result: None });
+                }
+            }
+            routines::Action::Open(routine) => {
+                self.send(Request::LoadRoutine(routine));
+            }
+        }
+    }
+
     fn activity_action(&mut self, action: activity::Action) {
         let ConnectionState::Connected { kind, .. } = self.connection else {
             return;
@@ -1605,6 +1826,223 @@ impl App {
         }
     }
 
+    fn engine_and_kind(&self) -> Option<(EngineHandle, castordb_core::DriverKind)> {
+        match (&self.engine, &self.connection) {
+            (Some(engine), ConnectionState::Connected { kind, .. }) => Some((engine.clone(), *kind)),
+            _ => None,
+        }
+    }
+
+    fn value_search_action(&mut self, action: value_search::Action) -> Task<Message> {
+        use value_search::Action;
+        let Some((engine, kind)) = self.engine_and_kind() else {
+            return Task::none();
+        };
+        match action {
+            Action::Open => {
+                if self.import.is_some() || self.blocked_by_transaction() {
+                    return Task::none();
+                }
+                self.pending_edit = None;
+                self.value_search.open = true;
+                iced::widget::operation::focus(value_search::INPUT)
+            }
+            Action::Close => {
+                self.value_search.stop();
+                self.value_search.open = false;
+                self.tab().grid.restore_scroll()
+            }
+            Action::Edit(text) => {
+                self.value_search.edit(text);
+                Task::none()
+            }
+            Action::Start => {
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                if self.value_search.text().is_some() && self.send(Request::LoadSchema { id }) {
+                    self.value_search.start(id);
+                }
+                Task::none()
+            }
+            Action::Stop => {
+                self.value_search.stop();
+                Task::none()
+            }
+            Action::Counted(id, table, counts) => self.value_search.counted(id, table, counts, engine, kind),
+            Action::Show(table, column) => {
+                let Some(found) = self.value_search.target(table, column) else {
+                    return Task::none();
+                };
+                self.value_search.open = false;
+                let view = Browse {
+                    column: Some(found.column),
+                    value: found.text,
+                    ..Browse::default()
+                };
+                self.home = false;
+                self.open_filtered(found.table, found.columns, view)
+            }
+        }
+    }
+
+    fn is_table(&self, table: &TableRef) -> bool {
+        let mut nodes = self.tables.iter();
+        nodes.any(|node| node.info.table == *table && node.info.kind == castordb_core::TableKind::Table)
+    }
+
+    fn designer_action(&mut self, action: designer::Action) -> Task<Message> {
+        use designer::Action;
+        let Some((engine, kind)) = self.engine_and_kind() else {
+            return Task::none();
+        };
+        match action {
+            Action::Create | Action::Modify(..) => {
+                if self.safety.read_only || self.import.is_some() || self.blocked_by_transaction() {
+                    return Task::none();
+                }
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                let tables = self.tables.iter().map(|node| node.info.table.clone());
+                let view = match action {
+                    Action::Modify(table, structure) => designer::View::modify(id, kind, table, structure),
+                    _ => designer::View::create(id, kind, tables),
+                };
+                if self.send(Request::LoadSchema { id }) {
+                    self.pending_edit = None;
+                    self.structure = None;
+                    self.designer = Some(view);
+                }
+                iced::widget::operation::focus(designer::NAME)
+            }
+            Action::Close => {
+                if self.designer.as_ref().is_some_and(designer::View::running) {
+                    return Task::none();
+                }
+                self.designer = None;
+                self.tab().grid.restore_scroll()
+            }
+            Action::Done(Ok(())) => {
+                if let Some(design) = self.designer.take().as_ref().and_then(designer::View::design) {
+                    let done = if design.table().is_none() {
+                        "Created"
+                    } else {
+                        "Changed"
+                    };
+                    self.changed_table = Some(format!("{done} {}", design.name.trim()));
+                }
+                self.send(Request::RefreshTables);
+                self.tab().grid.restore_scroll()
+            }
+            action => {
+                // Some engines keep part of a script that failed.
+                if matches!(action, Action::Done(Err(_)) | Action::Stop) {
+                    self.send(Request::RefreshTables);
+                }
+                self.designer
+                    .as_mut()
+                    .map_or_else(Task::none, |view| view.update(action, Some(engine)))
+            }
+        }
+    }
+
+    fn test_data_action(&mut self, action: test_data::Action) -> Task<Message> {
+        use test_data::Action;
+        match action {
+            Action::Open(table, structure) => {
+                let Some((_, kind)) = self.engine_and_kind() else {
+                    return Task::none();
+                };
+                if self.safety.read_only || self.import.is_some() || self.blocked_by_transaction() {
+                    return Task::none();
+                }
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                if self.send(Request::LoadSchema { id }) {
+                    self.pending_edit = None;
+                    self.structure = None;
+                    self.test_data = Some(test_data::View::new(id, kind, table, structure));
+                }
+                return iced::widget::operation::focus(test_data::ROWS);
+            }
+            Action::Close => {
+                let Some(view) = self.test_data.take_if(|view| !view.running()) else {
+                    return Task::none();
+                };
+                if view.added && self.tab().preview_of.as_ref() == Some(&view.table) {
+                    return self.refresh_preview();
+                }
+                return self.tab().grid.restore_scroll();
+            }
+            Action::Run => {
+                let id = self.next_query_id;
+                let Some((plan, rows)) = self.test_data.as_ref().and_then(test_data::View::request) else {
+                    return Task::none();
+                };
+                self.next_query_id += 1;
+                if self.send(Request::Fill { id, plan, rows }) {
+                    if let Some(view) = &mut self.test_data {
+                        view.id = id;
+                        view.update(castordb_core::fake::Status::Running(0));
+                    }
+                }
+            }
+            Action::Stop => {
+                if let Some(view) = &self.test_data {
+                    self.send(Request::Cancel { id: view.id });
+                }
+            }
+            action => {
+                if let Some(view) = &mut self.test_data {
+                    view.edit(action);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn backup_action(&mut self, action: backup::Action) -> Task<Message> {
+        use backup::Action;
+        let ConnectionState::Connected { label, .. } = &self.connection else {
+            return Task::none();
+        };
+        match action {
+            Action::Open => {
+                if self.import.is_none() && !self.blocked_by_transaction() {
+                    self.pending_edit = None;
+                    self.backup.show(self.tables.iter().map(|node| &node.info));
+                }
+            }
+            Action::Close => {
+                self.backup.open = false;
+                return self.tab().grid.restore_scroll();
+            }
+            Action::Mark(table, marked) => self.backup.mark(Some(table), marked),
+            Action::MarkAll(marked) => self.backup.mark(None, marked),
+            Action::Save => {
+                let name = label.rsplit(['/', '\\']).next().unwrap_or_default();
+                let name = name.trim_end_matches(".db").replace([':', '?', '*'], "");
+                return Task::perform(pick_sql_save_path(format!("{name}-backup.sql")), |path| {
+                    Message::Backup(Action::Picked(path))
+                });
+            }
+            Action::Picked(Some(path)) if self.backup.running().is_none() => {
+                let id = self.next_query_id;
+                self.next_query_id += 1;
+                let tables = self.backup.marked();
+                if self.send(Request::Backup { id, path, tables }) {
+                    self.backup.start(id);
+                }
+            }
+            Action::Picked(_) => {}
+            Action::Stop => {
+                if let Some(id) = self.backup.running() {
+                    self.send(Request::Cancel { id });
+                }
+            }
+        }
+        Task::none()
+    }
+
     fn on_engine_event(&mut self, event: Event) -> Task<Message> {
         if matches!(
             event,
@@ -1614,6 +2052,12 @@ impl App {
             self.diagram = None;
             self.structure = None;
             self.activity = None;
+            self.value_search = Default::default();
+            self.backup = Default::default();
+            self.designer = None;
+            self.test_data = None;
+            self.transaction = None;
+            self.leaving = None;
             self.keys = Keys::default();
             for tab in &mut self.tabs {
                 tab.plan = None;
@@ -1631,6 +2075,20 @@ impl App {
                 }
             }
             Event::SchemaLoaded { id, result } => {
+                if let Some((engine, kind)) = self.engine_and_kind() {
+                    let task = self.value_search.loaded(id, result.clone(), engine, kind);
+                    if self.value_search.waits_for(id) {
+                        return task;
+                    }
+                }
+                if let Some(view) = self.designer.as_mut().filter(|view| view.id == id) {
+                    view.loaded(result);
+                    return Task::none();
+                }
+                if let Some(view) = self.test_data.as_mut().filter(|view| view.id == id) {
+                    view.loaded(result);
+                    return Task::none();
+                }
                 let requested = matches!(self.keys, Keys::Loading(request) if request == id);
                 if requested || self.diagram.as_ref().is_some_and(|d| d.id == id) {
                     match &result {
@@ -1659,6 +2117,23 @@ impl App {
                     self.activity_action(activity::Action::Refresh);
                 }
             }
+            Event::RoutinesListed { id, result } => {
+                if let Some(list) = self.routines.as_mut().filter(|list| list.id == id) {
+                    list.result = Some(result);
+                }
+            }
+            Event::RoutineLoaded { name, result } => match result {
+                Ok(code) => {
+                    let mut tab = QueryTab::new(self.next_tab_number);
+                    self.next_tab_number += 1;
+                    tab.title = name;
+                    tab.editor = text_editor::Content::with_text(&code);
+                    tab.saved_text = tab.editor.text();
+                    self.tabs.push(tab);
+                    return self.select_tab(self.tabs.len() - 1);
+                }
+                Err(error) => self.notice = Some(format!("Could not open {name}. {error}")),
+            },
             Event::StructureLoaded { id, result } => {
                 if let Some(view) = self.structure.as_mut().filter(|view| view.id == id) {
                     view.loaded(result);
@@ -1693,6 +2168,7 @@ impl App {
                 // Give the schema tree the room once connected.
                 self.form_open = false;
                 self.tables = tables.into_iter().map(TableNode::new).collect();
+                self.routines = None;
             }
             Event::ConnectFailed(error) => {
                 self.connection = ConnectionState::Disconnected;
@@ -1721,13 +2197,19 @@ impl App {
                 self.close_idle_import();
                 self.connection = ConnectionState::Disconnected;
                 self.tables.clear();
+                self.routines = None;
                 self.notice = Some(String::from("Disconnected"));
             }
             Event::Tables(tables) => {
                 // Columns may have changed too, so nodes start collapsed again.
-                self.notice = Some(format!("{} objects", tables.len()));
+                // The list was asked for after changing a table: say that instead.
+                let changed = self.changed_table.take();
+                self.notice = Some(changed.unwrap_or_else(|| format!("{} objects", tables.len())));
                 self.tables = tables.into_iter().map(TableNode::new).collect();
                 self.keys = Keys::default();
+                if self.routines.take().is_some() {
+                    self.routines_action(routines::Action::Toggle);
+                }
                 if self.tabs.iter().any(|tab| tab.preview_of.is_some()) {
                     self.load_keys();
                 }
@@ -1785,6 +2267,19 @@ impl App {
                     tab.on_cancelled();
                 }
             }
+            Event::Transaction(status) => return self.on_transaction(status),
+            Event::Backup { id, status } => {
+                if let Some(notice) = self.backup.update(id, status) {
+                    self.notice = Some(notice);
+                }
+            }
+            Event::Fill { id, status } => {
+                if let Some(view) = self.test_data.as_mut().filter(|view| view.id == id) {
+                    view.update(status);
+                }
+            }
+            // `Desktop` shows it.
+            Event::Copy { .. } => {}
             Event::ExportProgress { id, rows_written } => {
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.exporting = Some(rows_written);
@@ -1797,13 +2292,18 @@ impl App {
                 cursor_drained,
                 cells_truncated,
             } => {
+                let mut cut = false;
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.exporting = None;
+                    cut = tab.export_cut;
                     if cursor_drained {
-                        tab.grid.mark_complete();
+                        tab.close_results();
                     }
                 }
                 let mut notice = format!("Exported {rows_written} rows to {}", path.display());
+                if cut {
+                    notice.push_str(". The result has more: run its statement alone to export them all");
+                }
                 if cells_truncated > 0 {
                     notice.push_str(&format!(
                         " ({cells_truncated} cells cut to Excel's 32,767-character limit)"
@@ -1867,6 +2367,10 @@ impl App {
                 kind: castordb_core::DriverKind::DuckDb,
                 ..
             } if !self.safety.read_only => Task::none(),
+            // Other engines cannot query the file, but can take its rows.
+            ConnectionState::Connected { ref kind, .. } if *kind != castordb_core::DriverKind::DuckDb => {
+                return self.import_action(ImportAction::FilePicked(Some(path.into())));
+            }
             _ => {
                 self.notice = Some("Open a writable DuckDB workspace to query local files.".into());
                 return Task::none();
@@ -1938,14 +2442,19 @@ impl App {
 
     /// Opens the table a foreign key points to in a new tab, showing only that row.
     fn open_reference(&mut self, reference: Reference) -> Task<Message> {
-        let ConnectionState::Connected { kind, .. } = self.connection else {
-            return Task::none();
-        };
         let view = Browse {
             key: reference.key,
             ..Browse::default()
         };
-        let sql = match view.sql(&reference.table, kind, &[]) {
+        self.open_filtered(reference.table, Vec::new(), view)
+    }
+
+    /// Opens a table in a new tab with a filter.
+    fn open_filtered(&mut self, table: TableRef, columns: Vec<ColumnMeta>, view: Browse) -> Task<Message> {
+        let ConnectionState::Connected { kind, .. } = self.connection else {
+            return Task::none();
+        };
+        let sql = match view.sql(&table, kind, &columns) {
             Ok(sql) => sql,
             Err(error) => {
                 self.notice = Some(error.into());
@@ -1958,9 +2467,9 @@ impl App {
             open: true,
             draft: view.clone(),
             active: view,
-            ..Filters::default()
+            columns: columns.into(),
         };
-        self.show_preview(self.tabs.len() - 1, reference.table, sql, filters)
+        self.show_preview(self.tabs.len() - 1, table, sql, filters)
     }
 
     fn show_preview(
@@ -2041,6 +2550,19 @@ impl App {
         self.tabs[target].load_file(path, contents);
         Task::batch([
             self.select_tab(target),
+            iced::widget::operation::focus("sql-editor"),
+        ])
+    }
+
+    /// Opens SQL that the app wrote in a new tab, for the user to check and run.
+    fn open_script(&mut self, title: String, sql: &str) -> Task<Message> {
+        let mut tab = QueryTab::new(self.next_tab_number);
+        self.next_tab_number += 1;
+        tab.title = title;
+        tab.editor = text_editor::Content::with_text(sql);
+        self.tabs.push(tab);
+        Task::batch([
+            self.select_tab(self.tabs.len() - 1),
             iced::widget::operation::focus("sql-editor"),
         ])
     }
@@ -2250,6 +2772,28 @@ impl App {
                     .err()
                     .map(|error| format!("Saved, but the password was not stored: {error}"));
                 Ok((updated, warning))
+            }),
+            Message::ProfilesSaved,
+        )
+    }
+
+    /// Saves the connections of a shared file that are not here yet.
+    fn merge_profiles(&mut self, imported: &[Profile]) -> Task<Message> {
+        let Some(store) = self.store.clone() else {
+            self.notice = Some(String::from("Saved connections are unavailable on this system"));
+            return Task::none();
+        };
+        let mut updated = self.profiles.clone();
+        let added = profiles::merge(&mut updated, imported);
+        if added == 0 {
+            self.notice = Some(String::from("The file has no new connections"));
+            return Task::none();
+        }
+        let notice = format!("Imported {added} connections. Type their passwords when you connect");
+        Task::perform(
+            profiles::run_blocking(move || {
+                store.save(&updated)?;
+                Ok((updated, Some(notice)))
             }),
             Message::ProfilesSaved,
         )
@@ -2704,6 +3248,10 @@ impl App {
     /// Adds a history entry when a query run from the editor reports back.
     fn record_history(&mut self, event: &Event) -> bool {
         match event {
+            Event::Page { id, page } if page.complete && !page.done => {
+                self.history.add_rows(*id, page.rows.len());
+                false
+            }
             Event::Page { id, page } => self.history.finish(
                 *id,
                 Outcome::Page {
@@ -2926,6 +3474,8 @@ impl App {
         };
         let request = Request::Export {
             id,
+            // The rows that are left can only be the ones of this result.
+            rest: tab.grid.has_more(),
             path,
             output,
             columns: Arc::clone(tab.grid.columns()),
@@ -2934,6 +3484,7 @@ impl App {
         if self.send(request) {
             if let Some(tab) = self.tab_of_query(id) {
                 tab.exporting = Some(0);
+                tab.export_cut = tab.cut;
             }
             self.notice = Some(String::from("Exporting…"));
         }
@@ -2970,14 +3521,26 @@ impl App {
         if self.files.open {
             return self.files.view();
         }
+        if let Some(designer) = &self.designer {
+            return designer.view();
+        }
+        if let Some(filling) = &self.test_data {
+            return filling.view();
+        }
         if let Some(diagram) = &self.diagram {
             return diagram.view();
         }
         if let Some(structure) = &self.structure {
-            return structure.view();
+            return structure.view(!self.safety.read_only);
         }
         if let Some(activity) = &self.activity {
             return activity.view();
+        }
+        if self.value_search.open {
+            return self.value_search.view();
+        }
+        if self.backup.open {
+            return self.backup.view();
         }
         if let Some(editing) = &self.editing {
             return editing.view(&self.tab().grid);
@@ -3006,19 +3569,23 @@ impl App {
                 self.format_options_open.then_some(self.format_options),
             )
         };
-        let workspace = column![self.tab_bar(), ui::divider(), content]
+        let bar = self.transaction_bar();
+        let line = bar.is_some().then(ui::divider);
+        let workspace = column![self.tab_bar(), ui::divider(), bar, line, content]
             .width(Fill)
             .height(Fill);
         let body = if self.sidebar_open {
             let sidebar = SidebarView {
                 safety: &self.safety,
                 profiles: &self.profiles,
+                closed_folders: &self.closed_folders,
                 pending_delete: self.pending_delete.as_deref(),
                 form: &self.form,
                 form_open: self.form_open,
                 state: &self.connection,
                 tables: &self.tables,
                 filter: &self.filter,
+                routines: self.routines.as_ref(),
                 preview: self.tab().preview_of.as_ref().filter(|_| !self.home),
                 history: &self.history,
                 history_open: self.history_open,
@@ -3229,9 +3796,14 @@ impl App {
             home,
             strip,
             palette::launcher(),
+            self.can_begin().then(|| ui::tool(
+                Icon::Commit,
+                "Begin transaction",
+                Message::Transaction(transaction::Action::Begin)
+            )),
             (!self.safety.read_only).then(|| ui::tool(
                 Icon::Upload,
-                "Import CSV",
+                "Import file",
                 Message::Import(ImportAction::Open)
             )),
             ui::tool(Icon::Plus, "New query tab", Message::NewTab),
@@ -3288,7 +3860,7 @@ pub fn run_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<RunScop
 }
 
 /// Ctrl/Cmd+O opens a `.sql` file, Ctrl/Cmd+S saves it and
-/// Ctrl/Cmd+Shift+S saves it under a new name.
+/// Ctrl/Cmd+Shift+S saves it under a new name. Ctrl/Cmd with +, - or 0 zooms.
 pub fn file_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<Message> {
     let Key::Character(character) = key.as_ref() else {
         return None;
@@ -3302,6 +3874,10 @@ pub fn file_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<Messag
         "o" if !modifiers.shift() => Some(Message::OpenSqlFile),
         "s" if modifiers.shift() => Some(Message::SaveFileAs),
         "s" => Some(Message::SaveFile),
+        // On some layouts + is Shift and =. AltGr arrives as Ctrl+Alt and types a character.
+        "+" | "=" if !modifiers.alt() => Some(Message::Zoom(ui::Zoom::In)),
+        "-" | "_" if !modifiers.alt() => Some(Message::Zoom(ui::Zoom::Out)),
+        "0" if !modifiers.alt() => Some(Message::Zoom(ui::Zoom::Reset)),
         _ => None,
     }
 }
@@ -3309,6 +3885,10 @@ pub fn file_shortcut(key: &Key, modifiers: keyboard::Modifiers) -> Option<Messag
 fn is_sql_file(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
+}
+
+fn profile_dialog() -> rfd::AsyncFileDialog {
+    rfd::AsyncFileDialog::new().add_filter("CastorDB connections", &["toml"])
 }
 
 /// Runs file I/O on tokio's blocking pool; errors become display strings
@@ -3532,6 +4112,47 @@ mod tests {
 
     fn titles(app: &App) -> Vec<&str> {
         app.tabs.iter().map(|tab| tab.title.as_str()).collect()
+    }
+
+    #[test]
+    fn code_opens_in_its_own_tab_and_a_late_list_is_ignored() {
+        let (mut app, _) = App::with_startup(None);
+        let connected = || {
+            Message::Engine(Event::Connected {
+                kind: castordb_core::DriverKind::Postgres,
+                label: "sample".into(),
+                tables: Vec::new(),
+            })
+        };
+        let _ = app.update(connected());
+        let id = 7;
+        app.routines = Some(routines::List { id, result: None });
+        let listed = |id, error: &str| {
+            Message::Engine(Event::RoutinesListed {
+                id,
+                result: Err(error.into()),
+            })
+        };
+        let _ = app.update(listed(id + 1, "late"));
+        assert!(app.routines.as_ref().is_some_and(|list| list.result.is_none()));
+        let _ = app.update(listed(id, "now"));
+        assert!(app.routines.as_ref().is_some_and(|list| list.result.is_some()));
+
+        let loaded = |result| {
+            Message::Engine(Event::RoutineLoaded {
+                name: "tidy".into(),
+                result,
+            })
+        };
+        let _ = app.update(loaded(Err("no permission".into())));
+        assert_eq!(app.tabs.len(), 1);
+        let _ = app.update(loaded(Ok("CREATE PROCEDURE tidy".into())));
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tab().title, "tidy");
+        assert!(!app.tab().dirty);
+
+        let _ = app.update(connected());
+        assert!(app.routines.is_none());
     }
 
     #[test]
@@ -3815,6 +4436,7 @@ mod tests {
             rows: vec![vec![castordb_core::Value::Int(7)]],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         let _ = app.update(Message::Chart(crate::chart::Action::Open));
         assert!(app.tab().chart.is_some());
@@ -3850,6 +4472,7 @@ mod tests {
             ],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         app.tab_mut().filters.columns = app.tab().grid.columns().clone();
         // A press and release on the same header sorts by it.
@@ -3934,6 +4557,7 @@ mod tests {
             ],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         }));
         app.keys = Keys::Loading(8);
         assert!(menu_references(&mut app, 0, 1).is_empty());
@@ -4059,6 +4683,7 @@ mod tests {
             rows: vec![vec![Value::Int(1)]],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         });
         grid.select(Selection::Row(0));
         let _ = app.update(copy.clone());
@@ -4118,6 +4743,7 @@ mod tests {
             rows: vec![],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         }));
         let mut columns = [ColumnInfo {
             name: "id".into(),
@@ -4222,6 +4848,7 @@ mod tests {
             rows: vec![vec![Value::Int(1)], vec![Value::Int(2)]],
             done: true,
             rows_affected: None,
+            ..castordb_core::Page::default()
         }));
         let edit = text_editor::Edit::Paste(Arc::new("DELETE FROM items RETURNING id".into()));
         let _ = app.update(Message::EditorAction(text_editor::Action::Edit(edit)));
@@ -4650,6 +5277,19 @@ mod startup_tests {
             Some(Message::SaveFileAs)
         ));
         assert!(file_shortcut(&key("s"), Modifiers::empty()).is_none());
+        for (typed, change) in [
+            ("+", ui::Zoom::In),
+            ("=", ui::Zoom::In),
+            ("-", ui::Zoom::Out),
+            ("0", ui::Zoom::Reset),
+        ] {
+            assert!(matches!(
+                file_shortcut(&key(typed), Modifiers::COMMAND),
+                Some(Message::Zoom(found)) if found == change
+            ));
+            assert!(file_shortcut(&key(typed), Modifiers::empty()).is_none());
+            assert!(file_shortcut(&key(typed), Modifiers::COMMAND | Modifiers::ALT).is_none());
+        }
         assert!(is_sql_file(std::path::Path::new("C:/work/Report.SQL")));
         assert!(!is_sql_file(std::path::Path::new("C:/work/shop.sqlite")));
     }

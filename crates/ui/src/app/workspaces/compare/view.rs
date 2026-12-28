@@ -1,10 +1,12 @@
+use super::data::Script;
 pub(super) use super::label;
-use super::{data, summarize, Action, Command, Comparison, Counts, Difference, Export, Kind, Source, State};
+use super::{summarize, Action, Command, Comparison, Counts, Difference, Export, Kind, Source, State, Tab};
 use crate::design::{self as ui, Icon};
 use iced::widget::{
     button, column, container, pick_list, row, scrollable, space, text, text_input, Column, Row,
 };
 use iced::{Center, Element, Fill, Length, Padding};
+use std::sync::atomic::Ordering;
 
 pub(super) fn cmd(command: Command) -> Action {
     Action::Compare(command)
@@ -56,25 +58,27 @@ impl Comparison {
     }
 
     pub(in super::super) fn view(&self, sources: Vec<Source>) -> Element<'_, Action> {
-        let rows = self.data.shown;
-        let tab = |title: &'static str, shown: bool| {
+        let schemas = self.tab == Tab::Schemas;
+        let copy = self.tab == Tab::Copy;
+        let tab = |title: &'static str, tab: Tab| {
             button(text(title).size(13))
-                .style(if rows == shown { ui::selected } else { ui::quiet })
+                .style(if self.tab == tab { ui::selected } else { ui::quiet })
                 .padding([7, 12])
-                .on_press(cmd(Command::Data(data::Event::Show(shown))))
+                .on_press(cmd(Command::Show(tab)))
         };
         let title = row![
             Icon::Columns.draw(21.0, ui::ACCENT),
             text("Compare").font(ui::BOLD).size(19),
-            tab("Schemas", false),
-            tab("Rows", true),
-            container(text("Read only").color(ui::ACCENT).size(12))
+            tab("Schemas", Tab::Schemas),
+            tab("Rows", Tab::Rows),
+            tab("Copy tables", Tab::Copy),
+            (!copy).then(|| container(text("Read only").color(ui::ACCENT).size(12))
                 .style(ui::frame(ui::TINT, ui::TINT))
-                .padding([4, 8]),
+                .padding([4, 8])),
             space().width(Fill),
             control(Icon::Refresh, "Refresh", Command::Refresh),
-            (!rows).then(|| self.export("Export JSON", Export::Json)),
-            (!rows).then(|| self.export("Export Markdown", Export::Markdown)),
+            schemas.then(|| self.export("Export JSON", Export::Json)),
+            schemas.then(|| self.export("Export Markdown", Export::Markdown)),
             control(Icon::Close, "Close", Command::Close).style(ui::quiet)
         ]
         .spacing(10)
@@ -93,23 +97,24 @@ impl Comparison {
             .width(Fill)
         };
         let direction = row![
-            source(0, "BASELINE"),
+            source(0, if copy { "FROM" } else { "BASELINE" }),
             container(control(Icon::Swap, "Swap", Command::Swap).style(ui::quiet))
                 .padding(Padding::default().top(20)),
-            source(1, "TARGET")
+            source(1, if copy { "TO" } else { "TARGET" })
         ]
         .spacing(12)
         .align_y(Center);
         let mut top = column![title, direction].spacing(18);
-        if !rows && self.pair[0].kind != self.pair[1].kind {
+        if schemas && self.pair[0].kind != self.pair[1].kind {
             top = top.push(
-                text("SQLite and DuckDB main, the MySQL database and SQL Server dbo are matched to PostgreSQL public. Types are compared as declared.")
+                text("SQLite and DuckDB main, the MySQL database, SQL Server dbo and the Oracle schema are matched to PostgreSQL public. Types are compared as declared.")
                     .size(13)
                     .color(ui::ORANGE),
             );
         }
         let body = match &self.state {
-            _ if rows => self.data_view(),
+            _ if copy => self.copy_view(),
+            _ if !schemas => self.data_view(),
             State::Loading(_) => info("Reading both schemas…", ui::SOFT),
             State::Computing => info("Comparing tables and columns…", ui::SOFT),
             State::Failed(reason) => info(reason, ui::RED),
@@ -119,7 +124,9 @@ impl Comparison {
             ),
             State::Ready(report) => self.results(report),
         };
-        let footer = self.notice.as_deref().unwrap_or(if rows {
+        let footer = self.notice.as_deref().unwrap_or(if copy {
+            "Columns, rows, primary keys and foreign keys are copied. Defaults, automatic numbers, other indexes, checks and triggers are not, nor what a foreign key does on delete."
+        } else if !schemas {
             "Rows pair up by the columns you choose. Numbers and dates that engines write in different ways count as equal."
         } else if self.is_filtered() {
             "Export filtered saves every match as Markdown. The other exports include all differences."
@@ -172,9 +179,33 @@ impl Comparison {
         let summary = summarize(report);
         let summary = row![
             counts("TABLES", summary.tables),
-            counts("COLUMNS", summary.columns)
+            counts("COLUMNS", summary.columns),
+            space().width(Fill),
         ]
-        .spacing(36);
+        .spacing(36)
+        .align_y(Center);
+        let mut problem = None;
+        let summary = match &self.script {
+            Script::Writing(read, _) => {
+                let done = format!("Writing the script… {} tables read", read.load(Ordering::Relaxed));
+                summary.push(text(done).size(13).color(ui::SOFT)).push(control(
+                    Icon::Stop,
+                    "Stop",
+                    Command::StopScript,
+                ))
+            }
+            script => {
+                if let Script::Failed(error) = script {
+                    problem = Some(text(error).size(13).color(ui::RED));
+                }
+                summary.push(
+                    button(text("SQL to match baseline").size(13))
+                        .style(ui::secondary)
+                        .padding([7, 12])
+                        .on_press(cmd(Command::Script)),
+                )
+            }
+        };
         let headings = row![
             ui::heading("CHANGE").width(104),
             ui::heading("OBJECT").width(Length::FillPortion(3)),
@@ -209,7 +240,7 @@ impl Comparison {
             );
         }
         column![
-            container(column![summary, toolbar].spacing(12))
+            container(column![summary].push(problem).push(toolbar).spacing(12))
                 .padding([14, 24])
                 .width(Fill),
             container(headings)

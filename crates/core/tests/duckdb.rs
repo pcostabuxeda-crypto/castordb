@@ -1,4 +1,10 @@
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
+#[path = "common/transaction.rs"]
+mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 use castordb_core::{
     connect, driver::connect_with_access, import::ImportBatch, ConnectionConfig, DatabaseDriver, DbError,
@@ -141,13 +147,14 @@ async fn local_formats_are_bundled() -> Result<(), DbError> {
 }
 
 #[tokio::test]
-async fn memory_sessions_are_isolated_and_scripts_keep_the_first_result() -> Result<(), DbError> {
+async fn memory_sessions_are_isolated_and_scripts_keep_their_order() -> Result<(), DbError> {
     let one = connect(&config(":memory:")).await?;
     let two = connect(&config(":memory:")).await?;
     let mut script=one.execute("CREATE TABLE t(id INTEGER); INSERT INTO t VALUES (1),(2); SELECT * FROM t ORDER BY id; SELECT 3; INSERT INTO t VALUES (4)".into(),QueryOptions::new(10));
     let page = script.next_page().await?.unwrap();
     assert_eq!(page.rows, vec![vec![Value::Int(1)], vec![Value::Int(2)]]);
-    assert_eq!(page.rows_affected, Some(3));
+    assert_eq!(script.next_page().await?.unwrap().rows, vec![vec![Value::Int(3)]]);
+    assert_eq!(script.next_page().await?.unwrap().rows_affected, Some(3));
     assert_eq!(one.list_tables().await?.len(), 1);
     assert!(two.list_tables().await?.is_empty());
     let mut empty = one.execute("SELECT id FROM t WHERE false".into(), QueryOptions::new(10));
@@ -321,7 +328,8 @@ async fn insert_export_rebuilds_the_table() -> Result<(), DbError> {
     let db = connect(&config(":memory:")).await?;
     let columns = "(id HUGEINT, \"na\"\"me\" TEXT, score DOUBLE, price DECIMAL(18,3), raw BLOB, day DATE, stamp TIMESTAMP, \
                    flag BOOLEAN, tags TEXT[], pair STRUCT(a INT, \"b c\" TEXT), who UUID, never DATE, \
-                   pairs MAP(TEXT, TIMESTAMP), deep STRUCT(n DOUBLE[], raw BLOB)[], fixed INT[2])";
+                   pairs MAP(TEXT, TIMESTAMP), deep STRUCT(n DOUBLE[], raw BLOB)[], fixed INT[2], \
+                   moment TIMESTAMPTZ, moments TIMESTAMPTZ[])";
     common::inserts_rebuild_a_table(
         db.as_ref(),
         &format!(
@@ -330,13 +338,193 @@ async fn insert_export_rebuilds_the_table() -> Result<(), DbError> {
                (1, 'O''Neil \\ ☕', 0.1, 12345.678, '\\x00\\xFF'::BLOB, '2026-01-02', '2026-01-02 03:04:05.678901', true,
                 ['a,b', NULL, '', 'null', ' x', 'it''s \\\"', 'plain'], {{'a': 1, 'b c': 'x: y'}},
                 '00000000-0000-0000-0000-000000000001', NULL, MAP {{'k=1': '2026-01-02 03:04:05', 'z': NULL}},
-                [{{'n': [0.1, NULL], 'raw': '\\x00a'::BLOB}}, NULL], [1, 2]),
-               (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+                [{{'n': [0.1, NULL], 'raw': '\\x00a'::BLOB}}, NULL], [1, 2],
+                '2026-01-02 03:04:05.678901+02', ['2026-01-02 03:04:05+02', NULL]),
+               (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
                (170141183460469231731687303715884105727, '', '-inf', -1, ''::BLOB, '1970-01-01', '1970-01-01', false, [],
-                NULL, NULL, NULL, MAP {{}}, [], NULL);"
+                NULL, NULL, NULL, MAP {{}}, [], NULL, NULL, NULL);"
         ),
         TableRef { schema: None, name: "copy".into() },
     )
     .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn transactions() {
+    transaction::exercise(config(":memory:")).await;
+}
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    common::a_backup_can_be_run_again(
+        db.as_ref(),
+        &[],
+        [
+            "CREATE SCHEMA other; CREATE SEQUENCE other.\"my ids\" START 5; CREATE TYPE mood AS ENUM ('sad', 'it''s');
+             CREATE TABLE parent (id INT DEFAULT nextval('other.\"my ids\"') PRIMARY KEY, feeling mood,
+               twice INT GENERATED ALWAYS AS (id * 2));
+             CREATE TABLE a_child (id INT, parent INT REFERENCES parent (id));
+             CREATE TABLE other.\"far away\" (day DATE);
+             CREATE UNIQUE INDEX one ON a_child (id);
+             CREATE VIEW z_view AS SELECT feeling FROM parent; CREATE VIEW a_view AS SELECT * FROM z_view;
+             INSERT INTO parent (feeling) SELECT 'it''s' FROM range(1500);
+             INSERT INTO a_child VALUES (1, 6); INSERT INTO other.\"far away\" VALUES ('2026-01-02');",
+            "DROP VIEW a_view; DROP VIEW z_view; DROP TABLE a_child; DROP TABLE parent; DROP SCHEMA other CASCADE;
+             DROP TYPE mood",
+            "INSERT INTO parent (feeling) VALUES ('sad')",
+        ],
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    let mut cursor = db.execute(
+        "CREATE TABLE people AS SELECT 1 AS id".into(),
+        QueryOptions::new(1),
+    );
+    while cursor.next_page().await?.is_some() {}
+    common::a_failed_script_leaves_no_transaction(db.as_ref(), "BEGIN", "people").await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    common::a_design_creates_and_changes_a_table(
+        db.as_ref(),
+        Some("main".into()),
+        ["VARCHAR", "BIGINT", "BLOB"],
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() {
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id HUGEINT PRIMARY KEY, kind ENUM('a', 'b'), tags TEXT[], span INTERVAL,
+                 pair STRUCT(a INT), moment TIMESTAMPTZ, seconds TIMESTAMP_S, small UTINYINT);;
+               INSERT INTO castor_copy_own VALUES (1, 'b', ['a,b', NULL], INTERVAL 3 DAY, {'a': 1}, '2026-01-02 03:04:05+02',
+                 '2026-01-02 03:04:05', 255)";
+    transfer::exercise(config(":memory:"), Some("main"), [drop, own], None).await;
+}
+
+#[tokio::test]
+async fn imports_convert_text_and_keep_defaults_and_keys() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    query(
+        db.as_ref(),
+        "CREATE TABLE \"the \"\"rows\" (id INT PRIMARY KEY, kept TEXT DEFAULT 'yes', boss INT REFERENCES \"the \"\"rows\"(id),
+           big HUGEINT, price DECIMAL(38, 4), day DATE, stamp TIMESTAMP, moment TIMESTAMPTZ, clock TIME, span INTERVAL,
+           who UUID, tags TEXT[], kind ENUM('a', 'b'), flag BOOLEAN, ratio DOUBLE, twice INT GENERATED ALWAYS AS (id * 2))",
+    )
+    .await?;
+    let table = TableRef {
+        schema: None,
+        name: "the \"rows".into(),
+    };
+    let text = |text: &str| Value::Text(text.into());
+    let columns = "ratio,id,boss,big,price,day,stamp,moment,clock,span,who,tags,kind,flag".split(',');
+    let columns: Vec<String> = columns.map(String::from).collect();
+    let row = |id: i64, boss: Value| {
+        let mut row = vec![Value::Float(0.1), Value::Int(id), boss];
+        row.extend(
+            "170141183460469231731687303715884105727|1234567890123456789012345678901234.5678|2026-01-02|\
+             2026-01-02 03:04:05.678901|2026-01-02 03:04:05+02|03:04:05|3 days|\
+             00000000-0000-0000-0000-00000000000b|['a,b', NULL]|b|true"
+                .split('|')
+                .map(text),
+        );
+        row
+    };
+    for (rows, good) in [
+        (vec![row(1, Value::Null), row(2, Value::Int(1))], true),
+        (vec![row(3, Value::Null), row(1, Value::Null)], false),
+        (vec![row(4, Value::Int(9))], false),
+    ] {
+        let (tx, rx) = tokio::sync::mpsc::channel(2);
+        tx.send(ImportBatch::Rows(rows)).await.unwrap();
+        tx.send(ImportBatch::Done).await.unwrap();
+        let result = db.import(None, &table, &columns, rx, &Default::default()).await;
+        assert_eq!(result.is_ok(), good, "{result:?}");
+    }
+    let rows = query(
+        db.as_ref(),
+        "SELECT id, kept, boss, twice, ratio, big::TEXT, price::TEXT, day::TEXT, stamp::TEXT, moment, clock::TEXT,
+           span::TEXT, who::TEXT, tags[1], tags[2], kind::TEXT, flag FROM \"the \"\"rows\" ORDER BY id",
+    )
+    .await?;
+    assert_eq!(rows.len(), 2);
+    let expected = [
+        Value::Int(2),
+        text("yes"),
+        Value::Int(1),
+        Value::Int(4),
+        Value::Float(0.1),
+        text("170141183460469231731687303715884105727"),
+        text("1234567890123456789012345678901234.5678"),
+        text("2026-01-02"),
+        text("2026-01-02 03:04:05.678901"),
+        text("2026-01-02T01:04:05Z"),
+        text("03:04:05"),
+        text("3 days"),
+        text("00000000-0000-0000-0000-00000000000b"),
+        text("a,b"),
+        Value::Null,
+        text("b"),
+        Value::Bool(true),
+    ];
+    assert_eq!(rows[1], expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() {
+    transfer::match_structures(config(":memory:"), config(":memory:")).await;
+}
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() {
+    transfer::invent(config(":memory:")).await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    routines::routines_are_listed_and_created_again(
+        db.as_ref(),
+        &[
+            (
+                "macro main.Add One(a)",
+                "CREATE MACRO \"Add One\"(a) AS a + 1, (a, b) AS a + b",
+                "DROP MACRO \"Add One\"",
+            ),
+            (
+                "macro main.price(net, tax)",
+                "CREATE MACRO price(net, tax := 0.21) AS net * (1 + tax)",
+                "DROP MACRO price",
+            ),
+            (
+                "macro main.upto(n)",
+                "CREATE MACRO upto(n) AS TABLE SELECT * FROM range(n) WHERE range <> 2",
+                "DROP MACRO TABLE upto",
+            ),
+        ],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() -> Result<(), DbError> {
+    let db = connect(&config(":memory:")).await?;
+    let setup = "CREATE TABLE people AS SELECT range AS id FROM range(1, 100)";
+    query(db.as_ref(), setup).await?;
+    let change = "UPDATE people SET id = id";
+    common::a_script_returns_every_result(db.as_ref(), "people", change).await;
     Ok(())
 }

@@ -92,26 +92,6 @@ impl Browse {
                 .map(|c| kind.quote(&c.name))
                 .ok_or("Column no longer available")
         };
-        let contains = |field: &str, value: &str| {
-            let function = match kind {
-                DriverKind::Sqlite | DriverKind::LibSql | DriverKind::DuckDb => "instr",
-                DriverKind::Postgres => "strpos",
-                DriverKind::MySql => {
-                    return format!(
-                        "instr(lower(CAST({field} AS CHAR CHARACTER SET utf8mb4)), lower({value})) > 0"
-                    )
-                }
-                DriverKind::ClickHouse => {
-                    return format!("positionCaseInsensitiveUTF8(toString({field}), {value}) > 0")
-                }
-                // Every type but LONG and XMLTYPE converts to CLOB, also long text.
-                DriverKind::Oracle => return format!("INSTR(LOWER(TO_CLOB({field})), LOWER({value})) > 0"),
-                DriverKind::SqlServer => {
-                    return format!("CHARINDEX(lower({value}), lower(CAST({field} AS NVARCHAR(MAX)))) > 0")
-                }
-            };
-            format!("{function}(lower(CAST({field} AS TEXT)), lower({value})) > 0")
-        };
         let mut sql = format!("SELECT * FROM {}", table.sql_name_for(kind));
         let mut predicates = Vec::new();
         for (column, value) in &self.key {
@@ -128,7 +108,7 @@ impl Browse {
             } else {
                 let value = literal(kind, &self.value)?;
                 if op == Operator::Contains {
-                    contains(&field, &value)
+                    contains(kind, &field, &value)
                 } else {
                     format!("{field} {} {value}", op.label())
                 }
@@ -138,7 +118,7 @@ impl Browse {
             let value = literal(kind, &self.search)?;
             let terms = columns
                 .iter()
-                .map(|column| contains(&kind.quote(&column.name), &value))
+                .map(|column| contains(kind, &kind.quote(&column.name), &value))
                 .collect::<Vec<_>>();
             if terms.is_empty() {
                 return Err("No columns to search");
@@ -156,6 +136,26 @@ impl Browse {
         TableRef::append_window(&mut sql, kind);
         Ok(sql)
     }
+}
+
+/// A condition: `field` as text contains the literal `value`, ignoring case.
+pub(crate) fn contains(kind: DriverKind, field: &str, value: &str) -> String {
+    let function = match kind {
+        DriverKind::Sqlite | DriverKind::LibSql | DriverKind::DuckDb => "instr",
+        DriverKind::Postgres => "strpos",
+        DriverKind::MySql => {
+            return format!("instr(lower(CAST({field} AS CHAR CHARACTER SET utf8mb4)), lower({value})) > 0")
+        }
+        DriverKind::ClickHouse => {
+            return format!("positionCaseInsensitiveUTF8(toString({field}), {value}) > 0")
+        }
+        // Every type but LONG and XMLTYPE converts to CLOB, also long text.
+        DriverKind::Oracle => return format!("INSTR(LOWER(TO_CLOB({field})), LOWER({value})) > 0"),
+        DriverKind::SqlServer => {
+            return format!("CHARINDEX(lower({value}), lower(CAST({field} AS NVARCHAR(MAX)))) > 0")
+        }
+    };
+    format!("{function}(lower(CAST({field} AS TEXT)), lower({value})) > 0")
 }
 
 // Preview SQL is also shown in the editor. Use explicit PostgreSQL escape

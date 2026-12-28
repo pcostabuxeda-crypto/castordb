@@ -25,6 +25,10 @@ const ROWS: i64 = 1234;
 
 #[allow(dead_code)] // The transactional and foreign key checks do not apply.
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 fn url() -> Option<String> {
     let url = std::env::var("CASTORDB_CLICKHOUSE_URL").ok();
@@ -214,13 +218,14 @@ async fn scripts_share_a_session_and_keep_inline_data() -> Result<(), DbError> {
     let pages = run_all(
         &driver,
         "SET max_threads = 1; CREATE TEMPORARY TABLE t (a Int32, b String);
-         INSERT INTO t VALUES (1, 'it\\'s; x'), (2, 'y'); SELECT * FROM t ORDER BY a; SELECT 'not shown'",
+         INSERT INTO t VALUES (1, 'it\\'s; x'), (2, 'y'); SELECT * FROM t ORDER BY a; SELECT 'later'",
         10,
     )
     .await?;
-    assert_eq!(pages.len(), 1);
+    assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].rows[0][1], Value::Text("it's; x".into()));
-    assert_eq!(pages[0].rows_affected, Some(2));
+    assert_eq!(pages[1].rows[0], [Value::Text("later".into())]);
+    assert_eq!(pages[1].rows_affected, Some(2));
     let current = run_all(&driver, "SELECT 1 WHERE 0; SELECT 1; USE system", 10).await?;
     assert!(current[0].rows.is_empty());
     for (script, database) in [
@@ -481,7 +486,7 @@ async fn structure_can_be_run_again() -> Result<(), DbError> {
 
 #[tokio::test]
 async fn imports_create_tables_and_report_partial_writes() -> Result<(), DbError> {
-    use castordb_core::import::{import_csv, ColumnType, ImportColumn, ImportPlan};
+    use castordb_core::import::{import_file, ColumnType, ImportColumn, ImportPlan};
     let Some(url) = url() else { return Ok(()) };
     let driver = fixture(&url, "castor_import").await?;
     let dir = tempfile::tempdir()?;
@@ -491,8 +496,11 @@ async fn imports_create_tables_and_report_partial_writes() -> Result<(), DbError
     };
     let plan = |path, table: &str, create, columns: &[(&str, ColumnType)]| ImportPlan {
         path,
-        delimiter: b',',
-        has_header: true,
+        options: castordb_core::import::Options {
+            delimiter: b',',
+            has_header: true,
+            sheet: 0,
+        },
         table: TableRef {
             schema: None,
             name: table.into(),
@@ -508,7 +516,7 @@ async fn imports_create_tables_and_report_partial_writes() -> Result<(), DbError
             })
             .collect(),
     };
-    let import = |plan| import_csv(Arc::clone(&driver), plan, Default::default(), |_| {});
+    let import = |plan| import_file(Arc::clone(&driver), plan, Default::default(), |_| {});
 
     use ColumnType::{Boolean, Date, DateTime, Decimal, Integer, Text};
     let all = [
@@ -539,6 +547,13 @@ async fn imports_create_tables_and_report_partial_writes() -> Result<(), DbError
     );
     assert_eq!(rows[0].rows[1][1], text(""));
     assert_eq!(rows[0].rows[1].iter().filter(|v| v.is_null()).count(), 5);
+
+    // Unlike CSV, JSON has text that is missing.
+    let path = write("nulls.json", r#"[{"i": 1, "t": null}, {"i": 2, "t": ""}]"#)?;
+    let columns = [("i", Integer), ("t", Text)];
+    assert_eq!(import(plan(path, "nulls", true, &columns)).await?, 2);
+    let rows = run_all(&driver, "SELECT t FROM nulls ORDER BY i", 10).await?;
+    assert_eq!(rows[0].rows, [[Value::Null], [text("")]]);
 
     // A bad value removes the new table again, and a NULL does not become 0.
     let bad = write("bad.csv", "id,name\n1,a\nx,b\n")?;
@@ -680,4 +695,103 @@ async fn rows_match_another_engine() {
         "Nullable(Float64)",
     ];
     common::rows_match_another_engine(config(&url, "default"), None, types, "ENGINE = MergeTree").await;
+}
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_backup").await?;
+    let script = common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &[],
+        [
+            "CREATE TABLE `a table` (id UInt32, twice UInt32 MATERIALIZED id * 2, other UInt32 ALIAS id + 1, note String,
+               INDEX notes note TYPE set(10) GRANULARITY 1) ENGINE = MergeTree ORDER BY id;
+             INSERT INTO `a table` (id, note) SELECT number, 'it\\'s; ' || number FROM numbers(1500);
+             CREATE VIEW z_view AS SELECT note FROM `a table`; CREATE VIEW a_view AS SELECT * FROM z_view;",
+            "DROP TABLE by_tag; DROP TABLE top_people; DROP TABLE people; DROP TABLE a_view; DROP TABLE z_view; DROP TABLE `a table`",
+            "INSERT INTO `a table` (id) VALUES (1)",
+        ],
+    )
+    .await;
+    assert!(script.contains("CREATE TABLE `a table`"), "{script}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_design").await?;
+    common::a_design_creates_and_changes_a_table(
+        driver.as_ref(),
+        None,
+        ["String", "Nullable(UInt64)", "LowCardinality(String)"],
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    for database in ["castor_copy", "castor_copy2"] {
+        fixture(&url, database).await?.close().await;
+    }
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id UInt64, tiny Int8, name LowCardinality(Nullable(String)), kind Enum8('a' = 1),
+                 at DateTime64(3, 'UTC'), day Date, price Decimal64(4), who UUID, tags Array(String), flag Bool, ratio Float32)
+                 ENGINE = MergeTree ORDER BY id;;
+               INSERT INTO castor_copy_own VALUES (18446744073709551615, -1, NULL, 'a', '2026-01-02 03:04:05.678', '2026-01-02',
+                 12.3456, '0a000000-0000-0000-0000-00000000000b', ['a', 'b'], true, 0.5)";
+    let config = |database| config(&url, database);
+    transfer::exercise(
+        config("castor_copy"),
+        None,
+        [drop, own],
+        Some((config("castor_copy2"), None, drop)),
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    for database in ["castor_sync", "castor_sync2"] {
+        fixture(&url, database).await?.close().await;
+    }
+    transfer::match_structures(config(&url, "castor_sync"), config(&url, "castor_sync2")).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    fixture(&url, "castor_fake").await?.close().await;
+    transfer::invent(config(&url, "castor_fake")).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = connect(&config(&url, "default")).await?;
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[(
+            "function castor_add_one",
+            "CREATE FUNCTION castor_add_one AS (a) -> a + 1",
+            "DROP FUNCTION castor_add_one",
+        )],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() -> Result<(), DbError> {
+    let Some(url) = url() else { return Ok(()) };
+    let driver = fixture(&url, "castor_results").await?;
+    let change = "INSERT INTO people SELECT * FROM people WHERE 0";
+    common::a_script_returns_every_result(driver.as_ref(), "people", change).await;
+    Ok(())
 }

@@ -12,10 +12,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::import::{self, ImportBatch, Next};
 use crate::structure::{self, Item, Structure};
+use crate::transaction::Session;
 use crate::{
     ColumnInfo, DatabaseDriver, DbError, DriverKind, QueryCursor, QueryOptions, TableInfo, TableKind,
     TableRef, Value,
 };
+
+/// How many rows an import writes with each statement.
+const INSERT_ROWS: usize = 100;
 
 type Anchor = Arc<Mutex<Option<Connection>>>;
 
@@ -223,7 +227,35 @@ impl DatabaseDriver for DuckDbDriver {
                  UNION ALL SELECT '', '', sql FROM duckdb_views()
                  WHERE database_name=current_database() AND schema_name=$1 AND view_name=$2",
             )? {
-                out.push_sql(&sql);
+                out.push_table(&sql);
+            }
+            // DuckDB writes the types into the table, but not the sequences of its defaults.
+            for (schema, name, sql) in items(
+                "SELECT schema_name, sequence_name, sql FROM duckdb_sequences() s
+                 WHERE database_name=current_database() AND EXISTS (
+                   SELECT 1 FROM duckdb_columns() c WHERE c.database_name=current_database()
+                   AND c.schema_name=$1 AND c.table_name=$2 AND contains(c.column_default, 'nextval(')
+                   AND contains(c.column_default, s.sequence_name))
+                 ORDER BY schema_name, sequence_name",
+            )? {
+                let sequence = TableRef {
+                    schema: Some(schema),
+                    name,
+                };
+                // Its options, which start where the next number does.
+                if let Some(at) = sql.find(" INCREMENT BY ") {
+                    let name = sequence.sql_name();
+                    out.parts
+                        .before
+                        .push(format!("CREATE SEQUENCE {name}{}", &sql[at..]));
+                }
+            }
+            for (name, _, _) in items(
+                "SELECT column_name, '', '' FROM information_schema.columns
+                 WHERE table_catalog=current_database() AND table_schema=$1 AND table_name=$2
+                 AND is_generated='ALWAYS'",
+            )? {
+                out.parts.computed.push(name);
             }
             if out.sql.is_empty() {
                 return Err(structure::missing(&table));
@@ -243,7 +275,7 @@ impl DatabaseDriver for DuckDbDriver {
                  WHERE database_name=current_database() AND schema_name=$1 AND table_name=$2
                  ORDER BY index_name",
             )? {
-                out.push_sql(&sql);
+                out.push_index(&sql);
                 out.indexes.push(Item { name, detail });
             }
             Ok(out)
@@ -262,6 +294,14 @@ impl DatabaseDriver for DuckDbDriver {
 
     fn execute(&self, sql: String, options: QueryOptions) -> QueryCursor {
         cursor::execute(self.anchor.clone(), self.read_only, sql, options)
+    }
+
+    async fn begin(&self) -> Result<Box<dyn Session>, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        let anchor = self.anchor.clone();
+        blocking(move || Ok(Box::new(cursor::Open::begin(session(&anchor)?)?) as Box<dyn Session>)).await
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
@@ -292,44 +332,47 @@ impl DatabaseDriver for DuckDbDriver {
         if self.read_only {
             return Err(DbError::ReadOnly);
         }
-        let names = columns
-            .iter()
-            .map(|c| self.kind().quote(c))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "INSERT INTO {} ({names}) VALUES ({})",
-            table.sql_name(),
-            vec!["?"; columns.len()].join(", ")
-        );
+        let (table, columns) = (table.clone(), columns.to_vec());
         let cancel = cancel.clone();
         self.run(move |db| {
             let tx = db.transaction()?;
             if let Some(sql) = setup {
                 tx.execute(&sql, [])?;
             }
-            let mut insert = tx.prepare(&sql)?;
+            let schema = table.schema.as_deref().unwrap_or_default();
+            // DuckDB checks these keys against the rows already written, not
+            // against those that are written with them.
+            let own_parent: bool = tx.query_row(
+                "SELECT count(*) > 0 FROM duckdb_constraints() WHERE constraint_type = 'FOREIGN KEY'
+                 AND table_name = ? AND referenced_table = table_name AND schema_name = coalesce(nullif(?, ''), schema_name)",
+                [&table.name, schema],
+                |row| row.get(0),
+            )?;
+            let names: Vec<_> = columns.iter().map(|name| DriverKind::DuckDb.quote(name)).collect();
+            let insert = format!("INSERT INTO {} ({}) VALUES ", table.sql_name(), names.join(", "));
+            let row = format!("({})", vec!["?"; columns.len()].join(", "));
+            let size = if own_parent { 1 } else { INSERT_ROWS };
             let mut written = 0;
             while let Next::Rows(batch) =
                 tokio::runtime::Handle::current().block_on(import::recv_batch(&mut rows, &cancel))?
             {
-                for row in batch {
+                for rows in batch.chunks(size) {
                     if cancel.is_cancelled() {
                         return Err(DbError::Cancelled);
                     }
-                    let values = row.into_iter().map(|v| match v {
-                        Value::Bool(v) => Bound::Boolean(v),
-                        Value::Text(v) => Bound::Text(v),
-                        Value::Bytes(v) => Bound::Blob(v),
+                    let values = rows.iter().flatten().map(|v| match v {
+                        Value::Bool(v) => Bound::Boolean(*v),
+                        Value::Text(v) => Bound::Text(v.clone()),
+                        Value::Bytes(v) => Bound::Blob(v.clone()),
                         Value::Null => Bound::Null,
-                        Value::Int(v) => Bound::BigInt(v),
-                        Value::Float(v) => Bound::Double(v),
+                        Value::Int(v) => Bound::BigInt(*v),
+                        Value::Float(v) => Bound::Double(*v),
                     });
-                    insert.execute(params_from_iter(values))?;
-                    written += 1;
+                    let sql = format!("{insert}{}", vec![row.as_str(); rows.len()].join(", "));
+                    tx.prepare_cached(&sql)?.execute(params_from_iter(values))?;
+                    written += rows.len() as u64;
                 }
             }
-            drop(insert);
             tx.commit()?;
             Ok(written)
         })

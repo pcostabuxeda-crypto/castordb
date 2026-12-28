@@ -2,10 +2,11 @@
 //! 12 MiB where the GPU driver takes about 200 MiB (docs/benchmarks.md); the
 //! GPU (wgpu) uses less CPU while scrolling on large screens. Iced reads the
 //! choice from `ICED_BACKEND` once at startup, so a change applies after a restart.
-//! The same file keeps the light or dark theme, which applies at once.
+//! The same file keeps the light or dark theme and the zoom, which apply at once.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +16,8 @@ const VARIABLE: &str = "ICED_BACKEND";
 const FILE_NAME: &str = "rendering.toml";
 
 static SET_BY_USER: AtomicBool = AtomicBool::new(false);
+// Holding Ctrl++ saves several times in a row, all through one temporary file.
+static SAVING: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Renderer {
@@ -50,10 +53,11 @@ impl Renderer {
 pub fn apply() {
     // shortcut: an unreadable file falls back to the defaults silently,
     // since there is no window yet to show a notice in.
-    let (renderer, appearance) = Store::default_location()
+    let (renderer, appearance, zoom) = Store::default_location()
         .and_then(|store| store.load().ok())
         .unwrap_or_default();
     design::set_appearance(appearance);
+    design::set_zoom(zoom);
     if std::env::var_os(VARIABLE).is_some() {
         SET_BY_USER.store(true, Ordering::Relaxed);
         return;
@@ -72,6 +76,8 @@ struct File {
     renderer: String,
     #[serde(default)]
     theme: String,
+    #[serde(default)]
+    zoom: u16,
 }
 
 /// `<config dir>/CastorDB/rendering.toml`.
@@ -91,7 +97,8 @@ impl Store {
     }
 
     /// The saved choices; a missing file or an unknown value means software and dark.
-    pub fn load(&self) -> std::io::Result<(Renderer, Appearance)> {
+    /// The zoom is as written: [`design::set_zoom`] checks it.
+    pub fn load(&self) -> std::io::Result<(Renderer, Appearance, u16)> {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
@@ -107,11 +114,12 @@ impl Store {
             "system" => Appearance::System,
             _ => Appearance::Dark,
         };
-        Ok((renderer, appearance))
+        Ok((renderer, appearance, file.zoom))
     }
 
     /// Writes a temporary file and renames it, so the file is never half written.
-    pub fn save(&self, renderer: Renderer, appearance: Appearance) -> std::io::Result<()> {
+    pub fn save(&self, renderer: Renderer, appearance: Appearance, zoom: u16) -> std::io::Result<()> {
+        let _saving = SAVING.lock();
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -127,6 +135,7 @@ impl Store {
                 Appearance::System => "system",
             }
             .into(),
+            zoom,
         };
         let text = toml::to_string(&file).map_err(std::io::Error::other)?;
         let temporary = self.path.with_extension("toml.tmp");
@@ -144,15 +153,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("CastorDB").join(FILE_NAME);
         let store = Store::at(path.clone());
-        let defaults = (Renderer::Software, Appearance::Dark);
+        let defaults = (Renderer::Software, Appearance::Dark, 0);
         assert_eq!(store.load().unwrap(), defaults);
         for appearance in [Appearance::Light, Appearance::System, Appearance::Dark] {
-            store.save(Renderer::Gpu, appearance).unwrap();
-            assert_eq!(store.load().unwrap(), (Renderer::Gpu, appearance));
+            store.save(Renderer::Gpu, appearance, 125).unwrap();
+            assert_eq!(store.load().unwrap(), (Renderer::Gpu, appearance, 125));
         }
         // Versions before the light theme saved only the renderer.
         std::fs::write(&path, "renderer = \"gpu\"\n").unwrap();
-        assert_eq!(store.load().unwrap(), (Renderer::Gpu, Appearance::Dark));
+        assert_eq!(store.load().unwrap(), (Renderer::Gpu, Appearance::Dark, 0));
         std::fs::write(&path, "renderer = \"vulkan\"\ntheme = \"sepia\"\n").unwrap();
         assert_eq!(store.load().unwrap(), defaults);
     }

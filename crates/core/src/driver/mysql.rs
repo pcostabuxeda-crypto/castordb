@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sqlx::mysql::{
-    MySql, MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlQueryResult, MySqlRow,
-    MySqlSslMode,
+    MySql, MySqlConnectOptions, MySqlConnection, MySqlDatabaseError, MySqlPool, MySqlPoolOptions,
+    MySqlQueryResult, MySqlRow, MySqlSslMode,
 };
 use sqlx::{AssertSqlSafe, Connection as _, Row as _, TypeInfo, ValueRef};
 use tokio::sync::mpsc;
@@ -22,8 +22,10 @@ use crate::activity::{Running, MAX_SQL};
 use crate::config::{DriverKind, MySqlConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
+use crate::params::without_delimiters;
 use crate::query::{self, PageSender, QueryCursor, QueryOptions, RowCodec};
 use crate::structure::{self, Item, Structure};
+use crate::transaction::{self, Session, State, SAVEPOINT};
 use crate::types::{ColumnInfo, Row, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
@@ -32,8 +34,10 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 const CODEC: RowCodec<MySql> = RowCodec {
+    kind: DriverKind::MySql,
     decode_row,
     rows_affected,
+    describe: true,
 };
 
 /// Driver for MySQL 8 and MariaDB 10.6+ servers.
@@ -105,6 +109,37 @@ impl MySqlDriver {
             read_only,
         })
     }
+}
+
+/// A trigger keeps the SQL mode it was created with, which can change its meaning.
+fn own_mode(mode: &str, body: &str) -> String {
+    let body = body.trim().trim_end_matches(';');
+    let body = if body.contains(';') {
+        // MySQL's own client would end the trigger at its first `;`.
+        format!("DELIMITER $$\n{body} $$\nDELIMITER ;")
+    } else {
+        format!("{body};")
+    };
+    format!("SET SESSION sql_mode = '{mode}';\n{body}")
+}
+
+/// Takes the foreign keys out of the result of `SHOW CREATE TABLE`, which
+/// writes each one in a line of its own, after the columns and the other keys.
+fn without_links(create: &str, table: &str) -> (String, Vec<String>) {
+    let (mut lines, mut links) = (Vec::new(), Vec::new());
+    for line in create.lines() {
+        let part = line.trim_start().trim_end_matches(',');
+        if line.starts_with("  CONSTRAINT `") && part.contains("` FOREIGN KEY (`") {
+            links.push(format!("ALTER TABLE {table} ADD {part};"));
+        } else {
+            lines.push(line);
+        }
+    }
+    let mut create = lines.join("\n");
+    if !links.is_empty() {
+        create = create.replacen(",\n)", "\n)", 1);
+    }
+    (create, links)
 }
 
 #[async_trait]
@@ -281,7 +316,17 @@ impl DatabaseDriver for MySqlDriver {
             .persistent(false)
             .fetch_one(&mut *conn)
             .await?;
-        out.push_sql(&row.try_get_unchecked::<String, _>(1)?);
+        let create: String = row.try_get_unchecked(1)?;
+        out.push_table(&create);
+        let (create, links) = without_links(&out.parts.create, &table.sql_name_for(self.kind()));
+        (out.parts.create, out.parts.links) = (create, links);
+        out.parts.computed = sqlx::query_scalar(
+            "SELECT CAST(COLUMN_NAME AS CHAR) FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND GENERATION_EXPRESSION <> ''",
+        )
+        .bind(&table.name)
+        .fetch_all(&mut *conn)
+        .await?;
         let keys = sqlx::query(
             "SELECT CAST(k.CONSTRAINT_NAME AS CHAR), CAST(t.CONSTRAINT_TYPE AS CHAR), \
                     CAST(k.COLUMN_NAME AS CHAR), \
@@ -381,13 +426,31 @@ impl DatabaseDriver for MySqlDriver {
             let show = format!("SHOW CREATE TRIGGER {}", self.kind().quote(&name));
             // Not every version can prepare this statement.
             let source = sqlx::raw_sql(AssertSqlSafe(show)).fetch_one(&mut *conn).await?;
-            out.push_sql(&source.try_get_unchecked::<String, _>(2)?);
+            let (mode, body): (String, String) = (source.try_get_unchecked(1)?, source.try_get_unchecked(2)?);
+            out.push_sql(&body);
+            out.parts.triggers.push(own_mode(&mode, &body));
             out.triggers.push(Item {
                 name,
                 detail: row.try_get(1)?,
             });
         }
         Ok(out)
+    }
+
+    async fn begin(&self) -> Result<Box<dyn Session>, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        let mut conn = self.pool.acquire().await?.detach();
+        let connection_id = sqlx::query_scalar("SELECT CONNECTION_ID()")
+            .fetch_one(&mut conn)
+            .await?;
+        // Each run turns autocommit off, which is what opens the transaction.
+        Ok(Box::new(Open {
+            conn,
+            connection_id,
+            pool: self.pool.clone(),
+        }))
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
@@ -507,6 +570,11 @@ fn column_info(row: &MySqlRow) -> Result<ColumnInfo, DbError> {
 }
 
 /// One prepared `INSERT` per row inside the transaction; values keep their parsed types.
+/// Rows in one `INSERT`, and the values and bytes that a server takes in one.
+const INSERT_ROWS: usize = 500;
+const MAX_PARAMETERS: usize = 65_535;
+const MAX_INSERT_BYTES: usize = 1 << 20;
+
 async fn insert_all(
     conn: &mut MySqlConnection,
     table: &TableRef,
@@ -515,36 +583,127 @@ async fn insert_all(
     cancel: &CancellationToken,
 ) -> Result<u64, DbError> {
     let names: Vec<String> = columns.iter().map(|name| DriverKind::MySql.quote(name)).collect();
-    let placeholders = vec!["?"; columns.len()].join(", ");
-    let sql = format!(
-        "INSERT INTO {} ({}) VALUES ({placeholders})",
+    let row = format!("({})", vec!["?"; columns.len()].join(", "));
+    let head = format!(
+        "INSERT INTO {} ({}) VALUES ",
         table.sql_name_for(DriverKind::MySql),
         names.join(", ")
     );
-    // Table and column names are quoted; values are bound.
-    let sql = sqlx::SqlSafeStr::into_sql_str(AssertSqlSafe(sql));
     let mut written = 0;
     loop {
         match import::recv_batch(rows, cancel).await? {
             Next::Rows(batch) => {
-                for row in batch {
-                    let query = row
-                        .into_iter()
-                        .fold(sqlx::query(sql.clone()), |query, value| match value {
+                // Many rows in each trip to the server, unless a packet might get too big.
+                let size: usize = batch.iter().flatten().map(value_size).sum();
+                let many = if size > MAX_INSERT_BYTES {
+                    1
+                } else {
+                    (MAX_PARAMETERS / columns.len().max(1)).clamp(1, INSERT_ROWS)
+                };
+                for rows in batch.chunks(many) {
+                    // Table and column names are quoted; values are bound.
+                    let sql = format!("{head}{}", vec![row.as_str(); rows.len()].join(", "));
+                    let query = rows.iter().flatten().fold(
+                        sqlx::query(AssertSqlSafe(sql)),
+                        |query, value| match value {
                             Value::Null => query.bind(None::<String>),
                             Value::Bool(b) => query.bind(b),
                             Value::Int(i) => query.bind(i),
                             Value::Float(f) => query.bind(f),
                             Value::Text(text) => query.bind(text),
                             Value::Bytes(bytes) => query.bind(bytes),
-                        });
+                        },
+                    );
                     query.execute(&mut *conn).await?;
-                    written += 1;
+                    written += rows.len() as u64;
                 }
             }
             Next::Commit => return Ok(written),
         }
     }
+}
+
+fn value_size(value: &Value) -> usize {
+    match value {
+        Value::Text(text) => text.len(),
+        Value::Bytes(bytes) => bytes.len(),
+        _ => 8,
+    }
+}
+
+/// The connection of an open transaction.
+struct Open {
+    conn: MySqlConnection,
+    connection_id: u64,
+    /// To cancel from another connection.
+    pool: MySqlPool,
+}
+
+impl Open {
+    async fn command(&mut self, sql: String) -> Result<(), sqlx::Error> {
+        // Only fixed commands reach this.
+        sqlx::raw_sql(AssertSqlSafe(sql)).execute(&mut self.conn).await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Session for Open {
+    async fn run(
+        &mut self,
+        sql: &str,
+        page_size: usize,
+        pages: &PageSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        // Without autocommit, a new transaction follows the implicit commit of
+        // `CREATE`, `ALTER` or `DROP`; after `BEGIN`, nothing would.
+        self.command(format!("SET autocommit = 0; SAVEPOINT {SAVEPOINT}"))
+            .await?;
+        let never = CancellationToken::new();
+        transaction::interruptible(
+            query::run_query::<MySql>(
+                &mut self.conn,
+                &without_delimiters(sql),
+                page_size,
+                pages,
+                &never,
+                &CODEC,
+            ),
+            cancel,
+            kill_query(&self.pool, self.connection_id),
+        )
+        .await
+    }
+
+    async fn settle(&mut self, keep: bool) -> State {
+        let action = if keep { "RELEASE" } else { "ROLLBACK TO" };
+        match self.command(format!("{action} SAVEPOINT {SAVEPOINT}")).await {
+            Ok(()) => State::Open,
+            // ER_SP_DOES_NOT_EXIST: it went with the transaction it was in.
+            Err(sqlx::Error::Database(error))
+                if error
+                    .try_downcast_ref::<MySqlDatabaseError>()
+                    .is_some_and(|error| error.number() == 1305) =>
+            {
+                State::Restarted
+            }
+            Err(_) => State::Over,
+        }
+    }
+
+    async fn end(&mut self, commit: bool) -> Result<(), DbError> {
+        Ok(self
+            .command(if commit { "COMMIT" } else { "ROLLBACK" }.into())
+            .await?)
+    }
+}
+
+/// Asks the server to abort the statement, from another pooled connection.
+/// Best effort: if this fails the statement simply runs to completion.
+async fn kill_query(pool: &MySqlPool, connection_id: u64) {
+    let kill = format!("KILL QUERY {connection_id}");
+    let _ = sqlx::query(AssertSqlSafe(kill)).execute(pool).await;
 }
 
 async fn run(
@@ -574,6 +733,7 @@ async fn run(
         } else {
             sql
         };
+        let sql = &without_delimiters(sql);
         query::run_query::<MySql>(&mut conn, sql, page_size, tx, cancel, &CODEC).await
     };
     let result = tokio::select! {
@@ -583,13 +743,12 @@ async fn run(
     };
 
     if result.as_ref().is_err_and(DbError::is_cancelled) {
-        // Dropping the stream only stops reading on our side: ask the server
-        // to abort the statement too, from another pooled connection.
-        // Best effort: if this fails the statement simply runs to completion.
-        let kill = format!("KILL QUERY {connection_id}");
-        let _ = sqlx::query(AssertSqlSafe(kill)).execute(pool).await;
+        // Dropping the stream only stops reading on our side.
+        kill_query(pool, connection_id).await;
         // The connection may still be draining the killed result: never reuse it.
         let _ = conn.detach().close().await;
+    } else {
+        query::end_failed(&mut conn, &result).await;
     }
     result
 }

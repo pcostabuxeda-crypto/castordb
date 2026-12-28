@@ -22,6 +22,12 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
+#[path = "common/transaction.rs"]
+mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 fn mssql_url() -> Option<String> {
     std::env::var("CASTORDB_MSSQL_URL")
@@ -205,7 +211,7 @@ async fn results_arrive_in_pages_with_decoded_types() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("Invalid object name"), "{error}");
-    // Later result sets are read but not shown; variables live for the batch.
+    // Variables live for the batch.
     let pages = run_all(
         &driver,
         "DECLARE @n INT = 7; SELECT @n AS n; SELECT 2 AS other",
@@ -214,6 +220,7 @@ async fn results_arrive_in_pages_with_decoded_types() {
     .await
     .expect("batch");
     assert_eq!(pages[0].rows, [vec![Value::Int(7)]]);
+    assert_eq!(pages[1].rows, [vec![Value::Int(2)]]);
 }
 
 #[tokio::test]
@@ -411,8 +418,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
     let preview = import::preview(&csv, None).expect("preview");
     let plan = ImportPlan {
         path: csv.clone(),
-        delimiter: preview.delimiter,
-        has_header: preview.has_header,
+        options: preview.options,
         table: TableRef {
             schema: Some("dbo".into()),
             name: "Imported".into(),
@@ -426,7 +432,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
             })
             .collect(),
     };
-    let rows = import::import_csv(
+    let rows = import::import_file(
         Arc::clone(&driver),
         plan.clone(),
         CancellationToken::new(),
@@ -469,7 +475,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
         ],
         ..plan
     };
-    let error = import::import_csv(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
+    let error = import::import_file(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
         .await
         .expect_err("check violation");
     assert!(error.to_string().contains("points_check"), "{error}");
@@ -493,7 +499,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
         ..into_scores_plan(&csv)
     };
     assert!(
-        import::import_csv(Arc::clone(&driver), failed, CancellationToken::new(), |_| {})
+        import::import_file(Arc::clone(&driver), failed, CancellationToken::new(), |_| {})
             .await
             .is_err()
     );
@@ -504,8 +510,11 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() {
 fn into_scores_plan(csv: &std::path::Path) -> castordb_core::import::ImportPlan {
     castordb_core::import::ImportPlan {
         path: csv.to_path_buf(),
-        delimiter: b';',
-        has_header: true,
+        options: castordb_core::import::Options {
+            delimiter: b';',
+            has_header: true,
+            sheet: 0,
+        },
         table: people(),
         create: false,
         columns: Vec::new(),
@@ -617,4 +626,133 @@ async fn rows_match_another_engine() {
         "FLOAT",
     ];
     common::rows_match_another_engine(ConnectionConfig::SqlServer(config), Some("dbo"), types, "").await;
+}
+
+#[tokio::test]
+async fn transactions() {
+    let url = require_mssql!();
+    fixture(&url, "castor_tx").await.close().await;
+    transaction::exercise(ConnectionConfig::SqlServer(config(&url, "castor_tx"))).await;
+}
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() {
+    let driver = fixture(&require_mssql!(), "castor_backup").await;
+    common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &[],
+        [
+            "CREATE TABLE parent (id INT IDENTITY PRIMARY KEY, next INT REFERENCES parent, raw VARBINARY(4), version ROWVERSION);
+             ALTER TABLE parent DROP COLUMN version;
+             EXEC('CREATE SCHEMA [it''s]');
+             CREATE TABLE [it's].[a child] (id INT PRIMARY KEY, parent INT REFERENCES parent, twice AS (id * 2),
+               note NVARCHAR(40) DEFAULT N'x', price DECIMAL(9, 2));
+             ALTER TABLE parent ADD child INT REFERENCES [it's].[a child];
+             CREATE INDEX notes ON [it's].[a child] (note) WHERE note IS NOT NULL;
+             EXEC('INSERT INTO parent (raw) SELECT TOP 1500 0x00FF FROM sys.all_columns;
+             INSERT INTO [it''s].[a child] (id, parent, note, price) VALUES (7, 2, N''it''''s ☕'', 1.5), (8, NULL, NULL, NULL);
+             UPDATE parent SET next = id + 1, child = 7 WHERE id < 1500;');
+             EXEC('CREATE TRIGGER [it''s].wipe ON [it''s].[a child] AFTER INSERT AS UPDATE parent SET raw = NULL; SELECT ''a''');
+             EXEC('CREATE VIEW z_view AS SELECT note FROM [it''s].[a child] WHERE note <> ''y''');
+             EXEC('CREATE VIEW a_view AS SELECT * FROM z_view');",
+            "DROP VIEW a_view, z_view, top_people; DROP TABLE people; DECLARE @sql NVARCHAR(MAX) = '';
+             SELECT @sql += 'ALTER TABLE parent DROP CONSTRAINT ' + QUOTENAME(name) + ';' FROM sys.foreign_keys
+             WHERE parent_object_id = OBJECT_ID('parent'); EXEC(@sql);
+             DROP TABLE [it's].[a child]; DROP TABLE parent; DROP SCHEMA [it's]",
+            "INSERT INTO parent (child) VALUES (7)",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() {
+    let driver = fixture(&require_mssql!(), "castor_failed").await;
+    common::a_failed_script_leaves_no_transaction(driver.as_ref(), "BEGIN TRANSACTION", "people").await;
+}
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() {
+    let driver = fixture(&require_mssql!(), "castor_design").await;
+    common::a_design_creates_and_changes_a_table(
+        driver.as_ref(),
+        Some("dbo".into()),
+        ["NVARCHAR(20)", "BIGINT", "nvarchar(50)"],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() {
+    let url = require_mssql!();
+    for database in ["castor_copy", "castor_copy2"] {
+        fixture(&url, database).await.close().await;
+    }
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id INT IDENTITY PRIMARY KEY, tiny TINYINT, cash MONEY, at DATETIMEOFFSET(3),
+                 old DATETIME, small SMALLDATETIME, clock TIME(3), code NCHAR(3), doc XML, raw VARBINARY(9), who UNIQUEIDENTIFIER,
+                 price DECIMAL(30, 10), note TEXT, ratio REAL);;
+               SET IDENTITY_INSERT castor_copy_own ON;
+               INSERT INTO castor_copy_own (id, tiny, cash, at, old, small, clock, code, doc, raw, who, price, note, ratio) VALUES
+                 (1, 255, 12.3456, '2026-01-02 03:04:05.678 +05:30', '2026-01-02 03:04:05.997', '2026-01-02 03:04', '03:04:05.678',
+                  N'ñ', '<a/>', 0x00FF, '0a000000-0000-0000-0000-00000000000b', 12345678901234567890.0123456789, 'x', 0.5),
+                 (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+               SET IDENTITY_INSERT castor_copy_own OFF";
+    let config = |database| ConnectionConfig::SqlServer(config(&url, database));
+    let other = (config("castor_copy2"), Some("dbo"), drop);
+    transfer::exercise(config("castor_copy"), Some("dbo"), [drop, own], Some(other)).await;
+}
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() {
+    let url = require_mssql!();
+    for database in ["castor_sync", "castor_sync2"] {
+        fixture(&url, database).await.close().await;
+    }
+    let config = |database| ConnectionConfig::SqlServer(config(&url, database));
+    transfer::match_structures(config("castor_sync"), config("castor_sync2")).await;
+
+    let new = "CREATE SCHEMA shop;; CREATE TABLE shop.castor_sync_places (a INT, b INT, CONSTRAINT castor_sync_ab PRIMARY KEY (a, b));;
+        CREATE TABLE castor_sync_many (id INT IDENTITY PRIMARY KEY, a INT, b INT, price DECIMAL(9, 2) NOT NULL DEFAULT 0,
+          double_price AS (price * 2), version ROWVERSION,
+          FOREIGN KEY (a, b) REFERENCES shop.castor_sync_places (a, b) ON DELETE SET NULL);;
+        CREATE TRIGGER castor_sync_t ON castor_sync_many AFTER INSERT AS SELECT 1";
+    let there = "CREATE TABLE castor_sync_many (a INT, price DECIMAL(5, 2));; INSERT INTO castor_sync_many VALUES (NULL, 1)";
+    transfer::match_own(config("castor_sync"), config("castor_sync2"), [new, there], &[]).await;
+}
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() {
+    let url = require_mssql!();
+    fixture(&url, "castor_fake").await.close().await;
+    transfer::invent(ConnectionConfig::SqlServer(config(&url, "castor_fake"))).await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() {
+    let driver = fixture(&require_mssql!(), "castor_routines").await;
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function dbo.add one",
+                "CREATE FUNCTION dbo.[add one](@a int) RETURNS int AS BEGIN SET @a = @a + 1; RETURN @a; END",
+                "DROP FUNCTION dbo.[add one]",
+            ),
+            (
+                "procedure dbo.tidy",
+                "-- Tidies up; nothing else.\nCREATE PROCEDURE dbo.tidy AS SELECT 1; SELECT 2",
+                "DROP PROCEDURE dbo.tidy",
+            ),
+        ],
+    )
+    .await
+    .expect("routines");
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() {
+    let driver = fixture(&require_mssql!(), "castor_results").await;
+    let change = "UPDATE people SET small = 0";
+    common::a_script_returns_every_result(driver.as_ref(), "people", change).await;
 }

@@ -23,6 +23,12 @@ const ROWS: i64 = 1234;
 const PASSWORD: &str = "Castor_db1";
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
+#[path = "common/transaction.rs"]
+mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 fn oracle_url() -> Option<String> {
     std::env::var("CASTORDB_ORACLE_URL")
@@ -263,7 +269,8 @@ async fn scripts_run_in_one_transaction_with_pl_sql() -> Result<(), DbError> {
     let pages = run_all(&driver, script, 10).await?;
     assert_eq!(pages[0].rows, [[Value::Int((ROWS - 2) * 2)]]);
     // PL/SQL reports no count.
-    assert_eq!(pages[0].rows_affected, Some(11));
+    assert_eq!(pages[1].rows, [[text("later")]]);
+    assert_eq!(pages[1].rows_affected, Some(11));
     let name = one(&driver, "SELECT name FROM \"people\" WHERE id = 2").await?;
     assert_eq!(name, text("it's; fine"));
 
@@ -562,7 +569,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() -> Result<(), DbError
 
     let driver = fixture(&require_oracle!(), "CASTOR_CSV").await?;
     let run =
-        |plan: ImportPlan| import::import_csv(Arc::clone(&driver), plan, CancellationToken::new(), |_| {});
+        |plan: ImportPlan| import::import_file(Arc::clone(&driver), plan, CancellationToken::new(), |_| {});
     let dir = tempfile::tempdir().expect("temp dir");
     let csv = dir.path().join("people.csv");
     let mut body = String::from("id;name;score;active;born;seen;note\n");
@@ -577,8 +584,7 @@ async fn csv_import_inserts_rows_and_rolls_back_on_error() -> Result<(), DbError
     let preview = import::preview(&csv, None).expect("preview");
     let plan = ImportPlan {
         path: csv.clone(),
-        delimiter: preview.delimiter,
-        has_header: preview.has_header,
+        options: preview.options,
         table: table("CASTOR_CSV", "Imported"),
         create: true,
         columns: (0..preview.headers.len())
@@ -787,5 +793,126 @@ async fn rows_match_another_engine() -> Result<(), DbError> {
         "BINARY_DOUBLE",
     ];
     common::rows_match_another_engine(user(&url, "CASTOR_DIFF"), Some("CASTOR_DIFF"), types, "").await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn transactions() -> Result<(), DbError> {
+    let url = require_oracle!();
+    schema(&url, "CASTOR_TX").await?;
+    transaction::exercise(user(&url, "CASTOR_TX")).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() -> Result<(), DbError> {
+    let driver = fixture(&require_oracle!(), "CASTOR_BACKUP").await?;
+    common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &["CASTOR_BACKUP"],
+        [
+            "CREATE TABLE parent (id NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, next NUMBER REFERENCES parent, bin RAW(4));
+             CREATE TABLE \"a child\" (id NUMBER PRIMARY KEY, parent NUMBER REFERENCES parent,
+               twice NUMBER GENERATED ALWAYS AS (id * 2) VIRTUAL, note VARCHAR2(40) DEFAULT 'x');
+             ALTER TABLE parent ADD child NUMBER REFERENCES \"a child\";
+             CREATE INDEX notes ON \"a child\" (UPPER(note));
+             INSERT INTO parent (bin) SELECT HEXTORAW('00FF') FROM dual CONNECT BY LEVEL <= 1100;
+             INSERT INTO \"a child\" (id, parent, note) VALUES (7, 2, 'it''s &one; ' || CHR(10) || '/' || CHR(10));
+             UPDATE parent SET next = id + 1, child = 7 WHERE id < 1100;
+             CREATE TRIGGER wipe BEFORE INSERT ON parent FOR EACH ROW BEGIN :new.bin := NULL; END;
+/
+             CREATE VIEW \"z view\" AS SELECT note FROM \"a child\";
+             CREATE VIEW \"a view\" AS SELECT note FROM \"z view\"",
+            "DROP VIEW top_people; DROP TABLE \"people\"; DROP VIEW \"a view\"; DROP VIEW \"z view\"; DROP TABLE parent CASCADE CONSTRAINTS PURGE;
+             DROP TABLE \"a child\" CASCADE CONSTRAINTS PURGE",
+            "INSERT INTO parent (child) VALUES (7)",
+        ],
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
+    let driver = fixture(&require_oracle!(), "CASTOR_DESIGN").await?;
+    let types = ["VARCHAR2(20)", "NUMBER", "VARCHAR2(50)"];
+    common::a_design_creates_and_changes_a_table(driver.as_ref(), Some("CASTOR_DESIGN".into()), types).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
+    let url = require_oracle!();
+    for name in ["CASTOR_HERE", "CASTOR_THERE"] {
+        schema(&url, name).await?;
+    }
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id NUMBER PRIMARY KEY, code CHAR(3), price NUMBER(30, 10), part FLOAT, day DATE,
+                 at TIMESTAMP(3) WITH TIME ZONE, here TIMESTAMP WITH LOCAL TIME ZONE, bin RAW(4), doc CLOB, pic BLOB,
+                 span INTERVAL DAY TO SECOND, ratio BINARY_DOUBLE, whole INTEGER);;
+               INSERT INTO castor_copy_own VALUES (1, 'ñ', 12345678901234567890.0123456789, 1.25,
+                 TO_DATE('2026-01-02 03:04:05', 'YYYY-MM-DD HH24:MI:SS'), TIMESTAMP '2026-01-02 03:04:05.678 +05:30',
+                 TIMESTAMP '2026-01-02 03:04:05', HEXTORAW('00FF'), 'x', HEXTORAW('CAFE'), INTERVAL '1 02:03:04' DAY TO SECOND,
+                 0.1, 7);;
+               INSERT INTO castor_copy_own (id) VALUES (2)";
+    transfer::exercise(
+        user(&url, "CASTOR_HERE"),
+        Some("CASTOR_HERE"),
+        [drop, own],
+        Some((user(&url, "CASTOR_THERE"), Some("CASTOR_THERE"), drop)),
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError> {
+    let url = require_oracle!();
+    for name in ["CASTOR_SYNC", "CASTOR_SYNC2"] {
+        schema(&url, name).await?;
+    }
+    transfer::match_structures(user(&url, "CASTOR_SYNC"), user(&url, "CASTOR_SYNC2")).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() -> Result<(), DbError> {
+    let url = require_oracle!();
+    schema(&url, "CASTOR_FAKE").await?;
+    transfer::invent(user(&url, "CASTOR_FAKE")).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() -> Result<(), DbError> {
+    let driver = fixture(&require_oracle!(), "CASTOR_ROUTINES").await?;
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function CASTOR_ROUTINES.add one",
+                "CREATE FUNCTION \"add one\"(a NUMBER) RETURN NUMBER IS\nb NUMBER;\nBEGIN\nb := a + 1;\nRETURN b;\nEND;",
+                "DROP FUNCTION \"add one\"",
+            ),
+            (
+                "procedure CASTOR_ROUTINES.TIDY",
+                "CREATE PROCEDURE tidy IS BEGIN NULL; END;",
+                "DROP PROCEDURE tidy",
+            ),
+            (
+                "package CASTOR_ROUTINES.TOOLS",
+                "CREATE PACKAGE tools AS\nFUNCTION one RETURN NUMBER;\nEND;",
+                "DROP PACKAGE tools",
+            ),
+        ],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() -> Result<(), DbError> {
+    let driver = fixture(&require_oracle!(), "CASTOR_RESULTS").await?;
+    let change = "UPDATE \"people\" SET big = 1";
+    common::a_script_returns_every_result(driver.as_ref(), "\"people\"", change).await;
     Ok(())
 }

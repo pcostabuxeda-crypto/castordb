@@ -27,9 +27,10 @@ use crate::config::{DriverKind, SqlServerConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::plan::ShowplanRow;
-use crate::query::{self, PageSender, QueryCursor, QueryOptions};
+use crate::query::{self, PageSender, QueryCursor, QueryOptions, Results};
 use crate::structure::{self, Item, Structure};
-use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
+use crate::transaction::{Session, State, SAVEPOINT};
+use crate::types::{ColumnInfo, ColumnMeta, TableInfo, TableKind, TableRef, Value};
 
 /// One per open query tab plus headroom for introspection.
 const MAX_CONNECTIONS: usize = 8;
@@ -339,7 +340,8 @@ impl DatabaseDriver for SqlServerDriver {
                          + COALESCE(' IDENTITY(' + CONVERT(varchar(40), ic.seed_value) + ', ' \
                              + CONVERT(varchar(40), ic.increment_value) + ')', '') \
                          + COALESCE(' CONSTRAINT ' + QUOTENAME(d.name) + ' DEFAULT ' + d.definition, '') \
-                         + CASE c.is_nullable WHEN 1 THEN ' NULL' ELSE ' NOT NULL' END END \
+                         + CASE c.is_nullable WHEN 1 THEN ' NULL' ELSE ' NOT NULL' END END, c.name, \
+                       CONVERT(int, CASE WHEN c.is_computed = 1 OR c.system_type_id = 189 THEN 1 ELSE 0 END) \
                      FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
                      LEFT JOIN sys.computed_columns cc \
                        ON cc.object_id = c.object_id AND cc.column_id = c.column_id \
@@ -352,6 +354,10 @@ impl DatabaseDriver for SqlServerDriver {
                 .await?;
             for row in &columns {
                 parts.push(text(row, 0)?);
+                // Computed columns and row versions (type 189).
+                if row.try_get::<i32, _>(2)? == Some(1) {
+                    out.parts.computed.push(text(row, 1)?);
+                }
             }
         }
         let keys = self
@@ -379,7 +385,7 @@ impl DatabaseDriver for SqlServerDriver {
                 detail: format!("{key} {}", structure::list(&columns)),
             });
         }
-        let links = self
+        let found = self
             .rows(
                 "SELECT f.name, COL_NAME(k.parent_object_id, k.parent_column_id), \
                         OBJECT_SCHEMA_NAME(f.referenced_object_id), OBJECT_NAME(f.referenced_object_id), \
@@ -392,14 +398,15 @@ impl DatabaseDriver for SqlServerDriver {
                 id,
             )
             .await?;
-        for (name, rows) in by_name(&links)? {
+        let mut links = Vec::new();
+        for (name, rows) in by_name(&found)? {
             let (columns, references) = (texts(&rows, 1)?, texts(&rows, 4)?);
             let target = TableRef {
                 schema: Some(text(rows[0], 2)?),
                 name: text(rows[0], 3)?,
             };
             let (update, delete) = (text(rows[0], 5)?, text(rows[0], 6)?);
-            parts.push(format!(
+            links.push(format!(
                 "CONSTRAINT {} {}",
                 kind.quote(&name),
                 structure::foreign_key(
@@ -431,12 +438,18 @@ impl DatabaseDriver for SqlServerDriver {
             ));
         }
         if view {
-            out.push_sql(&source(object, 1)?);
+            let source = source(object, 1)?;
+            out.push_sql(&source);
+            out.parts.create = own_batch(&source);
         } else {
-            out.push_sql(&structure::create_table(
-                &format!("CREATE TABLE {target}"),
-                &parts,
-            ));
+            let head = format!("CREATE TABLE {target}");
+            out.parts.create = format!("{};", structure::create_table(&head, &parts));
+            out.parts.links = links
+                .iter()
+                .map(|link| format!("ALTER TABLE {target} ADD {link};"))
+                .collect();
+            parts.append(&mut links);
+            out.push_sql(&structure::create_table(&head, &parts));
             out.rebuilt = true;
         }
         self.structure_indexes(&target, &mut out).await?;
@@ -452,13 +465,24 @@ impl DatabaseDriver for SqlServerDriver {
         for (name, rows) in by_name(&triggers)? {
             // SQL Server only accepts CREATE TRIGGER as the first statement of a batch.
             out.sql.push_str("\nGO");
-            out.push_sql(&source(rows[0], 1)?);
+            let source = source(rows[0], 1)?;
+            out.push_sql(&source);
+            out.parts.triggers.push(own_batch(&source));
             out.triggers.push(Item {
                 name,
                 detail: format!("{}{}", text(rows[0], 2)?, texts(&rows, 3)?.join(", ")),
             });
         }
         Ok(out)
+    }
+
+    async fn begin(&self) -> Result<Box<dyn Session>, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        let mut conn = self.pool.get().await?;
+        conn.client.begin_transaction().await?;
+        Ok(Box::new(Open { conn, usable: true }))
     }
 
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
@@ -530,6 +554,13 @@ impl DatabaseDriver for SqlServerDriver {
     }
 }
 
+/// `CREATE VIEW` and `CREATE TRIGGER` must be alone in their batch. Unlike
+/// `GO`, which only some tools understand, this works in every script.
+fn own_batch(source: &str) -> String {
+    let source = source.trim().trim_end_matches(';');
+    format!("EXEC sys.sp_executesql N'{}';", source.replace('\'', "''"))
+}
+
 impl SqlServerDriver {
     async fn structure_indexes(&self, target: &str, out: &mut Structure) -> Result<(), DbError> {
         let kind = self.kind();
@@ -571,17 +602,14 @@ impl SqlServerDriver {
             let (unique, method) = (text(rows[0], 4)?, text(rows[0], 5)?);
             // Clustered and nonclustered B-trees. The rest have a syntax of their own.
             let detail = if matches!(rows[0].try_get::<i32, _>(7)?, Some(1 | 2)) {
-                out.push_sql(&format!(
+                out.push_index(&format!(
                     "CREATE {unique}{method} INDEX {} ON {target} {}",
                     kind.quote(&name),
                     body(true)?
                 ));
                 format!("{unique}{method} {}", body(false)?)
             } else {
-                out.sql.push_str(&format!(
-                    "\n\n-- {method} index {} is not included.",
-                    kind.quote(&name)
-                ));
+                out.push_note(&format!("{method} index {} is not included.", kind.quote(&name)));
                 method
             };
             out.indexes.push(Item { name, detail });
@@ -602,8 +630,9 @@ impl SqlServerDriver {
 /// of `INFORMATION_SCHEMA.COLUMNS c`.
 const COLUMNS: &str = "c.COLUMN_NAME, \
     c.DATA_TYPE + CASE \
+      WHEN c.DATA_TYPE IN ('text', 'ntext', 'image', 'xml') THEN '' \
       WHEN c.CHARACTER_MAXIMUM_LENGTH = -1 THEN '(max)' \
-      WHEN c.CHARACTER_MAXIMUM_LENGTH IS NOT NULL AND c.DATA_TYPE NOT IN ('text', 'ntext', 'image', 'xml') \
+      WHEN c.CHARACTER_MAXIMUM_LENGTH IS NOT NULL \
         THEN '(' + CAST(c.CHARACTER_MAXIMUM_LENGTH AS varchar(10)) + ')' \
       WHEN c.DATA_TYPE IN ('decimal', 'numeric') \
         THEN '(' + CAST(c.NUMERIC_PRECISION AS varchar(10)) + ',' + CAST(c.NUMERIC_SCALE AS varchar(10)) + ')' \
@@ -693,6 +722,121 @@ async fn showplan(client: &mut Connection, sql: &str) -> Result<Vec<ShowplanRow>
         .collect())
 }
 
+/// The connection of an open transaction.
+struct Open {
+    conn: Pooled,
+    /// False once a cancelled query was not acknowledged.
+    usable: bool,
+}
+
+#[async_trait]
+impl Session for Open {
+    async fn run(
+        &mut self,
+        sql: &str,
+        page_size: usize,
+        pages: &PageSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        let client = &mut self.conn.client;
+        client
+            .simple_query(format!("SAVE TRANSACTION {SAVEPOINT}"))
+            .await?
+            .into_results()
+            .await?;
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(DbError::Cancelled),
+            result = script(client, sql, page_size, pages, cancel) => result,
+        };
+        if matches!(result, Err(DbError::Cancelled)) {
+            let stopped = tokio::time::timeout(Duration::from_secs(5), stop(client)).await;
+            self.usable = matches!(stopped, Ok(Ok(())));
+        }
+        result
+    }
+
+    async fn settle(&mut self, keep: bool) -> State {
+        if !self.usable {
+            return State::Over;
+        }
+        // Some errors end the transaction, and others only let it roll back.
+        let undo = if keep {
+            String::new()
+        } else {
+            format!("IF XACT_STATE() = 1 ROLLBACK TRANSACTION {SAVEPOINT}; ")
+        };
+        let state = async {
+            let rows = self
+                .conn
+                .client
+                .simple_query(format!("{undo}SELECT CAST(XACT_STATE() AS int)"))
+                .await?
+                .into_first_result()
+                .await?;
+            Ok::<_, DbError>(match rows.first() {
+                Some(row) => row.try_get::<i32, _>(0)?,
+                None => None,
+            })
+        };
+        match state.await {
+            Ok(Some(1)) => State::Open,
+            _ => State::Over,
+        }
+    }
+
+    async fn end(&mut self, commit: bool) -> Result<(), DbError> {
+        // A script may have nested others in it with `BEGIN TRANSACTION`.
+        let sql = if commit {
+            "WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION"
+        } else {
+            "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION"
+        };
+        self.conn.client.simple_query(sql).await?.into_results().await?;
+        Ok(())
+    }
+}
+
+/// Stops the running query and leaves the connection ready for the next one.
+async fn stop(client: &mut Connection) -> Result<(), DbError> {
+    if client.cancel_query().await.is_err() {
+        // The query had shown nothing yet: its answer ended first, and tiberius
+        // did not read the server's "stopped", which is a second message. A
+        // request that fails before it is sent makes the next one skip it.
+        let _ = client.execute("", &[&Unsendable]).await;
+    }
+    client.simple_query("SELECT 1").await?.into_results().await?;
+    Ok(())
+}
+
+/// A parameter that tiberius cannot encode: times have 7 decimals at most.
+struct Unsendable;
+
+impl ToSql for Unsendable {
+    fn to_sql(&self) -> ColumnData<'_> {
+        ColumnData::Time(Some(Time::new(0, 9)))
+    }
+}
+
+/// Runs a script on a connection that may write.
+async fn script(
+    client: &mut Connection,
+    sql: &str,
+    page_size: usize,
+    tx: &PageSender,
+    cancel: &CancellationToken,
+) -> Result<(), DbError> {
+    let counted = counts_rows(sql);
+    let batch = if counted {
+        // A trailing result set reports the last statement's row count:
+        // TDS sends counts in DONE tokens, which tiberius does not expose.
+        Cow::Owned(format!("{sql}\n;SELECT @@ROWCOUNT AS [{ROW_COUNT}]"))
+    } else {
+        Cow::Borrowed(sql)
+    };
+    stream(client, batch, counted, ends_with_dml(sql), page_size, tx, cancel).await
+}
+
 async fn run(
     pool: &Pool,
     sql: &str,
@@ -732,15 +876,7 @@ async fn run(
             client.rollback_transaction().await?;
             Ok(())
         } else {
-            let counted = counts_rows(sql);
-            let batch = if counted {
-                // A trailing result set reports the last statement's row count:
-                // TDS sends counts in DONE tokens, which tiberius does not expose.
-                Cow::Owned(format!("{sql}\n;SELECT @@ROWCOUNT AS [{ROW_COUNT}]"))
-            } else {
-                Cow::Borrowed(sql)
-            };
-            stream(client, batch, counted, ends_with_dml(sql), page_size, tx, cancel).await
+            script(client, sql, page_size, tx, cancel).await
         }
     };
     let result = tokio::select! {
@@ -795,8 +931,46 @@ fn final_rows_affected(shown: bool, dml_tail: bool, rows_affected: Option<u64>) 
     }
 }
 
-/// Sends the first result set as pages. Later result sets are read but not
-/// shown, except the row count appended by [`run`].
+/// About how many result sets a batch has. T-SQL needs no `;` between statements,
+/// so this counts each `SELECT` that is not part of another statement.
+fn count_results(sql: &str) -> usize {
+    use crate::sql::{tokenize, LexState, TokenKind};
+    let (mut count, mut depth) = (0usize, 0usize);
+    // Whether the next SELECT belongs to an INSERT; the word before it tells
+    // if it continues a UNION, or runs instead of the one before.
+    let (mut consumed, mut previous) = (false, "");
+    for token in tokenize(sql, &mut LexState::Normal) {
+        let text = &sql[token.range];
+        match text {
+            "(" => depth += 1,
+            ")" => depth = depth.saturating_sub(1),
+            ";" => consumed = false,
+            _ => {}
+        }
+        if depth > 0 || !matches!(token.kind, TokenKind::Keyword | TokenKind::Identifier) {
+            continue;
+        }
+        let is = |word: &str| text.eq_ignore_ascii_case(word);
+        if is("SELECT") {
+            let joined = ["UNION", "ALL", "EXCEPT", "INTERSECT", "ELSE"]
+                .iter()
+                .any(|word| previous.eq_ignore_ascii_case(word));
+            if !joined && !std::mem::take(&mut consumed) {
+                count += 1;
+            }
+        } else if is("EXEC") || is("EXECUTE") {
+            count += 1;
+        } else if is("INSERT") {
+            consumed = true;
+        } else if is("VALUES") {
+            consumed = false;
+        }
+        previous = text;
+    }
+    count
+}
+
+/// Sends every result set as pages, except the row count appended by [`run`].
 async fn stream(
     client: &mut Connection,
     batch: Cow<'_, str>,
@@ -806,66 +980,46 @@ async fn stream(
     tx: &PageSender,
     cancel: &CancellationToken,
 ) -> Result<(), DbError> {
-    #[derive(PartialEq)]
-    enum Set {
-        Shown,
-        Count,
-        Hidden,
-    }
-    let page_size = page_size.max(1);
+    let expected = count_results(&batch).saturating_sub(usize::from(counted));
     let mut items = client.simple_query(batch.into_owned()).await?;
-    let mut columns: Option<Arc<[ColumnMeta]>> = None;
-    let mut current = Set::Hidden;
-    let mut buffer: Vec<Row> = Vec::with_capacity(page_size);
+    let mut results = Results::new(page_size);
+    let mut in_count = false;
     let mut rows_affected = None;
     while let Some(item) = items.try_next().await? {
         match item {
             QueryItem::Metadata(meta) => {
                 let names = meta.columns();
-                current = if counted && names.len() == 1 && names[0].name() == ROW_COUNT {
-                    Set::Count
-                } else if columns.is_none() {
-                    columns = Some(names.iter().map(column_meta).collect());
-                    Set::Shown
-                } else {
-                    Set::Hidden
-                };
+                in_count = counted && names.len() == 1 && names[0].name() == ROW_COUNT;
+                if !in_count {
+                    let columns = names.iter().map(column_meta).collect();
+                    let last = results.begun() + 1 >= expected;
+                    query::send(tx, cancel, results.begin(columns, last)).await?;
+                }
             }
-            QueryItem::Row(row) => match current {
-                Set::Count => {
-                    rows_affected = row
-                        .get::<i32, _>(0)
-                        .map(|count| u64::try_from(count).unwrap_or(0));
-                }
-                Set::Hidden => {}
-                Set::Shown => {
-                    buffer.push(row.cells().map(|(_, data)| decode(data)).collect());
-                    if buffer.len() >= page_size {
-                        let page = Page {
-                            columns: columns.clone().unwrap_or_else(|| Arc::from(Vec::new())),
-                            rows: std::mem::replace(&mut buffer, Vec::with_capacity(page_size)),
-                            done: false,
-                            rows_affected: None,
-                        };
-                        query::send_page(tx, cancel, page).await?;
-                    }
-                }
-            },
+            QueryItem::Row(row) if in_count => {
+                rows_affected = row
+                    .get::<i32, _>(0)
+                    .map(|count| u64::try_from(count).unwrap_or(0));
+            }
+            QueryItem::Row(_) if results.is_cut() => {}
+            QueryItem::Row(row) => {
+                let row = row.cells().map(|(_, data)| decode(data)).collect();
+                query::send(tx, cancel, results.push(row)).await?;
+            }
         }
     }
-    let shown = columns.is_some();
-    let last = Page {
-        columns: columns.unwrap_or_else(|| Arc::from(Vec::new())),
-        rows: buffer,
-        done: true,
-        // A count after a trailing SELECT is the SELECT's own row count;
-        // preserve it when the batch ends with a DML statement.
-        rows_affected: final_rows_affected(shown, dml_tail, rows_affected),
-    };
-    query::send_page(tx, cancel, last).await
+    // A count after a trailing SELECT is the SELECT's own row count;
+    // preserve it when the batch ends with a DML statement.
+    let affected = final_rows_affected(results.begun() > 0, dml_tail, rows_affected);
+    query::send_page(tx, cancel, results.finish(affected)).await
 }
 
 /// One parameterized `INSERT` per row inside the transaction.
+/// The most parameters that a request can have.
+const MAX_PARAMETERS: usize = 2_000;
+/// Rows in one request.
+const INSERT_ROWS: usize = 100;
+
 async fn insert_all(
     client: &mut Connection,
     table: &TableRef,
@@ -873,26 +1027,55 @@ async fn insert_all(
     rows: &mut mpsc::Receiver<ImportBatch>,
     cancel: &CancellationToken,
 ) -> Result<u64, DbError> {
+    let target = table.sql_name_for(DriverKind::SqlServer);
     let names: Vec<String> = columns
         .iter()
         .map(|name| DriverKind::SqlServer.quote(name))
         .collect();
-    let placeholders: Vec<String> = (1..=columns.len()).map(|i| format!("@P{i}")).collect();
-    let sql = format!(
-        "INSERT INTO {} ({}) VALUES ({})",
-        table.sql_name_for(DriverKind::SqlServer),
-        names.join(", "),
-        placeholders.join(", ")
-    );
+    let names = names.join(", ");
+    let mut described = client
+        .query(format!("SELECT TOP 0 {names} FROM {target}"), &[])
+        .await?;
+    // NULL is sent as text, which these types take only when it is converted.
+    let binary: Vec<bool> = described.columns().await?.map_or(Vec::new(), |columns| {
+        let binary = |column: &tiberius::Column| {
+            use ColumnType::{BigBinary, BigVarBin, Image};
+            matches!(column.column_type(), BigBinary | BigVarBin | Image)
+        };
+        columns.iter().map(binary).collect()
+    });
+    described.into_results().await?;
+    // One statement per row, because rows in the same one must agree on their types.
+    let insert = |rows: usize| -> String {
+        let width = columns.len();
+        let row = |row: usize| {
+            let place = |at: usize| {
+                let parameter = format!("@P{}", row * width + at + 1);
+                match binary.get(at) {
+                    Some(true) => format!("CONVERT(varbinary(max), {parameter})"),
+                    _ => parameter,
+                }
+            };
+            let places: Vec<String> = (0..width).map(place).collect();
+            format!("INSERT INTO {target} ({names}) VALUES ({});", places.join(", "))
+        };
+        (0..rows).map(row).collect::<Vec<_>>().join("\n")
+    };
+    let many = (MAX_PARAMETERS / columns.len().max(1)).clamp(1, INSERT_ROWS);
+    let full = insert(many);
     let mut written = 0;
     loop {
         match import::recv_batch(rows, cancel).await? {
             Next::Rows(batch) => {
-                for row in batch {
-                    let params: Vec<Param> = row.into_iter().map(Param).collect();
-                    let refs: Vec<&dyn ToSql> = params.iter().map(|p| p as &dyn ToSql).collect();
-                    client.execute(sql.as_str(), &refs).await?;
-                    written += 1;
+                for rows in batch.chunks(many) {
+                    let params: Vec<Param> = rows.iter().flatten().map(Param).collect();
+                    let params: Vec<&dyn ToSql> = params.iter().map(|p| p as &dyn ToSql).collect();
+                    let sql = match rows.len() {
+                        rows if rows == many => full.clone(),
+                        rows => insert(rows),
+                    };
+                    client.execute(sql, &params).await?;
+                    written += rows.len() as u64;
                 }
             }
             Next::Commit => return Ok(written),
@@ -900,11 +1083,11 @@ async fn insert_all(
     }
 }
 
-struct Param(Value);
+struct Param<'a>(&'a Value);
 
-impl ToSql for Param {
+impl ToSql for Param<'_> {
     fn to_sql(&self) -> ColumnData<'_> {
-        match &self.0 {
+        match self.0 {
             // An untyped NULL converts to any column type.
             Value::Null => ColumnData::String(None),
             Value::Bool(v) => ColumnData::Bit(Some(*v)),
@@ -1024,7 +1207,7 @@ fn decode(data: &ColumnData<'static>) -> Value {
 const DAYS_TO_1900: i64 = 693_595;
 
 /// `YYYY-MM-DD` for a count of days since 0001-01-01 (proleptic Gregorian).
-fn date(days: i64) -> String {
+pub(crate) fn date(days: i64) -> String {
     // Howard Hinnant's civil_from_days, shifted from 1970-01-01 to 0001-01-01.
     let z = days - 719_162 + 719_468;
     let era = z.div_euclid(146_097);
@@ -1111,6 +1294,18 @@ mod tests {
         assert!(counts_rows("SELECT 'CREATE VIEW' FROM t"));
         assert!(!counts_rows("CREATE OR ALTER PROCEDURE p AS SELECT 1"));
         assert!(!counts_rows("create view v as select 1"));
+    }
+
+    #[test]
+    fn results_are_counted_without_semicolons() {
+        assert_eq!(count_results("SELECT * FROM a SELECT * FROM b"), 2);
+        assert_eq!(count_results("SELECT 1 UNION ALL SELECT 2; EXEC p"), 2);
+        assert_eq!(count_results("WITH t AS (SELECT 1 AS n) SELECT * FROM t"), 1);
+        assert_eq!(
+            count_results("INSERT INTO a (n) SELECT n FROM b; SELECT * FROM a"),
+            1
+        );
+        assert_eq!(count_results("INSERT INTO a VALUES (1) SELECT * FROM a"), 1);
     }
 
     #[test]

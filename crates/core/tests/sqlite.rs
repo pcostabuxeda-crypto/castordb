@@ -16,6 +16,10 @@ use tokio::sync::Mutex;
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/transaction.rs"]
+mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 #[tokio::test]
 async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
@@ -27,8 +31,11 @@ async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError>
     // Permission takes precedence over CSV validation and opening the path.
     let plan = castordb_core::import::ImportPlan {
         path: fx.path.with_extension("missing.csv"),
-        delimiter: b',',
-        has_header: true,
+        options: castordb_core::import::Options {
+            delimiter: b',',
+            has_header: true,
+            sheet: 0,
+        },
         table: TableRef {
             name: "people".into(),
             schema: None,
@@ -37,7 +44,7 @@ async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError>
         columns: vec![],
     };
     assert!(matches!(
-        castordb_core::import::import_csv(driver.clone(), plan, Default::default(), |_| {}).await,
+        castordb_core::import::import_file(driver.clone(), plan, Default::default(), |_| {}).await,
         Err(DbError::ReadOnly)
     ));
     let mut cursor = driver.execute("SELECT * FROM pragma_query_only".into(), QueryOptions::new(10));
@@ -748,4 +755,219 @@ async fn insert_export_rebuilds_the_table() {
         copy,
     )
     .await;
+}
+
+#[tokio::test]
+async fn transactions() {
+    let fx = fixture().await;
+    transaction::exercise(ConnectionConfig::Sqlite {
+        path: fx.path.clone(),
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() -> Result<(), DbError> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = ConnectionConfig::Sqlite {
+        path: dir.path().join("backup.db"),
+    };
+    std::fs::File::create(dir.path().join("backup.db"))?;
+    let driver = connect(&config).await?;
+    let script = common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &[],
+        [
+            "CREATE TABLE \"a child\" (id INTEGER PRIMARY KEY AUTOINCREMENT, parent INT REFERENCES parent (id),
+               twice INT GENERATED ALWAYS AS (id * 2) STORED, note TEXT) -- a comment
+             ;
+             CREATE TABLE parent (id INTEGER PRIMARY KEY, next INT REFERENCES parent (id),
+               child INT REFERENCES \"a child\" (id), raw BLOB);
+             CREATE INDEX notes ON \"a child\" (note) WHERE note <> 'x';
+             CREATE VIEW a_view AS SELECT * FROM z_view -- the other one
+             ;
+             CREATE VIEW z_view AS SELECT note FROM \"a child\";
+             CREATE VIRTUAL TABLE words USING fts5(body);
+             INSERT INTO words VALUES ('beaver; dam');
+             INSERT INTO parent (id, raw) SELECT value, x'00ff' FROM generate_series(1, 1500);
+             INSERT INTO \"a child\" (id, parent, note) VALUES (7, 2, 'it''s :one'), (9, NULL, NULL);
+             UPDATE parent SET next = id + 1, child = 7 WHERE id < 1500;
+             CREATE TRIGGER log AFTER INSERT ON \"a child\" BEGIN
+               UPDATE parent SET raw = NULL; SELECT 1; END;"
+                .replace(
+                    "SELECT value, x'00ff' FROM generate_series(1, 1500)",
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500) SELECT i, x'00ff' FROM n",
+                )
+                .as_str(),
+            "PRAGMA foreign_keys = OFF; DROP VIEW a_view; DROP VIEW z_view; DROP TABLE words;
+             DROP TABLE \"a child\"; DROP TABLE parent; PRAGMA foreign_keys = ON",
+            "INSERT INTO \"a child\" (note) VALUES ('next')",
+        ],
+    )
+    .await;
+    assert!(!script.contains("words_data"), "{script}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() -> Result<(), DbError> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("failed.db");
+    std::fs::File::create(&path)?;
+    let driver = connect(&ConnectionConfig::Sqlite { path }).await?;
+    let sql = "CREATE TABLE people (id INTEGER); INSERT INTO people VALUES (1)";
+    let mut cursor = driver.execute(sql.into(), QueryOptions::new(1));
+    while cursor.next_page().await?.is_some() {}
+    common::a_failed_script_leaves_no_transaction(driver.as_ref(), "BEGIN", "people").await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() -> Result<(), DbError> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("design.db");
+    std::fs::File::create(&path)?;
+    let driver = connect(&ConnectionConfig::Sqlite { path }).await?;
+    common::a_design_creates_and_changes_a_table(driver.as_ref(), None, ["TEXT", "INTEGER", "VARCHAR(50)"])
+        .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() -> Result<(), DbError> {
+    let dir = tempfile::tempdir()?;
+    let config = |name: &str| -> Result<ConnectionConfig, DbError> {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "")?;
+        Ok(ConnectionConfig::Sqlite { path })
+    };
+    let drop = "DROP TABLE IF EXISTS castor_copy_a_child;; DROP TABLE IF EXISTS castor_copy_parent;; DROP TABLE IF EXISTS castor_copy_own";
+    let own = "CREATE TABLE castor_copy_own (id INTEGER PRIMARY KEY, code VARCHAR(2), price DECIMAL(4, 1), flag BOOLEAN,
+                 at DATETIME, raw BLOB, ratio REAL, untyped);;
+               INSERT INTO castor_copy_own VALUES (1, 'longer', 12345.678, 1, '2026-01-02T03:04:05', x'00ff', 0.1, 'x'),
+                 (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL)";
+    transfer::exercise(
+        config("a.db")?,
+        None,
+        [drop, own],
+        Some((config("b.db")?, None, drop)),
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() -> Result<(), DbError> {
+    let dir = tempfile::tempdir()?;
+    let config = |name: &str| -> Result<ConnectionConfig, DbError> {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "")?;
+        Ok(ConnectionConfig::Sqlite { path })
+    };
+    transfer::match_structures(config("a.db")?, config("b.db")?).await;
+
+    let new = "CREATE TABLE \"the places\" (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE);;
+        CREATE TABLE many (id INTEGER PRIMARY KEY, price REAL, twice REAL AS (price * 2),
+          place INTEGER REFERENCES \"the places\" (id) ON DELETE CASCADE, other INTEGER, needed TEXT NOT NULL,
+          FOREIGN KEY (other) REFERENCES \"the places\" (id));;
+        CREATE TRIGGER made AFTER INSERT ON \"the places\" BEGIN UPDATE many SET price = 0; DELETE FROM many WHERE id = 7; END";
+    let there = "CREATE TABLE many (id INTEGER PRIMARY KEY, price TEXT);; INSERT INTO many VALUES (1, '2')";
+    let hand = [
+        "many.price: it should be REAL",
+        "many.needed: it is added without NOT NULL",
+        "ADD COLUMN \"twice\" REAL AS (price * 2);",
+        "\"place\" INTEGER REFERENCES \"the places\" (id) ON DELETE CASCADE;",
+        "\"other\" INTEGER REFERENCES \"the places\" (\"id\");",
+        "CREATE TRIGGER made",
+    ];
+    transfer::match_own(config("c.db")?, config("d.db")?, [new, there], &hand).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() -> Result<(), DbError> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("a.db");
+    std::fs::write(&path, "")?;
+    transfer::invent(ConnectionConfig::Sqlite { path }).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() {
+    let fx = fixture().await;
+    let change = "UPDATE people SET score = 1";
+    common::a_script_returns_every_result(fx.driver.as_ref(), "people", change).await;
+
+    // A long result does not hold back the statement after it.
+    let long =
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10001) SELECT i FROM n";
+    let sql = format!("{long}; SELECT 2");
+    let mut cursor = fx.driver.execute(sql, QueryOptions::new(10));
+    let page = cursor.next_page().await.expect("page").expect("first");
+    assert!(page.cut && page.complete && page.rows.len() == castordb_core::KEPT_ROWS);
+    let page = cursor.next_page().await.expect("page").expect("second");
+    assert!(page.done && page.result == 1);
+}
+
+#[tokio::test]
+async fn engine_sends_every_result_and_exports_one() {
+    let fx = fixture().await;
+    let (handle, mut events) = engine::spawn(10);
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await
+            .expect("event in time")
+            .expect("engine alive")
+    };
+    let send = |request| handle.send(request).expect("send");
+    let path = fx.path.clone();
+    send(Request::Connect(ConnectionConfig::Sqlite { path }));
+    assert!(matches!(next().await, Event::Connected { .. }));
+
+    let sql = "SELECT 1 AS a; SELECT 2 AS b; SELECT id FROM people ORDER BY id".into();
+    send(Request::Execute { id: 1, sql });
+    let mut pages = Vec::new();
+    for _ in 0..3 {
+        match next().await {
+            Event::Page { id: 1, page } => pages.push(page),
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!(
+        pages.iter().map(|page| page.result).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+
+    // Exporting the first result leaves the last one open.
+    let csv = fx.path.with_extension("csv");
+    send(Request::Export {
+        id: 1,
+        rest: false,
+        path: csv.clone(),
+        output: castordb_core::ExportFormat::Csv.into(),
+        columns: Arc::clone(&pages[0].columns),
+        loaded: Arc::new(pages[0].rows.clone()),
+    });
+    loop {
+        match next().await {
+            Event::ExportProgress { .. } => {}
+            Event::ExportFinished {
+                rows_written,
+                cursor_drained,
+                ..
+            } => {
+                assert!(rows_written == 1 && !cursor_drained);
+                break;
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    let text = std::fs::read_to_string(csv).expect("csv");
+    assert_eq!(text.lines().collect::<Vec<_>>(), ["a", "1"]);
+    send(Request::FetchMore { id: 1 });
+    match next().await {
+        Event::Page { id: 1, page } => assert_eq!(page.rows[0], [Value::Int(11)]),
+        other => panic!("unexpected event: {other:?}"),
+    }
 }

@@ -7,6 +7,84 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+### Added
+
+- A script with several queries shows every result, each in its own tab under the editor. Before,
+  only the first one was shown. If a statement fails, the results before it stay.
+- The core API adds `Page::result`, `Page::complete`, `Page::cut`, `KEPT_ROWS` and the `rest` field
+  of `Request::Export`. A page that is `complete` but not `done` is followed by the next result.
+- Folders for saved connections. **Import connections** and **Export connections** move them between
+  computers in a file that never has passwords.
+- Zoom the whole window from 80% to 200% with **Ctrl/Cmd and +**, **Ctrl/Cmd and -** and
+  **Ctrl/Cmd+0**, or from the home page. CastorDB remembers the size.
+- Import Excel, OpenDocument, JSON and Parquet files into a table of any engine, with the same preview,
+  type choice and single transaction as CSV. **Import CSV** is now **Import file**.
+- The core API adds `import::Format`, `import::Options` and `import::local_literal`, and renames
+  `import_csv` to `import_file` and `CsvPreview` to `Preview`.
+- **Functions and procedures** in the explorer lists the ones in the database and opens their code
+  in a query tab. It works on PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse and DuckDB.
+- The core API adds the `routines` module, `Request::ListRoutines`, `Request::LoadRoutine`,
+  `Event::RoutinesListed` and `Event::RoutineLoaded`.
+- Transactions for SQLite, DuckDB, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle. Click
+  **Begin transaction**, run your changes, look at the result and then **Commit** or **Roll back**.
+  A run that fails undoes only itself where the engine allows it. Disconnecting or closing
+  asks first.
+- **Find a value** looks for a text in every table and column of a database, counts the rows
+  that have it and opens them with one click.
+- Create and modify tables with a form for columns, types, keys and indexes that always shows
+  the SQL before it runs.
+- **Back up** saves the tables and views you choose, with their rows, in one SQL file that
+  creates them again on the same engine.
+- **Copy tables** takes tables with their rows, primary keys and foreign keys from one
+  connection to another, even to a different engine. The **Compare** button is now called
+  **Compare or copy**.
+- **Compare rows** can write the SQL that gives the target the same rows as the baseline. It opens
+  in a new tab, to check it before you run it.
+- **Compare schemas** can write the SQL that gives the target the same tables and columns as the
+  baseline. Statements that would delete data are left as comments.
+- **Test data**, in the structure of a table, fills it with invented rows that look real and respect its
+  types, unique columns and foreign keys.
+- Scripts for MySQL can have `DELIMITER` lines, as in files made by `mysqldump`.
+- The core API adds the `search` module.
+- The core API adds the `design` module.
+- The core API adds the `backup` module, `Request::Backup`, `Event::Backup` and `Structure::parts`.
+- The core API adds the `schema::compare::script` module.
+- The core API adds the `fake` module, `Request::Fill` and `Event::Fill`.
+- The core API adds the `sync` module and `Request::ReadStructure`.
+- The core API adds the `transfer` module, `Request::Copy` and `Event::Copy`.
+- The core API adds the `transaction` module, `DatabaseDriver::begin`, `Request::Begin`,
+  `Request::Commit`, `Request::Rollback` and `Event::Transaction`.
+- The Windows executable shows its product name, description and version under
+  **Properties > Details**.
+- A [code signing policy](CODE_SIGNING.md) with the privacy policy, and
+  uninstall instructions in the README. Releases are not signed yet.
+
+### Changed
+
+- Imports into DuckDB, MySQL, MariaDB and SQL Server write many rows at a time and take
+  much less time.
+
+### Fixed
+
+- **Compare rows** no longer lists the same moment as changed when the two engines write its
+  time zone in different ways.
+- DuckDB columns of type `TIMESTAMPTZ` can be read. Every query with one failed.
+- Imports into ClickHouse and libSQL no longer lose the last digit of some decimal numbers.
+- SQL Server columns of type `xml` no longer show as `xml(max)`.
+- A script no longer waits until you have scrolled through a long result to run the statements
+  after it.
+- **Run** takes the whole of a SQL Server procedure, function or trigger, and of a MySQL one between
+  `DELIMITER` lines, instead of stopping at its first `;`.
+- A script that fails after its own `BEGIN` no longer leaves the transaction open, which could
+  lock a SQLite file or make later PostgreSQL queries fail.
+- The window closes even if the session recovery copy cannot be saved, unless there are
+  unsaved drafts to keep. Saving now waits for a moment when an antivirus or another
+  program is using the file.
+- `INSERT` statements for Oracle write line breaks as `CHR(10)`, because SQL*Plus stops at a line
+  that ends in `;` even inside a text.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added
@@ -334,7 +412,8 @@ First public version. Requires Rust 1.94 or newer to build from source.
   row copy as tab-separated values, streaming CSV export.
 - Status bar with row counts, affected rows and execution time.
 
-[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/pcostabuxeda-crypto/castordb/compare/v0.3.0...v0.4.0

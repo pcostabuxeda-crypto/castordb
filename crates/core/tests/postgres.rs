@@ -21,6 +21,12 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/routines.rs"]
+mod routines;
+#[path = "common/transaction.rs"]
+mod transaction;
+#[path = "common/transfer.rs"]
+mod transfer;
 
 #[tokio::test]
 async fn read_only_blocks_writes_but_preserves_browsing() -> Result<(), DbError> {
@@ -568,11 +574,10 @@ async fn csv_import_copies_rows_and_rolls_back_on_error() {
     }
     std::fs::write(&csv, &text).expect("write csv");
     let preview = import::preview(&csv, None).expect("preview");
-    assert_eq!(preview.delimiter, b';');
+    assert_eq!(preview.options.delimiter, b';');
     let plan = ImportPlan {
         path: csv.clone(),
-        delimiter: preview.delimiter,
-        has_header: preview.has_header,
+        options: preview.options,
         table: TableRef {
             schema: Some(schema.into()),
             name: "People".into(),
@@ -586,7 +591,7 @@ async fn csv_import_copies_rows_and_rolls_back_on_error() {
             })
             .collect(),
     };
-    let rows = import::import_csv(
+    let rows = import::import_file(
         Arc::clone(&driver),
         plan.clone(),
         CancellationToken::new(),
@@ -641,7 +646,7 @@ async fn csv_import_copies_rows_and_rolls_back_on_error() {
         ],
         ..plan
     };
-    let error = import::import_csv(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
+    let error = import::import_file(Arc::clone(&driver), into_scores, CancellationToken::new(), |_| {})
         .await
         .expect_err("check violation");
     assert!(error.to_string().contains("scores_points_check"), "{error}");
@@ -775,4 +780,177 @@ async fn rows_match_another_engine() {
     let config = PostgresConfig::from_url(&require_pg!()).expect("url");
     let types = ["BOOLEAN", "NUMERIC", "TIMESTAMP", "DATE", "UUID", "FLOAT8"];
     common::rows_match_another_engine(ConnectionConfig::Postgres(config), Some("public"), types, "").await;
+}
+
+#[tokio::test]
+async fn transactions() {
+    let url = require_pg!();
+    let driver = driver(&url).await;
+    run_all(&driver, "DROP TABLE IF EXISTS tx_people, tx_other", 10)
+        .await
+        .expect("clean");
+    let config = PostgresConfig::from_url(&url).expect("url");
+    transaction::exercise(ConnectionConfig::Postgres(config)).await;
+}
+
+#[tokio::test]
+async fn a_backup_can_be_run_again() {
+    let driver = driver(&require_pg!()).await;
+    let drop = "DROP SCHEMA IF EXISTS castor_backup, \"castor 2\" CASCADE";
+    let mut cursor = driver.execute(drop.into(), QueryOptions::new(1));
+    while cursor.next_page().await.expect("drop").is_some() {}
+    common::a_backup_can_be_run_again(
+        driver.as_ref(),
+        &["castor_backup", "castor 2"],
+        [
+            "CREATE SCHEMA castor_backup; CREATE SCHEMA \"castor 2\"; SET search_path = castor_backup;
+             CREATE TYPE mood AS ENUM ('sad', 'it''s');
+             CREATE TABLE parent (id SERIAL PRIMARY KEY, next INT REFERENCES parent, feelings mood[], code INT);
+             CREATE UNIQUE INDEX codes ON parent (code);
+             CREATE TABLE \"castor 2\".\"a 'child\" (\"i'd\" INT GENERATED ALWAYS AS IDENTITY (START 5) PRIMARY KEY,
+               parent INT REFERENCES parent, code INT REFERENCES parent (code),
+               twice INT GENERATED ALWAYS AS (parent * 2) STORED, note TEXT CHECK (note <> ''));
+             ALTER TABLE parent ADD child INT REFERENCES \"castor 2\".\"a 'child\";
+             CREATE TABLE days (day DATE, id INT, PRIMARY KEY (day, id)) PARTITION BY RANGE (day);
+             CREATE TABLE days_2026 PARTITION OF days FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+             CREATE TABLE days_rest PARTITION OF days DEFAULT; CREATE INDEX ids ON days (id);
+             INSERT INTO days VALUES ('2026-05-01', 1), ('2020-01-01', 2);
+             INSERT INTO parent (feelings, code) SELECT ARRAY['it''s', 'sad']::mood[], n FROM generate_series(1, 1500) n;
+             INSERT INTO \"castor 2\".\"a 'child\" (parent, code, note) VALUES (2, 3, E'back\\\\slash; \\n:one'), (NULL, NULL, NULL);
+             UPDATE parent SET next = id + 1, child = 5 WHERE id < 1500;
+             CREATE FUNCTION wipe() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.feelings := NULL; RETURN NEW; END $$;
+             CREATE TRIGGER wipe BEFORE INSERT ON parent FOR EACH ROW EXECUTE FUNCTION wipe();
+             CREATE VIEW z_view AS SELECT note FROM \"castor 2\".\"a 'child\"; CREATE VIEW a_view AS SELECT * FROM z_view;
+             CREATE MATERIALIZED VIEW kept AS SELECT count(*) AS n FROM parent; CREATE UNIQUE INDEX kept_n ON kept (n);
+             RESET search_path",
+            drop,
+            "INSERT INTO castor_backup.parent (code) VALUES (NULL);
+             INSERT INTO \"castor 2\".\"a 'child\" (parent) VALUES (1);",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_script_leaves_no_transaction() {
+    let driver = driver(&require_pg!()).await;
+    let setup = "DROP SCHEMA IF EXISTS castor_failed CASCADE; CREATE SCHEMA castor_failed; \
+                 CREATE TABLE castor_failed.people AS SELECT 1 AS id";
+    let mut cursor = driver.execute(setup.into(), QueryOptions::new(1));
+    while cursor.next_page().await.expect("setup").is_some() {}
+    common::a_failed_script_leaves_no_transaction(driver.as_ref(), "BEGIN", "castor_failed.people").await;
+}
+
+#[tokio::test]
+async fn a_design_creates_and_changes_a_table() {
+    let driver = driver(&require_pg!()).await;
+    let setup = "DROP SCHEMA IF EXISTS castor_design CASCADE; CREATE SCHEMA castor_design";
+    let mut cursor = driver.execute(setup.into(), QueryOptions::new(1));
+    while cursor.next_page().await.expect("setup").is_some() {}
+    let types = ["varchar(20)", "bigint", "character varying(50)"];
+    common::a_design_creates_and_changes_a_table(driver.as_ref(), Some("castor_design".into()), types).await;
+}
+
+#[tokio::test]
+async fn tables_go_to_another_engine_and_back() {
+    let url = require_pg!();
+    let config = || ConnectionConfig::Postgres(PostgresConfig::from_url(&url).expect("url"));
+    let clean = |schema: &str| {
+        format!("DROP SCHEMA IF EXISTS {schema} CASCADE;; DROP TYPE IF EXISTS castor_mood;; CREATE SCHEMA {schema}")
+    };
+    let own = "CREATE TABLE castor_here.castor_copy_own (id serial PRIMARY KEY, code char(3), price numeric, span interval,
+                 tags text[], doc jsonb, at timestamptz(3), clock timetz, ip inet, place point, bits bit(4), small smallint);;
+               INSERT INTO castor_here.castor_copy_own VALUES
+                 (1, 'ab', 1234567890.0123456789, '1 day 02:03', '{a,\"b c\",NULL}', '{\"b\": [1, null]}',
+                  '2026-01-02 03:04:05.678+05:30', '03:04:05+02', '10.0.0.1/8', '(1.5,2)', '1010', 7),
+                 (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)";
+    transfer::exercise(
+        config(),
+        Some("castor_here"),
+        [&clean("castor_here"), own],
+        Some((config(), Some("castor_there"), &clean("castor_there"))),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_script_gives_a_database_the_tables_of_another() {
+    let url = require_pg!();
+    let driver = driver(&url).await;
+    for name in ["castor_sync", "castor_sync2"] {
+        for sql in [
+            format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
+            format!("CREATE DATABASE {name}"),
+        ] {
+            let mut cursor = driver.execute(sql, QueryOptions::new(1));
+            while cursor.next_page().await.expect("database").is_some() {}
+        }
+    }
+    let config = |database: &str| {
+        let mut config = PostgresConfig::from_url(&url).expect("url");
+        config.database = database.into();
+        ConnectionConfig::Postgres(config)
+    };
+    transfer::match_structures(config("castor_sync"), config("castor_sync2")).await;
+
+    let new = "CREATE SCHEMA \"Shop\";; CREATE TYPE castor_mood AS ENUM ('good', 'bad');;
+        CREATE TABLE \"Shop\".castor_sync_places (a INT, b INT, mood castor_mood, PRIMARY KEY (a, b));;
+        CREATE TABLE castor_sync_many (id SERIAL PRIMARY KEY, n INT GENERATED ALWAYS AS IDENTITY, a INT, b INT, price NUMERIC(9, 2) NOT NULL DEFAULT 0,
+          double NUMERIC GENERATED ALWAYS AS (price * 2) STORED, mood castor_mood DEFAULT 'good', tags TEXT[] DEFAULT '{}',
+          FOREIGN KEY (b, a) REFERENCES \"Shop\".castor_sync_places (b, a) ON UPDATE CASCADE ON DELETE SET NULL)";
+    // The key is the same with its columns in another order.
+    let new = new.replace("PRIMARY KEY (a, b)", "PRIMARY KEY (b, a)");
+    let there = "CREATE TABLE castor_sync_many (id INT NOT NULL, a INT, PRIMARY KEY (id));; INSERT INTO castor_sync_many VALUES (1, NULL)";
+    transfer::match_own(config("castor_sync"), config("castor_sync2"), [&new, there], &[]).await;
+}
+
+#[tokio::test]
+async fn invented_rows_fit_their_tables() {
+    let url = require_pg!();
+    let driver = driver(&url).await;
+    for sql in [
+        "DROP DATABASE IF EXISTS castor_fake WITH (FORCE)",
+        "CREATE DATABASE castor_fake",
+    ] {
+        let mut cursor = driver.execute(sql.into(), QueryOptions::new(1));
+        while cursor.next_page().await.expect("database").is_some() {}
+    }
+    let mut config = PostgresConfig::from_url(&url).expect("url");
+    config.database = "castor_fake".into();
+    transfer::invent(ConnectionConfig::Postgres(config)).await;
+}
+
+#[tokio::test]
+async fn routines_are_listed_and_created_again() {
+    let driver = driver(&require_pg!()).await;
+    let mut cursor = driver.execute(
+        "DROP SCHEMA IF EXISTS castor_code CASCADE; CREATE SCHEMA castor_code".into(),
+        QueryOptions::new(10),
+    );
+    while cursor.next_page().await.expect("schema").is_some() {}
+    routines::routines_are_listed_and_created_again(
+        driver.as_ref(),
+        &[
+            (
+                "function castor_code.Add One(a integer)",
+                "CREATE FUNCTION castor_code.\"Add One\"(a int) RETURNS int LANGUAGE plpgsql
+                 AS $$ BEGIN a := a; RETURN a + 1; END $$",
+                "DROP FUNCTION castor_code.\"Add One\"(int)",
+            ),
+            (
+                "procedure castor_code.tidy(IN note text)",
+                "CREATE PROCEDURE castor_code.tidy(note text) LANGUAGE sql AS 'SELECT 1; SELECT note'",
+                "DROP PROCEDURE castor_code.tidy(text)",
+            ),
+        ],
+    )
+    .await
+    .expect("routines");
+}
+
+#[tokio::test]
+async fn a_script_returns_every_result() {
+    let driver = fixture(&require_pg!(), "castor_results").await;
+    let change = "UPDATE castor_results.people SET active = true";
+    common::a_script_returns_every_result(driver.as_ref(), "castor_results.people", change).await;
 }

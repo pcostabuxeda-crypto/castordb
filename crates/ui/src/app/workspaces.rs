@@ -27,6 +27,7 @@ impl Workspace {
             .tabs
             .iter()
             .any(|tab| tab.is_busy() || tab.exporting.is_some())
+            || self.app.backup.running().is_some()
     }
 
     fn can_switch(&self) -> bool {
@@ -237,6 +238,7 @@ impl Desktop {
                             return task;
                         }
                     }
+                    Event::Copy { id, status } => return self.copy_status(*id, status.clone()),
                     Event::Connected { .. } | Event::Disconnected | Event::ConnectFailed(_) => {
                         self.comparison = None;
                     }
@@ -251,6 +253,8 @@ impl Desktop {
                 message,
                 Message::ProfilesLoaded(_)
                     | Message::ProfilesSaved(_)
+                    | Message::ProfilesPicked(_)
+                    | Message::ProfilesExported(_)
                     | Message::HistoryLoaded(_)
                     | Message::HistorySaved(_)
             ) =>
@@ -273,7 +277,10 @@ impl Desktop {
     fn finish(&mut self, task: Task<Message>) -> Task<Action> {
         let current = &mut self.workspaces[self.active];
         let id = current.id;
-        if current.app.pending_close.is_some() || current.app.closing.is_none() {
+        if current.app.pending_close.is_some()
+            || current.app.closing.is_none()
+            || current.app.in_transaction()
+        {
             return task.map(move |m| Action::Scoped(id, m));
         }
         match current.app.closing.take() {
@@ -290,7 +297,11 @@ impl Desktop {
                 restore
             }
             Some(CloseTarget::Window(window)) => {
-                if let Some(index) = self.workspaces.iter().position(Workspace::dirty) {
+                if let Some(index) = self
+                    .workspaces
+                    .iter()
+                    .position(|workspace| workspace.dirty() || workspace.app.in_transaction())
+                {
                     let _ = self.activate(index);
                     let workspace = &mut self.workspaces[index];
                     let id = workspace.id;
@@ -334,6 +345,8 @@ impl Desktop {
             };
             let status = if item.busy() {
                 "  Running…"
+            } else if item.app.in_transaction() {
+                "  Transaction"
             } else if item.dirty() {
                 "  •"
             } else {
@@ -374,9 +387,12 @@ impl Desktop {
         .padding([6, 10])
         .on_press_maybe(enabled.then_some(Action::New));
         let compare = button(
-            row![Icon::Columns.draw(15.0, ui::SOFT), text("Compare").size(13)]
-                .spacing(6)
-                .align_y(iced::Center),
+            row![
+                Icon::Columns.draw(15.0, ui::SOFT),
+                text("Compare or copy").size(13)
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
         )
         .style(ui::secondary)
         .padding([6, 10])

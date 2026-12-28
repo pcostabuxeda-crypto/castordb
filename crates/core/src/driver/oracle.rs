@@ -32,8 +32,9 @@ use crate::config::{DriverKind, OracleConfig, SslMode};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
 use crate::plan::PlanRow;
-use crate::query::{self, PageSender, QueryCursor, QueryOptions};
+use crate::query::{self, PageSender, QueryCursor, QueryOptions, Results};
 use crate::structure::Structure;
+use crate::transaction::{State, SAVEPOINT};
 use crate::types::{ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableRef, Value};
 use relay::{Interrupt, Relay, Tls};
 
@@ -45,6 +46,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_IDLE: Duration = Duration::from_secs(600);
 /// How long the server may take to answer an interrupt.
 const INTERRUPT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a cancelled run of a transaction has to notice it between two rows.
+const GRACE: Duration = Duration::from_millis(200);
 /// Rows per round trip, whatever the page size.
 const MAX_FETCH: usize = 1000;
 
@@ -354,6 +357,17 @@ impl DatabaseDriver for OracleDriver {
         self.pool.read(move |conn| catalog::structure(conn, &table)).await
     }
 
+    async fn begin(&self) -> Result<Box<dyn crate::transaction::Session>, DbError> {
+        if self.read_only {
+            return Err(DbError::ReadOnly);
+        }
+        // Every session here is in a transaction: the driver has no autocommit.
+        Ok(Box::new(Open {
+            conn: Some(self.pool.get().await?),
+            state: State::Open,
+        }))
+    }
+
     async fn apply_edits(&self, plan: &crate::edits::EditPlan) -> Result<(), DbError> {
         if self.read_only {
             return Err(DbError::ReadOnly);
@@ -390,7 +404,7 @@ impl DatabaseDriver for OracleDriver {
                     if read_only {
                         run_protected(conn, &sql, &pages)
                     } else {
-                        run_script(conn, &sql, &pages)
+                        run_script(conn, &sql, &pages, true).map(|_| ())
                     }
                 })
                 .await;
@@ -497,12 +511,11 @@ struct Pages {
 }
 
 impl Pages {
-    fn send(&self, page: Page) -> Result<(), DbError> {
-        self.handle
-            .block_on(query::send_page(&self.tx, &self.cancel, page))
+    fn send(&self, page: Option<Page>) -> Result<(), DbError> {
+        self.handle.block_on(query::send(&self.tx, &self.cancel, page))
     }
 
-    /// Sends the full pages of a result and returns what is left for the last one.
+    /// Reads a result into `results`, sending its full pages.
     /// With `release`, commits before the first of them: the rest waits until the
     /// user scrolls, which must not hold locks. Errors in the first page still
     /// undo the script.
@@ -510,8 +523,10 @@ impl Pages {
         &self,
         conn: &Connection,
         sql: &str,
+        results: &mut Results,
+        last: bool,
         mut release: bool,
-    ) -> Result<(Arc<[ColumnMeta]>, Vec<Row>), DbError> {
+    ) -> Result<(), DbError> {
         let fetch = self.size.min(MAX_FETCH) as u32;
         let statement = conn.statement(sql)?.fetch_array_size(fetch).prefetch_rows(fetch);
         let cursor = statement.build()?.query(&[])?;
@@ -523,53 +538,178 @@ impl Pages {
                 type_name: column.data_type(),
             })
             .collect();
-        let mut rows = Vec::new();
+        self.send(results.begin(columns, last))?;
         for row in cursor {
             if self.cancel.is_cancelled() {
                 return Err(DbError::Cancelled);
             }
             let row = row?;
-            rows.push(
-                row.columns()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, column)| decode(&row, index, column))
-                    .collect::<Result<Row, _>>()?,
-            );
-            if rows.len() == self.size {
+            let values = row
+                .columns()
+                .iter()
+                .enumerate()
+                .map(|(index, column)| decode(&row, index, column))
+                .collect::<Result<Row, _>>()?;
+            if let Some(page) = results.push(values) {
                 if std::mem::take(&mut release) {
                     conn.commit()?;
                 }
-                self.send(Page {
-                    columns: Arc::clone(&columns),
-                    rows: std::mem::take(&mut rows),
-                    done: false,
-                    rows_affected: None,
-                })?;
+                self.send(Some(page))?;
+                if results.is_cut() {
+                    break;
+                }
             }
         }
-        Ok((columns, rows))
+        self.send(results.end_statement())
     }
 }
 
 fn run_protected(conn: &Connection, sql: &str, pages: &Pages) -> Result<(), DbError> {
     let statement = crate::sql::read_only_statement(DriverKind::Oracle, sql)?;
     conn.execute("SET TRANSACTION READ ONLY", &[])?;
-    let (columns, rows) = pages.stream(conn, statement, false)?;
+    let mut results = Results::new(pages.size);
+    pages.stream(conn, statement, &mut results, true, false)?;
     conn.rollback()?;
-    pages.send(Page {
-        columns,
-        rows,
-        done: true,
-        rows_affected: Some(0),
-    })
+    pages.send(Some(results.finish(Some(0))))
 }
 
-/// Runs the statements of a script in order and shows its first result.
-fn run_script(conn: &Connection, sql: &str, pages: &Pages) -> Result<(), DbError> {
+/// The session of an open transaction.
+struct Open {
+    /// Empty if a run took it and never returned.
+    conn: Option<Pooled>,
+    state: State,
+}
+
+/// `None` until the transaction changes something.
+fn transaction_id(conn: &Connection) -> Result<Option<String>, DbError> {
+    let rows = catalog::rows(
+        conn,
+        "SELECT DBMS_TRANSACTION.LOCAL_TRANSACTION_ID FROM DUAL",
+        &[],
+    )?;
+    Ok(rows.into_iter().flatten().flatten().next())
+}
+
+#[async_trait]
+impl crate::transaction::Session for Open {
+    async fn run(
+        &mut self,
+        sql: &str,
+        page_size: usize,
+        pages: &PageSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), DbError> {
+        let conn = self.conn.take().ok_or(DbError::NotConnected)?;
+        let sent = Arc::new(AtomicBool::new(false));
+        let watch = {
+            let interrupt = conn.session.relay.interrupt();
+            let (cancel, sent) = (cancel.clone(), Arc::clone(&sent));
+            tokio::spawn(async move {
+                cancel.cancelled().await;
+                // Rows stop without it.
+                tokio::time::sleep(GRACE).await;
+                sent.store(true, Ordering::Relaxed);
+                stop_on_cancel(interrupt, cancel).await;
+            })
+        };
+        let pages = Pages {
+            tx: pages.clone(),
+            cancel: cancel.clone(),
+            size: page_size.max(1),
+            handle: Handle::current(),
+        };
+        let sql = sql.to_owned();
+        let (conn, result) = blocking(move || {
+            let result = conn
+                .session
+                .conn
+                .as_ref()
+                .ok_or(DbError::NotConnected)
+                .and_then(|conn| {
+                    let before = transaction_id(conn)?;
+                    conn.execute(&format!("SAVEPOINT {SAVEPOINT}"), &[])?;
+                    let done = run_script(conn, &sql, &pages, false)?;
+                    let after = transaction_id(conn)?;
+                    // PL/SQL can commit too, and then it is another transaction.
+                    let committed = match before {
+                        Some(_) => after != before,
+                        None => after.is_none() && done.affected > 0,
+                    };
+                    Ok(done.ddl || committed)
+                });
+            Ok((conn, result))
+        })
+        .await?;
+        watch.abort();
+        // An interrupt that stopped nothing may still be on its way.
+        let interrupted = matches!(&result, Err(DbError::Oracle(error)) if error.contains("ORA-01013"));
+        self.state = match &result {
+            _ if sent.load(Ordering::Relaxed) && !interrupted => State::Over,
+            Ok(true) => State::Restarted,
+            _ => State::Open,
+        };
+        self.conn = Some(conn);
+        if cancel.is_cancelled() {
+            return Err(DbError::Cancelled);
+        }
+        result.map(|_| ())
+    }
+
+    async fn settle(&mut self, keep: bool) -> State {
+        if keep || self.state == State::Over {
+            return self.state;
+        }
+        let Some(conn) = self.conn.take() else {
+            return State::Over;
+        };
+        let undone = blocking(move || {
+            let session = conn.session.conn.as_ref().ok_or(DbError::NotConnected)?;
+            let result = session.execute(&format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}"), &[]);
+            Ok((result.map(|_| ()).map_err(DbError::from), conn))
+        });
+        match undone.await {
+            Ok((result, conn)) => {
+                self.conn = Some(conn);
+                match result {
+                    Ok(()) => State::Open,
+                    // It went with the transaction it was in.
+                    Err(DbError::Oracle(error)) if error.contains("ORA-01086") => State::Restarted,
+                    Err(_) => State::Over,
+                }
+            }
+            Err(_) => State::Over,
+        }
+    }
+
+    async fn end(&mut self, commit: bool) -> Result<(), DbError> {
+        let conn = self.conn.take().ok_or(DbError::NotConnected)?;
+        blocking(move || {
+            let session = conn.session.conn.as_ref().ok_or(DbError::NotConnected)?;
+            let ended = if commit {
+                session.commit()
+            } else {
+                session.rollback()
+            };
+            Ok(ended?)
+        })
+        .await
+    }
+}
+
+/// What a script did.
+struct Done {
+    /// It has DDL, which commits by itself.
+    ddl: bool,
+    affected: u64,
+}
+
+/// Runs the statements of a script in order and sends their results.
+/// Without `commit`, leaves the transaction open.
+fn run_script(conn: &Connection, sql: &str, pages: &Pages, commit: bool) -> Result<Done, DbError> {
     let statements = crate::params::statements(DriverKind::Oracle, sql);
-    let mut shown = None;
+    let mut results = Results::new(pages.size);
     let mut affected = 0u64;
+    let mut ddl = false;
     // Such as "the password will expire", which says nothing of this script.
     let warning = conn.last_warning()?;
     for (index, range) in statements.iter().enumerate() {
@@ -587,17 +727,14 @@ fn run_script(conn: &Connection, sql: &str, pages: &Pages) -> Result<(), DbError
         let mut statement = conn.statement(text)?.build()?;
         if statement.is_query() {
             drop(statement);
-            if shown.is_some() {
-                conn.query(text, &[])?;
-                continue;
-            }
+            let last = index + 1 == statements.len();
             // The rows of `FOR UPDATE` cannot be read after a commit.
-            let release =
-                index > 0 && index + 1 == statements.len() && !text.to_uppercase().contains("UPDATE");
-            shown = Some(pages.stream(conn, text, release)?);
+            let release = commit && index > 0 && last && !text.to_uppercase().contains("UPDATE");
+            pages.stream(conn, text, &mut results, last, release)?;
             continue;
         }
         let dml = statement.is_dml();
+        ddl |= statement.is_ddl();
         let result = statement.execute(&[])?;
         if dml {
             affected = affected.saturating_add(result.rows_affected());
@@ -606,14 +743,11 @@ fn run_script(conn: &Connection, sql: &str, pages: &Pages) -> Result<(), DbError
             return Err(compile_error(conn));
         }
     }
-    conn.commit()?;
-    let (columns, rows) = shown.unwrap_or_else(|| (Arc::from(Vec::new()), Vec::new()));
-    pages.send(Page {
-        columns,
-        rows,
-        done: true,
-        rows_affected: Some(affected),
-    })
+    if commit {
+        conn.commit()?;
+    }
+    pages.send(Some(results.finish(Some(affected))))?;
+    Ok(Done { ddl, affected })
 }
 
 /// Oracle keeps PL/SQL that does not compile and only warns about it.
@@ -797,34 +931,47 @@ fn insert_all(
         let Next::Rows(batch) = next()? else {
             return Ok(written);
         };
-        let batch: Vec<Vec<Option<String>>> = batch
+        // Every row must send the same type to a column, also for NULL.
+        let binary: Vec<bool> = (0..columns.len())
+            .map(|at| {
+                batch
+                    .iter()
+                    .any(|row| matches!(row.get(at), Some(Value::Bytes(_))))
+            })
+            .collect();
+        let batch: Vec<Vec<Box<dyn ToDbValue>>> = batch
             .into_iter()
             .map(|row| {
                 row.into_iter()
-                    .zip(&moments)
-                    .map(|(value, moment)| match value {
-                        Value::Null => None,
-                        Value::Bool(value) => Some(u8::from(value).to_string()),
-                        Value::Text(text) => Some(match moment {
-                            Some(moment) => moment.write(&text),
-                            None => text,
-                        }),
-                        Value::Int(value) => Some(value.to_string()),
-                        Value::Float(value) => Some(value.to_string()),
-                        // A CSV file holds no bytes.
-                        Value::Bytes(_) => None,
-                    })
+                    .zip(moments.iter().zip(&binary))
+                    .map(|(value, (moment, binary))| bind(value, *moment, *binary))
                     .collect()
             })
             .collect();
         let cells: Vec<Vec<&dyn ToDbValue>> = batch
             .iter()
-            .map(|row| row.iter().map(|cell| cell as &dyn ToDbValue).collect())
+            .map(|row| row.iter().map(|cell| cell.as_ref()).collect())
             .collect();
         let rows: Vec<&[&dyn ToDbValue]> = cells.iter().map(Vec::as_slice).collect();
         conn.execute_batch(&sql, rows.as_slice())?;
         written += batch.len() as u64;
     }
+}
+
+fn bind(value: Value, moment: Option<Moment>, binary: bool) -> Box<dyn ToDbValue> {
+    let text = match value {
+        Value::Null if binary => return Box::new(None::<Vec<u8>>),
+        Value::Bytes(bytes) => return Box::new(Some(bytes)),
+        Value::Null => None,
+        Value::Bool(value) => Some(u8::from(value).to_string()),
+        Value::Text(text) => Some(match moment {
+            Some(moment) => moment.write(&text),
+            None => text,
+        }),
+        Value::Int(value) => Some(value.to_string()),
+        Value::Float(value) => Some(value.to_string()),
+    };
+    Box::new(text)
 }
 
 /// What a date column can hold.

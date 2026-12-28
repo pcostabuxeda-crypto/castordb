@@ -159,6 +159,22 @@ pub fn view(busy: bool, session_enabled: Option<bool>) -> Element<'static, Messa
             )
         },
     );
+    let zoom = |label, change| {
+        button(text(label).size(13))
+            .padding([5, 10])
+            .style(ui::quiet)
+            .on_press(Message::Zoom(change))
+    };
+    let look = row![
+        themes,
+        space().width(Fill),
+        text("Zoom").size(14),
+        zoom("−".to_string(), ui::Zoom::Out),
+        zoom(format!("{}%", ui::zoom()), ui::Zoom::Reset),
+        zoom("+".to_string(), ui::Zoom::In),
+    ]
+    .spacing(6)
+    .align_y(Center);
     let content = column![
         banner,
         row![
@@ -171,7 +187,7 @@ pub fn view(busy: bool, session_enabled: Option<bool>) -> Element<'static, Messa
         .align_y(Center),
         shortcuts,
         sample,
-        themes,
+        look,
     ]
     .spacing(15)
     .extend(session_enabled.into_iter().map(|enabled| {

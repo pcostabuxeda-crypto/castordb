@@ -2,14 +2,20 @@
 use super::{run_io, Action, ConnectionState, Desktop, Id, QueryId, Request, Task};
 use crate::grid::markdown_text;
 use castordb_core::schema::{
-    compare::{compare, summarize, Counts, Difference, Kind},
+    compare::{
+        compare,
+        script::{self, Side},
+        summarize, Counts, Difference, Kind,
+    },
     Schema,
 };
 use castordb_core::DriverKind;
 use std::fmt;
 use std::io::{self, Write};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
+pub mod copy;
 pub mod data;
 #[cfg(test)]
 mod tests;
@@ -25,6 +31,14 @@ pub enum Export {
     Filtered,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Schemas,
+    Rows,
+    Copy,
+}
+
 #[derive(Debug, Clone)]
 pub enum Command {
     Open,
@@ -36,9 +50,16 @@ pub enum Command {
     Filter(Option<Kind>),
     Search(String),
     More,
+    /// Writes the SQL that gives the target the tables of the baseline.
+    Script,
+    StopScript,
+    /// With the request and the run that it answers.
+    Written((QueryId, u64), Result<String, String>),
     Export(Export),
     Saved(QueryId, Result<Option<String>, String>),
+    Show(Tab),
     Data(data::Event),
+    Copy(copy::Event),
 }
 
 impl Command {
@@ -52,6 +73,7 @@ pub(super) struct Source {
     id: Id,
     label: String,
     kind: DriverKind,
+    read_only: bool,
 }
 
 impl fmt::Display for Source {
@@ -72,7 +94,11 @@ pub(super) struct Comparison {
     request: QueryId,
     state: State,
     schemas: Option<[Arc<Schema>; 2]>,
+    tab: Tab,
     data: data::Data,
+    copy: copy::Copy,
+    script: data::Script,
+    script_run: u64,
     search: String,
     filter: Option<Kind>,
     limit: usize,
@@ -94,6 +120,7 @@ impl Desktop {
                     id: workspace.id,
                     label: label.clone(),
                     kind: *kind,
+                    read_only: workspace.app.safety.read_only,
                 })
             })
             .collect()
@@ -124,6 +151,17 @@ impl Desktop {
         self.comparison = Some(comparison);
     }
 
+    /// Closes the comparison and shows the script in the workspace that it is for.
+    fn open_script(&mut self, target: Id, title: String, script: &str) -> Task<Action> {
+        let Some(index) = self.workspaces.iter().position(|w| w.id == target) else {
+            return Task::none();
+        };
+        self.comparison = None;
+        let open = self.workspaces[index].app.open_script(title, script);
+        let open = open.map(move |message| Action::Scoped(target, message));
+        Task::batch([self.activate(index), open])
+    }
+
     pub(super) fn compare(&mut self, command: Command) -> Task<Action> {
         if matches!(command, Command::Open) && self.comparison.is_none() && self.current().can_switch() {
             let mut sources = self.sources();
@@ -141,6 +179,15 @@ impl Desktop {
             return Task::none();
         };
         match command {
+            // A copy belongs to these connections until it ends.
+            Command::Close | Command::Swap | Command::Refresh | Command::Select(..)
+                if c.copy.running().is_some() => {}
+            Command::Copy(event) => return self.copy_action(event),
+            Command::Show(tab) => {
+                c.tab = tab;
+                c.filter = None;
+                c.limit = PAGE;
+            }
             Command::Close => {
                 self.comparison = None;
                 return self.activate(self.active);
@@ -164,13 +211,66 @@ impl Desktop {
                     }
                     _ => {}
                 }
-                let data = self.comparison.take().map(|c| {
+                let refresh = matches!(command, Command::Refresh);
+                let kept = self.comparison.take().map(|c| {
                     let swapped = pair[0] == c.pair[1] && pair[1] == c.pair[0];
-                    c.data.carry(swapped)
+                    let copy = if refresh {
+                        c.copy.carry()
+                    } else {
+                        copy::Copy::default()
+                    };
+                    (c.tab, c.data.carry(swapped), copy)
                 });
                 self.request_comparison(pair);
-                if let Some((c, data)) = self.comparison.as_mut().zip(data) {
-                    c.data = data;
+                if let Some((c, kept)) = self.comparison.as_mut().zip(kept) {
+                    (c.tab, c.data, c.copy) = kept;
+                }
+            }
+            Command::Data(data::Event::Written(run, Ok(script))) if c.data.is_script(run) => {
+                let (target, title) = (c.pair[1].id, c.data.script_title());
+                return self.open_script(target, title, &script);
+            }
+            Command::Script if !c.running() && matches!(c.state, State::Ready(_)) => {
+                let side = |(source, schema): (&Source, &Arc<Schema>)| {
+                    let found = self.workspaces.iter().find(|w| w.id == source.id)?;
+                    Some(Side {
+                        engine: found.app.engine.clone()?,
+                        kind: source.kind,
+                        schema: schema.clone(),
+                    })
+                };
+                let sides = c.schemas.as_ref().and_then(|[a, b]| {
+                    let [from, to] = &c.pair;
+                    Some([side((from, a))?, side((to, b))?])
+                });
+                let Some(sides) = sides else {
+                    let error = "A connection was closed. Reconnect and try again.";
+                    c.script = data::Script::Failed(error.into());
+                    return Task::none();
+                };
+                c.script_run += 1;
+                let run = (c.request, c.script_run);
+                let read = Arc::<AtomicU64>::default();
+                let counter = read.clone();
+                let (task, handle) = Task::perform(
+                    async move {
+                        let script = script::script(&sides, &counter).await;
+                        script.map_err(|error| error.to_string())
+                    },
+                    move |result| Action::Compare(Command::Written(run, result)),
+                )
+                .abortable();
+                c.script = data::Script::Writing(read, handle.abort_on_drop());
+                return task;
+            }
+            Command::StopScript => c.script = data::Script::None,
+            Command::Written(run, result) if run == (c.request, c.script_run) && c.writing() => {
+                match result {
+                    Ok(script) => {
+                        let target = c.pair[1].id;
+                        return self.open_script(target, "Match baseline".into(), &script);
+                    }
+                    Err(error) => c.script = data::Script::Failed(error),
                 }
             }
             Command::Data(event) => {
@@ -233,7 +333,11 @@ impl Comparison {
             request,
             state: State::Loading([None, None]),
             schemas: None,
+            tab: Tab::default(),
             data: data::Data::default(),
+            copy: copy::Copy::default(),
+            script: data::Script::default(),
+            script_run: 0,
             search: String::new(),
             filter: None,
             limit: PAGE,
@@ -274,6 +378,9 @@ impl Comparison {
         let (a, b) = (a.clone(), b.clone());
         let schemas = [a.clone(), b.clone()];
         self.data.match_columns(&schemas);
+        let user = self.pair[1].label.split('@').next().unwrap_or_default();
+        self.copy
+            .load(&schemas, self.pair.each_ref().map(|s| s.kind), user);
         self.schemas = Some(schemas);
         let [left, right] = self.pair.each_ref().map(|s| s.kind);
         let token = self.request;
@@ -284,9 +391,13 @@ impl Comparison {
         ))
     }
 
-    /// Rows are being compared, so the count on screen moves.
+    /// Something is being read, so the count on screen moves.
     pub(super) fn running(&self) -> bool {
-        self.data.running()
+        self.data.running() || self.writing()
+    }
+
+    fn writing(&self) -> bool {
+        matches!(self.script, data::Script::Writing(..))
     }
 
     fn is_filtered(&self) -> bool {

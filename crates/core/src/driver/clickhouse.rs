@@ -29,10 +29,10 @@ use crate::browse::literal;
 use crate::config::{ClickHouseConfig, DriverKind};
 use crate::error::DbError;
 use crate::import::{self, ImportBatch, Next};
-use crate::query::{self, PageSender, QueryCursor, QueryOptions};
+use crate::query::{self, PageSender, QueryCursor, QueryOptions, Results};
 use crate::sql::{self, LexState, TokenKind};
 use crate::structure::{Item, Structure};
-use crate::types::{base_type, ColumnInfo, ColumnMeta, Page, Row, TableInfo, TableKind, TableRef, Value};
+use crate::types::{base_type, ColumnInfo, ColumnMeta, Row, TableInfo, TableKind, TableRef, Value};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const FORMAT: &str = "TabSeparatedWithNamesAndTypes";
@@ -188,23 +188,39 @@ impl DatabaseDriver for ClickHouseDriver {
         let name = name_literal(table)?;
         let create = format!("SHOW CREATE TABLE {}", table.sql_name_for(self.kind()));
         let keys = format!(
-            "SELECT primary_key, sorting_key, partition_key FROM system.tables \
+            "SELECT primary_key, sorting_key, partition_key, database FROM system.tables \
              WHERE database = currentDatabase() AND name = {name}"
         );
         let indexes = format!(
             "SELECT name, type_full, expr, granularity FROM system.data_skipping_indices \
              WHERE database = currentDatabase() AND table = {name} ORDER BY name"
         );
-        let (create, keys, indexes) = tokio::try_join!(
+        let computed = format!(
+            "SELECT name FROM system.columns WHERE database = currentDatabase() \
+             AND table = {name} AND default_kind IN ('MATERIALIZED', 'ALIAS')"
+        );
+        let (create, computed, keys, indexes) = tokio::try_join!(
             self.client.rows(&create),
+            self.client.rows(&computed),
             self.client.rows(&keys),
             self.client.rows(&indexes)
         )?;
         let mut out = Structure::default();
         for row in &create {
-            out.push_sql(&text(row, 0));
+            out.push_table(&text(row, 0));
         }
+        out.parts.computed = computed.iter().map(|row| text(row, 0)).collect();
         for row in &keys {
+            // `CREATE TABLE database.name` would ignore the database it is run in.
+            let database = text(row, 3);
+            let create = &mut out.parts.create;
+            let head = create.lines().next().map_or(0, str::len);
+            let found = [format!(" {database}."), format!(" `{database}`.")]
+                .iter()
+                .find_map(|name| Some((create[..head].find(name)?, name.len())));
+            if let Some((at, len)) = found {
+                create.replace_range(at + 1..at + len, "");
+            }
             let (primary, sorting, partition) = (text(row, 0), text(row, 1), text(row, 2));
             // The sorting key is the primary key unless the table says otherwise.
             let sorting = if sorting == primary {
@@ -272,10 +288,12 @@ impl DatabaseDriver for ClickHouseDriver {
             // Names in `setup` are quoted with `DriverKind::quote`.
             self.client.rows(&setup).await?;
         }
-        let names: Vec<_> = columns.iter().map(|name| self.kind().quote(name)).collect();
-        let insert = format!("INSERT INTO {name} ({}) FORMAT TabSeparated", names.join(", "));
         let mut written = 0;
-        let result = self.insert_all(&insert, &mut rows, cancel, &mut written).await;
+        let result = async {
+            let insert = self.insert(table, columns).await?;
+            self.insert_all(&insert, &mut rows, cancel, &mut written).await
+        }
+        .await;
         match result {
             Ok(()) => Ok(written),
             Err(error) => {
@@ -298,6 +316,44 @@ impl DatabaseDriver for ClickHouseDriver {
 }
 
 impl ClickHouseDriver {
+    /// The statement that reads the rows. The server loses the last digit of some
+    /// floats when it reads them from the data, but not when it converts a text.
+    async fn insert(&self, table: &TableRef, columns: &[String]) -> Result<String, DbError> {
+        let quote = |name: &String| self.kind().quote(name);
+        let names = columns.iter().map(quote).collect::<Vec<_>>().join(", ");
+        let insert = format!("INSERT INTO {} ({names})", table.sql_name_for(self.kind()));
+        // Old servers do not have the setting, and refuse those they do not know.
+        let types = self
+            .client
+            .rows(&format!(
+                "SELECT name, type FROM system.columns WHERE database = currentDatabase() AND table = {} \
+                 AND (SELECT count() FROM system.settings WHERE name = 'precise_float_parsing') > 0",
+                name_literal(table)?
+            ))
+            .await?;
+        let of = |name: &String| types.iter().find(|row| text(row, 0) == *name);
+        let types: Option<Vec<_>> = columns.iter().map(|name| Some(text(of(name)?, 1))).collect();
+        let is_float = |data_type: &str| data_type.trim_start_matches("Nullable(").starts_with("Float");
+        let Some(types) = types.filter(|types| types.iter().any(|it| is_float(it))) else {
+            return Ok(format!("{insert} FORMAT TabSeparated"));
+        };
+        let (mut values, mut input) = (Vec::new(), Vec::new());
+        for (at, data_type) in types.iter().enumerate() {
+            if is_float(data_type) {
+                values.push(format!("CAST(c{at} AS {data_type})"));
+                input.push(format!("c{at} Nullable(String)"));
+            } else {
+                values.push(format!("c{at}"));
+                input.push(format!("c{at} {data_type}"));
+            }
+        }
+        let input = literal(self.kind(), &input.join(", ")).map_err(|error| DbError::Import(error.into()))?;
+        Ok(format!(
+            "{insert} SELECT {} FROM input({input}) SETTINGS precise_float_parsing = 1 FORMAT TabSeparated",
+            values.join(", ")
+        ))
+    }
+
     /// `written` counts the rows the server has confirmed.
     async fn insert_all(
         &self,
@@ -367,7 +423,7 @@ fn column_info(row: &Row, at: usize) -> ColumnInfo {
 }
 
 /// Runs a script one statement at a time, because the server takes only one
-/// per request. Like the other drivers, it shows the first result set.
+/// per request.
 async fn run(
     client: &Client,
     script: &str,
@@ -392,9 +448,7 @@ async fn run(
     }
     let id = unique_id();
     let work = async {
-        let page_size = page_size.max(1);
-        let mut shown: Option<Arc<[ColumnMeta]>> = None;
-        let mut buffer = Vec::new();
+        let mut results = Results::new(page_size);
         let mut rows_affected: u64 = 0;
         // A session keeps SET, USE and temporary tables for the rest of the script.
         let session = ("session_id", id.as_str());
@@ -415,20 +469,14 @@ async fn run(
                 client.send(statement.to_string(), &settings).await?
             };
             rows_affected = rows_affected.saturating_add(reply.written);
-            let (Some(columns), None) = (reply.columns().await?, &shown) else {
+            let Some(columns) = reply.columns().await? else {
                 reply.finish().await?;
                 continue;
             };
-            shown = Some(Arc::clone(&columns));
+            let last = index + 1 == statements.len();
+            query::send(tx, cancel, results.begin(columns, last)).await?;
             while let Some(row) = reply.row().await? {
-                buffer.push(row);
-                if buffer.len() >= page_size {
-                    let page = Page {
-                        columns: Arc::clone(&columns),
-                        rows: std::mem::take(&mut buffer),
-                        done: false,
-                        rows_affected: None,
-                    };
+                if let Some(page) = results.push(row) {
                     let mut sending = std::pin::pin!(query::send_page(tx, cancel, page));
                     loop {
                         tokio::select! {
@@ -439,14 +487,9 @@ async fn run(
                     }
                 }
             }
+            query::send(tx, cancel, results.end_statement()).await?;
         }
-        let last = Page {
-            columns: shown.unwrap_or_else(|| Arc::from(Vec::new())),
-            rows: buffer,
-            done: true,
-            rows_affected: Some(rows_affected),
-        };
-        query::send_page(tx, cancel, last).await
+        query::send_page(tx, cancel, results.finish(Some(rows_affected))).await
     };
     let result = tokio::select! {
         biased;

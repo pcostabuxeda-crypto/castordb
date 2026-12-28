@@ -59,6 +59,16 @@ impl<W: Write> Writer<W> {
         }
     }
 
+    /// PostgreSQL refuses values for some automatic columns unless asked.
+    pub fn with_identity(mut self) -> Self {
+        if self.kind == DriverKind::Postgres {
+            self.head = self
+                .head
+                .replacen(") VALUES\n", ") OVERRIDING SYSTEM VALUE VALUES\n", 1);
+        }
+        self
+    }
+
     pub fn rows(&mut self, rows: &[Row]) -> Result<(), DbError> {
         for row in rows {
             if !self.started {
@@ -119,7 +129,14 @@ impl<W: Write> Writer<W> {
     }
 }
 
-fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
+impl Writer<Vec<u8>> {
+    /// What is written so far, to store it elsewhere.
+    pub fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.out)
+    }
+}
+
+pub(crate) fn encode(kind: DriverKind, value: &Value) -> Result<String, DbError> {
     match value {
         // Easier to read than the escaped forms, and safe in every dialect and mode.
         Value::Text(text)

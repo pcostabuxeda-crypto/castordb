@@ -14,6 +14,8 @@ scale setting.
 - **Contrast.** Choose a dark or a light theme, or let CastorDB follow the system. Text, accent and
   SQL colors have a contrast ratio of at least 4.5:1 against their backgrounds in both themes,
   the WCAG 2.2 AA minimum.
+- **Zoom.** **Ctrl/Cmd and +** or **-** resizes the whole window's contents from 80% to 200%, on top of
+  the OS scale setting. **Ctrl/Cmd+0** goes back to 100%.
 - **Not color alone.** `NULL` cells use italics as well as a tinted background.
 - **Keyboard shortcuts.** The command palette (**Ctrl/Cmd+Shift+P**) opens commands, tables, views
   and tabs from the keyboard. Running and cancelling queries, opening and saving files,
@@ -30,7 +32,6 @@ scale setting.
   buttons, and the result grid has no arrow-key navigation. Selecting cells, the data inspector,
   table editing, resizing columns, the schema diagram and charts need a mouse or trackpad.
 - **No high-contrast theme**, and the OS high-contrast mode is not applied.
-- **No in-app zoom.** Text size follows the OS scale factor only.
 
 ## Report a barrier
 

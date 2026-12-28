@@ -9,6 +9,7 @@ use std::{
     io::{Read, Write},
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 
 const CONTEXT: &[u8] = b"CastorDB editor session v1";
@@ -129,8 +130,15 @@ impl Store {
             .and_then(|_| file.write_all(&bytes))
             .and_then(|_| file.as_file().sync_all())
             .map_err(|_| WRITE)?;
-        file.persist(&self.path).map_err(|_| WRITE)?;
-        Ok(excluded)
+        // Antivirus and backup tools can hold the file for a moment.
+        for _ in 0..5 {
+            match file.persist(&self.path) {
+                Ok(_) => return Ok(excluded),
+                Err(error) => file = error.file,
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err(WRITE.into())
     }
 
     pub(super) fn disable(&self) -> Result<(), String> {
