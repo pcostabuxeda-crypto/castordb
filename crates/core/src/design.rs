@@ -3,7 +3,7 @@
 //! the rows to another table.
 use crate::engine::{EngineHandle, Request};
 use crate::structure::{self, Item, Structure};
-use crate::{ColumnInfo, DbError, DriverKind, TableRef};
+use crate::{ColumnInfo, DbError, DriverKind, TableInfo, TableKind, TableRef};
 use tokio::sync::mpsc;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -581,7 +581,32 @@ impl Original {
     }
 }
 
-/// Runs a script from [`Design::script`]. Dropping the future stops it.
+/// What can be done to a whole table at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// Delete every row and keep the table.
+    Empty,
+    /// Delete the table or view itself.
+    Drop,
+}
+
+impl Removal {
+    /// Never `CASCADE`: if something else depends on the table, the engine says so.
+    pub fn sql(self, kind: DriverKind, target: &TableInfo) -> String {
+        let name = target.table.sql_name_for(kind);
+        match (self, target.kind, kind) {
+            (Self::Drop, TableKind::View, _) => format!("DROP VIEW {name};"),
+            (Self::Drop, TableKind::Table, _) => format!("DROP TABLE {name};"),
+            // They have no TRUNCATE, or only as another name for this.
+            (Self::Empty, _, DriverKind::Sqlite | DriverKind::LibSql | DriverKind::DuckDb) => {
+                format!("DELETE FROM {name};")
+            }
+            (Self::Empty, ..) => format!("TRUNCATE TABLE {name};"),
+        }
+    }
+}
+
+/// Runs a script from [`Design::script`] or [`Removal::sql`]. Dropping the future stops it.
 pub async fn run(engine: EngineHandle, script: String) -> Result<(), DbError> {
     let (pages, mut results) = mpsc::channel(1);
     let request = Request::Stream { sql: script, pages };

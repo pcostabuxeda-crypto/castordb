@@ -1,5 +1,5 @@
 use castordb_core::edits::{Change, EditPlan, Fields};
-use castordb_core::{DatabaseDriver, DriverKind, QueryOptions, Row, TableRef, Value};
+use castordb_core::{DatabaseDriver, DriverKind, QueryOptions, Row, TableInfo, TableKind, TableRef, Value};
 
 /// The first two rows of `from` by id, in the driver's dialect.
 fn first_two(kind: DriverKind, from: &str) -> String {
@@ -1035,7 +1035,69 @@ pub async fn a_design_creates_and_changes_a_table(
     let first = if kind == DriverKind::DuckDb { "0x78" } else { "x" };
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].iter().map(text).collect::<Vec<_>>(), [first, "5", "full"]);
+    tables_are_emptied_and_dropped(driver, schema).await;
     sql
+}
+
+/// A table that another one points to stays as it is, with the engine's own error.
+async fn tables_are_emptied_and_dropped(driver: &dyn DatabaseDriver, schema: Option<String>) {
+    use castordb_core::design::Removal::{Drop, Empty};
+    let kind = driver.kind();
+    let object = |name: &str, kind| TableInfo {
+        table: TableRef {
+            schema: schema.clone(),
+            name: name.into(),
+        },
+        kind,
+    };
+    let parent = object("remove a", TableKind::Table);
+    let child = object("remove b", TableKind::Table);
+    let view = object("remove v", TableKind::View);
+    let [a, b, v] = [&parent, &child, &view].map(|object| object.table.sql_name_for(kind));
+    let run = async |sql: String| {
+        let result = rows_of(driver, &sql).await;
+        result.map_err(|error| format!("{error}\n{sql}"))
+    };
+    let rows = async |table: &str| {
+        let rows = run(format!("SELECT * FROM {table}")).await;
+        rows.expect("rows").len()
+    };
+    let linked = kind != DriverKind::ClickHouse;
+    let (key, link) = match kind {
+        DriverKind::ClickHouse => (") ENGINE = MergeTree ORDER BY id", String::new()),
+        _ => (
+            ", PRIMARY KEY (id))",
+            format!(", FOREIGN KEY (id) REFERENCES {a} (id)"),
+        ),
+    };
+    for sql in [
+        format!("CREATE TABLE {a} (id INT NOT NULL{key}"),
+        format!("CREATE TABLE {b} (id INT NOT NULL{link}{key}"),
+        format!("INSERT INTO {a} (id) VALUES (1)"),
+        format!("INSERT INTO {b} (id) VALUES (1)"),
+        format!("CREATE VIEW {v} AS SELECT id FROM {b}"),
+    ] {
+        run(sql).await.expect("setup");
+    }
+    run(Drop.sql(kind, &view)).await.expect("drop the view");
+    if linked {
+        for removal in [Empty, Drop] {
+            let sql = removal.sql(kind, &parent);
+            assert!(run(sql.clone()).await.is_err(), "{sql}");
+            assert_eq!((rows(&a).await, rows(&b).await), (1, 1), "{sql}");
+        }
+    }
+    for object in [&child, &parent] {
+        let name = object.table.sql_name_for(kind);
+        run(Empty.sql(kind, object)).await.expect("empty");
+        assert_eq!(rows(&name).await, 0);
+        run(Drop.sql(kind, object)).await.expect("drop");
+    }
+    let left = driver.list_tables().await.expect("tables");
+    let left = left
+        .iter()
+        .find(|object| object.table.name.starts_with("remove "));
+    assert_eq!(left, None);
 }
 
 /// Every query of a script has its own result, and only the last one waits to be

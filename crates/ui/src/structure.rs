@@ -30,6 +30,8 @@ pub struct View {
     /// Holds the SQL so that part of it can be selected and copied.
     sql: text_editor::Content,
     copied: bool,
+    /// Go to the form that changes the table as soon as this arrives.
+    pub modify: bool,
 }
 
 impl View {
@@ -41,6 +43,7 @@ impl View {
             result: None,
             sql: text_editor::Content::new(),
             copied: false,
+            modify: false,
         }
     }
 
@@ -49,6 +52,17 @@ impl View {
             self.sql = text_editor::Content::with_text(&structure.sql);
         }
         self.result = Some(result);
+    }
+
+    /// Opens the form, if that is what it was loaded for.
+    pub fn form(&self) -> Option<designer::Action> {
+        match &self.result {
+            Some(Ok(structure)) if self.modify && self.is_table => Some(designer::Action::Modify(
+                self.table.clone(),
+                Arc::clone(structure),
+            )),
+            _ => None,
+        }
     }
 
     pub fn update(&mut self, action: Action) -> Task<Message> {

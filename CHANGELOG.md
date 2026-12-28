@@ -7,6 +7,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Right-click a table or view in the explorer for a menu: open it, see its structure, copy its name,
+  rename or modify it, empty it or drop it. Emptying and dropping show the SQL and ask first, and
+  read-only connections do not offer them.
+- The core API adds `design::Removal`, the SQL that empties or drops a table in each engine.
+
+### Changed
+
+- A right click on a table opens this menu. Before, it opened the structure.
+
 ## [0.7.0] - 2026-12-27
 
 ### Added
