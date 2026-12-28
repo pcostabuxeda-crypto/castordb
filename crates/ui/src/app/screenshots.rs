@@ -2742,3 +2742,116 @@ async fn render_table_menu() -> Result<()> {
     let _ = app.update(Message::TableMenu(Action::Choose(empty)));
     capture(&app, &mut renderer, "table-empty")
 }
+/// Users and permissions of a PostgreSQL server, as if it had just answered.
+fn users_and_permissions() -> Result<App> {
+    use crate::permissions::Action;
+    use castordb_core::permissions::{Access, Account, Accounts, Reach};
+    use castordb_core::DriverKind;
+    let (mut app, _) = App::with_startup(None);
+    let (handle, _events) = engine::spawn(PAGE_SIZE);
+    let _ = app.update(Message::EngineReady(handle));
+    app.connection = ConnectionState::Connected {
+        label: "reporting@orders.db.example.com/orders".into(),
+        kind: DriverKind::Postgres,
+    };
+    let _ = app.update(Message::Permissions(Action::Open));
+    let id = app.permissions.as_ref().ok_or("the view did not open")?.id;
+    let account = |name: &str, role, note: &str, member_of: &[&str]| Account {
+        name: name.into(),
+        role,
+        note: note.into(),
+        member_of: member_of.iter().map(|role| (*role).into()).collect(),
+        current: name == "reporting",
+    };
+    let list = vec![
+        account("admin", false, "superuser", &[]),
+        account("analysts", true, "", &["readers"]),
+        account("migrations", false, "", &[]),
+        account("readers", true, "", &[]),
+        account("reporting", false, "", &["analysts"]),
+        account("shop", false, "", &["readers"]),
+    ];
+    let _ = app.update(Message::Engine(Event::AccountsListed {
+        id,
+        result: Ok(Accounts { list, hidden: None }),
+    }));
+    let table = |name: &str, reaches: &str| {
+        let reaches = reaches.chars().map(|reach| match reach {
+            'y' => Reach::Everything,
+            'c' => Reach::SomeColumns,
+            _ => Reach::Nothing,
+        });
+        let table = castordb_core::TableRef {
+            schema: Some("public".into()),
+            name: name.into(),
+        };
+        (table, reaches.collect())
+    };
+    let access = Access {
+        actions: &[
+            "SELECT",
+            "INSERT",
+            "UPDATE",
+            "DELETE",
+            "TRUNCATE",
+            "REFERENCES",
+            "TRIGGER",
+            "ALTER",
+        ],
+        tables: vec![
+            table("customers", "c-------"),
+            table("invoices", "y-------"),
+            table("order_items", "y-------"),
+            table("orders", "y-c-----"),
+            table("payments", "--------"),
+            table("products", "y-------"),
+            table("report_runs", "yyyyyyyy"),
+            table("staff", "--------"),
+        ],
+    };
+    let _ = app.update(Message::Engine(Event::AccessLoaded {
+        id,
+        account: "reporting".into(),
+        result: Ok(access),
+    }));
+    Ok(app)
+}
+
+#[tokio::test]
+async fn permissions_follow_the_chosen_account_and_the_filters() -> Result<()> {
+    use crate::permissions::Action;
+    let renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let mut app = users_and_permissions()?;
+    let mut driver = Driver::new(&app, renderer);
+    let count = |driver: &mut Driver, app: &App, label: &str| {
+        let texts = driver.texts(app);
+        texts.iter().filter(|(_, text)| text == label).count()
+    };
+    assert_eq!(count(&mut driver, &app, "some columns"), 2);
+    assert_eq!(count(&mut driver, &app, "roles: analysts"), 1);
+    let _ = app.update(Message::Permissions(Action::FindTable("ORD".into())));
+    assert_eq!(count(&mut driver, &app, "public.order_items"), 1);
+    assert_eq!(count(&mut driver, &app, "public.staff"), 0);
+    let _ = app.update(Message::Permissions(Action::FindAccount("shop".into())));
+    let texts = driver.texts(&app);
+    let (bounds, _) = texts.iter().find(|(_, text)| text == "shop").ok_or("shop")?;
+    driver.moved(&mut app, bounds.center());
+    driver.press(&mut app, mouse::Button::Left);
+    driver.release(&mut app, mouse::Button::Left);
+    assert_eq!(count(&mut driver, &app, "roles: readers"), 1);
+    assert_eq!(count(&mut driver, &app, "Reading its permissions…"), 1);
+    let _ = app.update(Message::Cancel);
+    assert!(app.permissions.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "generates README images in target/readme"]
+async fn render_users_and_permissions() -> Result<()> {
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    capture(&users_and_permissions()?, &mut renderer, "permissions")
+}

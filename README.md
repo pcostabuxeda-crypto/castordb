@@ -161,6 +161,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   connections in folders and take them to another computer in a file without passwords.
 - **[Active queries](#active-queries)**. See what the server is running and stop a query that
   takes too long or blocks others.
+- **[Users and permissions](#users-and-permissions)**. In the next release, see the users and roles
+  of the server and what each one can do on every table.
 - **[Table sizes](#table-sizes)**. In the next release, see which tables take the most space and which
   indexes no query reads.
 - **[Check the server's certificate](#encryption-and-certificates)**. Refuse a server that is not
@@ -640,6 +642,33 @@ What you see depends on your user:
 | Oracle | the `SELECT_CATALOG_ROLE` role; without it you see an error. Stopping needs `ALTER SYSTEM` and Oracle 18c or later |
 
 ![Four active queries on a PostgreSQL server, two of them blocked](docs/assets/workspace-active-queries.png)
+
+### Users and permissions
+
+This will be part of the next release. Click **Users and permissions** in the explorer to see who can
+do what on a PostgreSQL, MySQL, MariaDB, SQL Server, Oracle or ClickHouse server:
+
+- The left side lists the users and roles, with a filter. It starts with the user of the connection.
+- The right side says, for each table, whether the chosen one can read, insert, update, delete,
+  alter and so on. **some columns** means that it can, but not on the whole table.
+- Permissions that come from a role, from the roles of that role or from everybody (`PUBLIC`)
+  count too. In SQL Server and ClickHouse, so do the ones that were taken away.
+
+This view changes nothing, and it never reads passwords or their hashes. To see everybody, the
+account of the connection may need more permissions, and the view says so when it does:
+
+| Server | It needs |
+|---|---|
+| PostgreSQL | Nothing else |
+| MySQL, MariaDB | `SELECT` on the `mysql` database |
+| SQL Server | `VIEW DEFINITION` on the database |
+| Oracle | `SELECT_CATALOG_ROLE` |
+| ClickHouse | `SHOW ACCESS` and `SELECT` on `system.*` |
+
+It does not show row policies, permissions on functions or on the whole server, nor the
+`partial_revokes` of MySQL. SQLite, Turso and DuckDB have no users, so the button is not there.
+
+![What the user of a reporting tool can do on each table of a PostgreSQL database](docs/assets/workspace-permissions.png)
 
 ### Transactions
 

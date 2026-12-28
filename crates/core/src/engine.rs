@@ -21,6 +21,7 @@ use crate::error::DbError;
 use crate::export::{self, Output};
 use crate::fake;
 use crate::import::{self, ImportPlan, ImportProgress};
+use crate::permissions::{self, Access, Accounts};
 use crate::query::{QueryCursor, QueryOptions};
 use crate::routines::{self, Routine};
 use crate::sample;
@@ -83,6 +84,15 @@ pub enum Request {
     /// Lists functions and procedures with [`Event::RoutinesListed`].
     ListRoutines {
         id: QueryId,
+    },
+    /// Lists users and roles with [`Event::AccountsListed`].
+    ListAccounts {
+        id: QueryId,
+    },
+    /// Reads what one can do on every table with [`Event::AccessLoaded`].
+    LoadAccess {
+        id: QueryId,
+        account: String,
     },
     /// Reads the code of one with [`Event::RoutineLoaded`].
     LoadRoutine(Routine),
@@ -173,6 +183,15 @@ pub enum Event {
     RoutinesListed {
         id: QueryId,
         result: Result<Vec<Routine>, String>,
+    },
+    AccountsListed {
+        id: QueryId,
+        result: Result<Accounts, String>,
+    },
+    AccessLoaded {
+        id: QueryId,
+        account: String,
+        result: Result<Access, String>,
     },
     RoutineLoaded {
         name: String,
@@ -506,6 +525,35 @@ impl Engine {
                     };
                     let _ = events.send(Event::RoutinesListed {
                         id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
+            Request::ListAccounts { id } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => permissions::accounts(driver.as_ref()).await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::AccountsListed {
+                        id,
+                        result: result.map_err(|error| error.to_string()),
+                    });
+                });
+            }
+            Request::LoadAccess { id, account } => {
+                let driver = self.driver.clone();
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    let result = match driver {
+                        Some(driver) => permissions::access(driver.as_ref(), &account).await,
+                        None => Err(DbError::NotConnected),
+                    };
+                    let _ = events.send(Event::AccessLoaded {
+                        id,
+                        account,
                         result: result.map_err(|error| error.to_string()),
                     });
                 });

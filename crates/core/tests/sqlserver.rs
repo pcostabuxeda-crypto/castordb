@@ -22,6 +22,8 @@ use castordb_core::{
 const ROWS: i64 = 1234;
 
 mod common;
+#[path = "common/permissions.rs"]
+mod permissions;
 #[path = "common/routines.rs"]
 mod routines;
 #[path = "common/transaction.rs"]
@@ -755,4 +757,69 @@ async fn a_script_returns_every_result() {
     let driver = fixture(&require_mssql!(), "castor_results").await;
     let change = "UPDATE people SET small = 0";
     common::a_script_returns_every_result(driver.as_ref(), "people", change).await;
+}
+
+#[tokio::test]
+async fn users_and_permissions_are_shown() {
+    let url = require_mssql!();
+    let admin = fixture(&url, "castor_perm").await;
+    // The server takes a moment to forget a connection that has just closed.
+    let clean = "DECLARE @n INT = 0;
+         WHILE SUSER_ID('castor ana') IS NOT NULL AND @n < 50 BEGIN
+           BEGIN TRY DROP LOGIN [castor ana] END TRY
+           BEGIN CATCH WAITFOR DELAY '00:00:00.1' END CATCH;
+           SET @n = @n + 1;
+         END";
+    permissions::run(admin.as_ref(), clean).await;
+    for sql in [
+        "CREATE LOGIN [castor ana] WITH PASSWORD = 'Castor-secret-1'",
+        "CREATE USER [castor ana] FOR LOGIN [castor ana]; CREATE USER castor_bob WITHOUT LOGIN",
+        "CREATE ROLE castor_readers; CREATE ROLE castor_base; ALTER ROLE castor_base ADD MEMBER castor_readers;
+         ALTER ROLE castor_readers ADD MEMBER [castor ana]; ALTER ROLE db_datareader ADD MEMBER castor_bob;
+         ALTER ROLE db_ddladmin ADD MEMBER castor_bob",
+        "CREATE SCHEMA other AUTHORIZATION castor_bob",
+        "CREATE TABLE other.perm_other (id INT); CREATE TABLE perm_secret (id INT)",
+        "GRANT SELECT ON SCHEMA::dbo TO castor_base; DENY SELECT ON perm_secret TO castor_readers;
+         GRANT UPDATE ON people (name, small) TO [castor ana]; GRANT DELETE ON people TO public;
+         DENY SELECT ON perm_secret TO castor_bob",
+    ] {
+        permissions::run(admin.as_ref(), sql).await;
+    }
+    let mut limited = config(&url, "castor_perm");
+    limited.user = "castor ana".into();
+    limited.password = Some("Castor-secret-1".into());
+    let limited = connect(&ConnectionConfig::SqlServer(limited))
+        .await
+        .expect("connect");
+    let accounts = permissions::accounts(admin.as_ref(), true).await;
+    let ana = permissions::find(&accounts, "castor ana");
+    assert_eq!(
+        (ana.role, ana.member_of.as_slice()),
+        (false, ["castor_readers".to_owned()].as_slice())
+    );
+    assert!(permissions::find(&accounts, "castor_readers").role);
+    assert_eq!(
+        permissions::find(&accounts, "castor_bob").member_of,
+        ["db_datareader", "db_ddladmin"]
+    );
+    let ana = [
+        "people: SELECT, UPDATE (some columns), DELETE",
+        "perm_secret: ",
+        "perm_other: ",
+    ];
+    permissions::can(admin.as_ref(), "castor ana", &ana).await;
+    let everything = "SELECT, INSERT, UPDATE, DELETE, REFERENCES, ALTER";
+    let bob = [
+        "people: SELECT, DELETE, ALTER",
+        "perm_secret: ALTER",
+        &format!("perm_other: {everything}"),
+    ];
+    permissions::can(admin.as_ref(), "castor_bob", &bob).await;
+    permissions::can(admin.as_ref(), "dbo", &[&format!("perm_secret: {everything}")]).await;
+
+    let accounts = permissions::accounts(limited.as_ref(), false).await;
+    assert!(permissions::find(&accounts, "castor ana").current);
+    permissions::can(limited.as_ref(), "castor ana", &ana[..1]).await;
+    limited.close().await;
+    permissions::run(admin.as_ref(), clean).await;
 }

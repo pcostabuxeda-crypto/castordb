@@ -25,6 +25,8 @@ const ROWS: i64 = 1234;
 
 #[allow(dead_code)] // The transactional and foreign key checks do not apply.
 mod common;
+#[path = "common/permissions.rs"]
+mod permissions;
 #[path = "common/routines.rs"]
 mod routines;
 #[path = "common/transfer.rs"]
@@ -793,5 +795,54 @@ async fn a_script_returns_every_result() -> Result<(), DbError> {
     let driver = fixture(&url, "castor_results").await?;
     let change = "INSERT INTO people SELECT * FROM people WHERE 0";
     common::a_script_returns_every_result(driver.as_ref(), "people", change).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn users_and_permissions_are_shown() -> Result<(), DbError> {
+    let Some(url) = url() else {
+        return Ok(());
+    };
+    let admin = fixture(&url, "castor_perm").await?;
+    let clean =
+        "DROP USER IF EXISTS castor_ana, castor_all; DROP ROLE IF EXISTS `castor readers`, castor_base";
+    permissions::run(admin.as_ref(), clean).await;
+    let create = "CREATE TABLE perm_other (id Int32) ENGINE = MergeTree ORDER BY id;
+         CREATE ROLE castor_base; CREATE ROLE `castor readers`; GRANT castor_base TO `castor readers`;
+         CREATE USER castor_ana IDENTIFIED BY 'castor-secret'; CREATE USER castor_all IDENTIFIED WITH no_password;
+         GRANT `castor readers` TO castor_ana; GRANT SELECT ON castor_per*.* TO castor_base;
+         GRANT INSERT(id, name) ON castor_perm.people TO castor_ana;
+         GRANT ALTER DELETE ON castor_perm.perm_* TO castor_ana;
+         GRANT SELECT, TRUNCATE ON *.* TO castor_all; REVOKE SELECT ON castor_perm.perm_other FROM castor_all;
+         REVOKE SELECT(name) ON castor_perm.people FROM castor_all";
+    permissions::run(admin.as_ref(), create).await;
+    let accounts = permissions::accounts(admin.as_ref(), true).await;
+    let ana = permissions::find(&accounts, "castor_ana");
+    assert_eq!(
+        (ana.role, ana.member_of.as_slice()),
+        (false, ["castor readers".to_owned()].as_slice())
+    );
+    assert!(permissions::find(&accounts, "castor_base").role);
+    let all = ["people: SELECT (some columns), TRUNCATE", "perm_other: TRUNCATE"];
+    permissions::can(admin.as_ref(), "castor_all", &all).await;
+
+    let ConnectionConfig::ClickHouse(mut limited) = config(&url, "castor_perm") else {
+        unreachable!()
+    };
+    limited.user = "castor_ana".into();
+    limited.password = Some("castor-secret".into());
+    let limited = connect(&ConnectionConfig::ClickHouse(limited)).await?;
+    let accounts = permissions::accounts(limited.as_ref(), false).await;
+    let ana = permissions::find(&accounts, "castor_ana");
+    assert!(ana.current && ana.member_of == ["castor readers"]);
+    let ana = [
+        "people: SELECT, INSERT (some columns)",
+        "perm_other: SELECT, ALTER DELETE",
+    ];
+    for driver in [&admin, &limited] {
+        permissions::can(driver.as_ref(), "castor_ana", &ana).await;
+    }
+    limited.close().await;
+    permissions::run(admin.as_ref(), clean).await;
     Ok(())
 }

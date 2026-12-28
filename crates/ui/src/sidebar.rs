@@ -10,6 +10,7 @@ use crate::app::{data_files, table_menu, Message};
 use crate::connection_form::ConnectionForm;
 use crate::design::{self as ui, Icon};
 use crate::history::History;
+use crate::permissions;
 use crate::profiles::Profile;
 use crate::routines;
 use crate::structure;
@@ -174,6 +175,18 @@ impl<'a> SidebarView<'a> {
                         Icon::Clock,
                         "Active queries",
                         Message::Activity(activity::Action::Open),
+                    )
+                    .width(Fill)
+                    .style(ui::secondary),
+                );
+            }
+            if matches!(self.state, ConnectionState::Connected { kind, .. } if permissions::available(*kind))
+            {
+                content = content.push(
+                    ui::action(
+                        Icon::Key,
+                        "Users and permissions",
+                        Message::Permissions(permissions::Action::Open),
                     )
                     .width(Fill)
                     .style(ui::secondary),

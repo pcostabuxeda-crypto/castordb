@@ -23,6 +23,8 @@ const ROWS: i64 = 1234;
 const PASSWORD: &str = "Castor_db1";
 
 mod common;
+#[path = "common/permissions.rs"]
+mod permissions;
 #[path = "common/routines.rs"]
 mod routines;
 #[path = "common/transaction.rs"]
@@ -914,5 +916,48 @@ async fn a_script_returns_every_result() -> Result<(), DbError> {
     let driver = fixture(&require_oracle!(), "CASTOR_RESULTS").await?;
     let change = "UPDATE \"people\" SET big = 1";
     common::a_script_returns_every_result(driver.as_ref(), "\"people\"", change).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn users_and_permissions_are_shown() -> Result<(), DbError> {
+    let url = require_oracle!();
+    let owner = fixture(&url, "CASTOR_PERM").await?;
+    schema(&url, "CASTOR_PERM_ANA").await?;
+    let admin = connect(&ConnectionConfig::Oracle(admin(&url))).await?;
+    let clean =
+        "BEGIN FOR r IN (SELECT role FROM dba_roles WHERE role IN ('CASTOR_READERS', 'CASTOR_BASE')) LOOP
+                   EXECUTE IMMEDIATE 'DROP ROLE ' || r.role; END LOOP; END;";
+    permissions::run(admin.as_ref(), clean).await;
+    let grants = "CREATE TABLE perm_other (id NUMBER);
+         GRANT UPDATE (name, note) ON \"people\" TO CASTOR_PERM_ANA";
+    permissions::run(owner.as_ref(), grants).await;
+    let roles = "CREATE ROLE castor_readers; CREATE ROLE castor_base; GRANT castor_base TO castor_readers;
+         GRANT castor_readers TO CASTOR_PERM_ANA; GRANT SELECT ON CASTOR_PERM.\"people\" TO castor_base;
+         GRANT READ ON CASTOR_PERM.perm_other TO castor_readers;
+         GRANT DELETE ANY TABLE TO castor_base";
+    permissions::run(admin.as_ref(), roles).await;
+
+    let accounts = permissions::accounts(admin.as_ref(), true).await;
+    let ana = permissions::find(&accounts, "CASTOR_PERM_ANA");
+    assert_eq!(
+        (ana.role, ana.member_of.as_slice()),
+        (false, ["CASTOR_READERS".to_owned()].as_slice())
+    );
+    assert!(permissions::find(&accounts, "CASTOR_BASE").role);
+    let limited = connect(&user(&url, "CASTOR_PERM_ANA")).await?;
+    let accounts = permissions::accounts(limited.as_ref(), false).await;
+    assert!(permissions::find(&accounts, "CASTOR_PERM_ANA").current);
+    let ana = [
+        "people: SELECT, UPDATE (some columns), DELETE",
+        "PERM_OTHER: SELECT, DELETE",
+    ];
+    for driver in [&admin, &limited] {
+        permissions::can(driver.as_ref(), "CASTOR_PERM_ANA", &ana).await;
+    }
+    let everything = "SELECT, INSERT, UPDATE, DELETE, REFERENCES, INDEX, ALTER, DROP";
+    permissions::can(owner.as_ref(), "CASTOR_PERM", &[&format!("people: {everything}")]).await;
+    limited.close().await;
+    permissions::run(admin.as_ref(), clean).await;
     Ok(())
 }

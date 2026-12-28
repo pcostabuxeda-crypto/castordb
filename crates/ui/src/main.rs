@@ -21,6 +21,7 @@ mod highlighter;
 mod history;
 mod import_wizard;
 mod inspector;
+mod permissions;
 mod plan;
 mod profiles;
 mod profiling;
