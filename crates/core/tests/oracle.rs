@@ -930,10 +930,11 @@ async fn users_and_permissions_are_shown() -> Result<(), DbError> {
                    EXECUTE IMMEDIATE 'DROP ROLE ' || r.role; END LOOP; END;";
     permissions::run(admin.as_ref(), clean).await;
     let grants = "CREATE TABLE perm_other (id NUMBER);
-         GRANT UPDATE (name, note) ON \"people\" TO CASTOR_PERM_ANA; GRANT READ ON perm_other TO PUBLIC";
+         GRANT UPDATE (name, note) ON \"people\" TO CASTOR_PERM_ANA";
     permissions::run(owner.as_ref(), grants).await;
     let roles = "CREATE ROLE castor_readers; CREATE ROLE castor_base; GRANT castor_base TO castor_readers;
          GRANT castor_readers TO CASTOR_PERM_ANA; GRANT SELECT ON CASTOR_PERM.\"people\" TO castor_base;
+         GRANT READ ON CASTOR_PERM.perm_other TO castor_readers;
          GRANT DELETE ANY TABLE TO castor_base";
     permissions::run(admin.as_ref(), roles).await;
 
