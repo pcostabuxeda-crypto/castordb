@@ -15,6 +15,7 @@ use async_trait::async_trait;
 use futures_util::TryStreamExt;
 use tiberius::numeric::Numeric;
 use tiberius::time::{Date, DateTime2, Time};
+use tiberius::SqlBrowser;
 use tiberius::{AuthMethod, Client, ColumnData, ColumnType, Config, EncryptionLevel, QueryItem, ToSql};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
@@ -61,14 +62,18 @@ impl SqlServerDriver {
         tunnel: Option<u16>,
     ) -> Result<Self, DbError> {
         let mut options = Config::new();
-        options.host(&config.host);
-        options.port(config.port);
+        let (host, instance) =
+            SqlServerConfig::server_parts(&config.host, tunnel.is_some() || config.ssh.is_some())?;
+        options.host(host);
+        if let Some(name) = instance {
+            // Setting a port here would override SQL Browser's UDP port.
+            options.instance_name(name);
+        } else {
+            options.port(config.port);
+        }
         options.database(&config.database);
         options.application_name("CastorDB");
-        options.authentication(AuthMethod::sql_server(
-            &config.user,
-            config.password.as_deref().unwrap_or_default(),
-        ));
+        options.authentication(authentication(config)?);
         // Like libpq, prefer and require encrypt, but do not verify the
         // certificate, which is self-signed on most installations.
         match config.ssl_mode {
@@ -89,9 +94,10 @@ impl SqlServerDriver {
             }
         }
         let pool = Pool {
-            address: match tunnel {
-                Some(port) => format!("127.0.0.1:{port}"),
-                None => options.get_addr(),
+            address: match (instance, tunnel) {
+                (Some(_), _) => None,
+                (_, Some(port)) => Some(format!("127.0.0.1:{port}")),
+                _ => Some(options.get_addr()),
             },
             config: options,
             idle: Mutex::new(Vec::new()),
@@ -112,8 +118,8 @@ impl SqlServerDriver {
 /// clean finish; on any error or cancellation it is dropped, closing the socket.
 struct Pool {
     config: Config,
-    /// Not the host of `config` when an SSH tunnel leads to it.
-    address: String,
+    /// None means SQL Browser must discover the instance on each new socket.
+    address: Option<String>,
     idle: Mutex<Vec<(Connection, Instant)>>,
     permits: Arc<Semaphore>,
 }
@@ -138,9 +144,12 @@ impl Pool {
         };
         let client = match reusable {
             Some(client) => client,
-            None => tokio::time::timeout(CONNECT_TIMEOUT, open(&self.config, &self.address))
-                .await
-                .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??,
+            None => tokio::time::timeout(
+                CONNECT_TIMEOUT,
+                open(self.config.clone(), self.address.as_deref()),
+            )
+            .await
+            .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT.as_secs()))??,
         };
         Ok(Pooled {
             client,
@@ -155,10 +164,42 @@ impl Pool {
     }
 }
 
-async fn open(config: &Config, address: &str) -> Result<Connection, DbError> {
-    let tcp = TcpStream::connect(address).await?;
+fn authentication(config: &SqlServerConfig) -> Result<AuthMethod, DbError> {
+    if config.windows_auth {
+        #[cfg(windows)]
+        return Ok(AuthMethod::Integrated);
+        #[cfg(not(windows))]
+        return Err(DbError::InvalidConfig(
+            "Windows authentication requires Windows. Choose a SQL Server login.".into(),
+        ));
+    }
+    Ok(AuthMethod::sql_server(
+        &config.user,
+        config.password.as_deref().unwrap_or_default(),
+    ))
+}
+
+async fn instance_socket(config: &Config) -> Result<TcpStream, DbError> {
+    match tokio::time::timeout(Duration::from_secs(8), TcpStream::connect_named(config)).await {
+        Ok(Ok(stream)) => Ok(stream),
+        _ => Err(DbError::SqlServer(
+            "Could not reach the named instance via SQL Browser (UDP 1434). Check the instance name or remove it and enter its TCP port.".into(),
+        )),
+    }
+}
+
+async fn open(mut config: Config, address: Option<&str>) -> Result<Connection, DbError> {
+    let tcp = match address {
+        Some(address) => TcpStream::connect(address).await?,
+        None => {
+            let stream = instance_socket(&config).await?;
+            // Use the resolved TCP port, not the discovery port, for login.
+            config.port(stream.peer_addr()?.port());
+            stream
+        }
+    };
     tcp.set_nodelay(true)?;
-    Ok(Client::connect(config.clone(), tcp.compat_write()).await?)
+    Ok(Client::connect(config, tcp.compat_write()).await?)
 }
 
 #[async_trait]
@@ -1253,6 +1294,50 @@ fn datetime2(value: DateTime2) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_login_never_falls_back_to_sql_credentials() {
+        let config = SqlServerConfig {
+            windows_auth: true,
+            ..SqlServerConfig::default()
+        };
+        #[cfg(windows)]
+        assert!(matches!(authentication(&config), Ok(AuthMethod::Integrated)));
+        #[cfg(not(windows))]
+        assert!(matches!(authentication(&config), Err(DbError::InvalidConfig(_))));
+    }
+
+    #[tokio::test]
+    async fn browser_discovers_a_dynamic_tcp_port_and_explains_timeouts() {
+        use tokio::net::{TcpListener, UdpSocket};
+
+        let browser = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let mut config = Config::new();
+        config.host("127.0.0.1");
+        config.instance_name("SHOP");
+        assert_eq!(config.get_addr(), "127.0.0.1:1434");
+        config.port(browser.local_addr().unwrap().port());
+        let reply = async {
+            let mut request = [0; 64];
+            let (len, peer) = browser.recv_from(&mut request).await.unwrap();
+            assert_eq!(&request[..len], b"\x04SHOP");
+            let body = format!("InstanceName;SHOP;tcp;{port};;");
+            let mut packet = vec![5];
+            packet.extend((body.len() as u16).to_le_bytes());
+            packet.extend(body.as_bytes());
+            browser.send_to(&packet, peer).await.unwrap();
+        };
+        let (_, socket) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(reply, instance_socket(&config))
+        })
+        .await
+        .unwrap();
+        assert_eq!(socket.unwrap().peer_addr().unwrap().port(), port);
+        let message = instance_socket(&config).await.unwrap_err().to_string();
+        assert!(message.contains("SQL Browser") && message.contains("TCP port"));
+    }
 
     #[test]
     fn dates_and_times_are_iso_8601() {

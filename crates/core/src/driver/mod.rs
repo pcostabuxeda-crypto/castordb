@@ -141,6 +141,9 @@ pub async fn connect_with_access(
     config: &ConnectionConfig,
     read_only: bool,
 ) -> Result<Arc<dyn DatabaseDriver>, DbError> {
+    if let ConnectionConfig::SqlServer(server) = config {
+        crate::config::SqlServerConfig::server_parts(&server.host, server.ssh.is_some())?;
+    }
     let Some((ssh, host, port)) = config.ssh() else {
         return connect_direct(config, read_only, None)
             .await

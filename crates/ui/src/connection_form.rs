@@ -29,6 +29,8 @@ pub enum FormMessage {
     Database(String),
     User(String),
     Password(String),
+    #[cfg(windows)]
+    WindowsAuth(bool),
     SslMode(SslMode),
     CaFile(String),
     SavePassword(bool),
@@ -75,6 +77,7 @@ pub struct ConnectionForm {
     pub folder: String,
     pub safety: Safety,
     pub kind: DriverKind,
+    pub windows_auth: bool,
     pub local_path: String,
     pub host: String,
     pub port: String,
@@ -99,6 +102,7 @@ impl Default for ConnectionForm {
             folder: String::new(),
             safety: Safety::default(),
             kind: DriverKind::Sqlite,
+            windows_auth: false,
             local_path: String::new(),
             host: pg.host,
             port: pg.port.to_string(),
@@ -162,6 +166,7 @@ impl ConnectionForm {
     pub fn from_sql_server(config: SqlServerConfig) -> Self {
         Self {
             kind: DriverKind::SqlServer,
+            windows_auth: config.windows_auth,
             host: config.host,
             port: config.port.to_string(),
             database: config.database,
@@ -225,6 +230,13 @@ impl ConnectionForm {
             folder: profile.folder.clone(),
             safety: profile.safety.clone(),
             kind: profile.kind(),
+            windows_auth: matches!(
+                profile.target,
+                Target::Sqlserver {
+                    windows_auth: true,
+                    ..
+                }
+            ),
             save_password: profile.save_password,
             ..Self::default()
         };
@@ -249,6 +261,7 @@ impl ConnectionForm {
                 ssh,
             }
             | Target::Sqlserver {
+                windows_auth: _,
                 host,
                 port,
                 database,
@@ -369,6 +382,9 @@ impl ConnectionForm {
                 if self.kind != kind && matches!(kind, DriverKind::Sqlite | DriverKind::DuckDb) {
                     self.local_path.clear();
                 }
+                if self.kind != kind {
+                    self.windows_auth = false;
+                }
                 self.kind = kind;
             }
             FormMessage::LocalPath(path) => self.local_path = path,
@@ -382,6 +398,14 @@ impl ConnectionForm {
             FormMessage::Database(database) => self.database = database,
             FormMessage::User(user) => self.user = user,
             FormMessage::Password(password) => self.password = password,
+            #[cfg(windows)]
+            FormMessage::WindowsAuth(enabled) => {
+                self.windows_auth = enabled && self.kind == DriverKind::SqlServer;
+                if self.windows_auth {
+                    self.password.clear();
+                    self.url.clear();
+                }
+            }
             FormMessage::SslMode(mode) => self.ssl_mode = mode,
             FormMessage::CaFile(path) => self.ca_file = path,
             FormMessage::SavePassword(save) => self.save_password = save,
@@ -515,6 +539,7 @@ impl ConnectionForm {
             Ok((kind, host, port, database, user, password, (ssl_mode, ca_file))) => {
                 let config = (port, database, user, password, ssl_mode);
                 self.kind = kind;
+                self.windows_auth = false;
                 self.host = host;
                 self.port = config.0.to_string();
                 self.database = config.1;
@@ -640,11 +665,27 @@ impl ConnectionForm {
                 if host.is_empty() {
                     return Err(String::from("Host is required"));
                 }
+                let (_, instance) = SqlServerConfig::server_parts(host, self.ssh.enabled)
+                    .map_err(|error| error.to_string())?;
+                if self.windows_auth && !cfg!(windows) {
+                    return Err(
+                        "Windows authentication requires Windows. Use a SQL Server login instead.".into(),
+                    );
+                }
                 Ok(Target::Sqlserver {
+                    windows_auth: self.windows_auth,
                     host: host.to_owned(),
-                    port: self.port()?,
+                    port: if instance.is_some() {
+                        SqlServerConfig::DEFAULT_PORT
+                    } else {
+                        self.port()?
+                    },
                     database: non_empty_or(&self.database, "master"),
-                    user: non_empty_or(&self.user, "sa"),
+                    user: if self.windows_auth {
+                        String::new()
+                    } else {
+                        non_empty_or(&self.user, "sa")
+                    },
                     ssl_mode: self.ssl_mode,
                     ca_file: self.ca_file(),
                     ssh: self.ssh_tunnel()?,
@@ -713,6 +754,7 @@ impl ConnectionForm {
             folder: self.folder.trim().to_owned(),
             target,
             save_password: self.save_password
+                && (!self.windows_auth || self.ssh.enabled)
                 && !matches!(self.kind, DriverKind::Sqlite | DriverKind::DuckDb),
         };
         if profile.name.is_empty() {
@@ -731,7 +773,8 @@ impl ConnectionForm {
     /// `true` when connecting must first read a password from the OS store.
     pub fn needs_stored_password(&self) -> bool {
         self.has_stored_passwords()
-            && (self.password.is_empty() || (self.ssh.enabled && self.ssh.secret.is_empty()))
+            && ((!self.windows_auth && self.password.is_empty())
+                || (self.ssh.enabled && self.ssh.secret.is_empty()))
     }
 
     /// Builds the configuration to connect with. The stored secrets are used
@@ -835,6 +878,18 @@ impl ConnectionForm {
             | DriverKind::Oracle
             | DriverKind::LibSql => {
                 let token = self.kind == DriverKind::LibSql;
+                let sql_server = self.kind == DriverKind::SqlServer;
+                let named = sql_server && self.host.contains('\\');
+                #[cfg(windows)]
+                let windows_login = sql_server.then(|| {
+                    checkbox(self.windows_auth)
+                        .label("Use my Windows account")
+                        .size(14)
+                        .text_size(12)
+                        .on_toggle(|enabled| Message::Form(FormMessage::WindowsAuth(enabled)))
+                });
+                #[cfg(not(windows))]
+                let windows_login: Option<Element<'_, Message>> = None;
                 let (port, database, user, url) = match self.kind {
                     DriverKind::MySql => ("3306", "database", "root", "mysql://host/db"),
                     DriverKind::SqlServer => ("1433", "master", "sa", "sqlserver://host/db"),
@@ -844,7 +899,11 @@ impl ConnectionForm {
                     _ => ("5432", "postgres", "postgres", "postgres://host/db"),
                 };
                 let remember = checkbox(self.save_password)
-                    .label("Remember passwords in the OS keychain")
+                    .label(if self.windows_auth {
+                        "Remember SSH secret in the OS keychain"
+                    } else {
+                        "Remember passwords in the OS keychain"
+                    })
                     .size(14)
                     .text_size(12)
                     .on_toggle(|save| Message::Form(FormMessage::SavePassword(save)));
@@ -855,10 +914,21 @@ impl ConnectionForm {
                 };
                 column![
                     row![
-                        field("Host", input("localhost", &self.host, FormMessage::Host)),
-                        field("Port", input(port, &self.port, FormMessage::Port).width(64)),
+                        field(
+                            if sql_server {
+                                r"Host or host\instance"
+                            } else {
+                                "Host"
+                            },
+                            input("localhost", &self.host, FormMessage::Host)
+                        ),
+                        (!named).then(|| field("Port", input(port, &self.port, FormMessage::Port).width(64))),
                     ]
                     .spacing(6),
+                    named.then(|| text("SQL Browser finds the TCP port automatically.")
+                        .size(12)
+                        .color(ui::SOFT)),
+                    windows_login,
                     (!token).then(|| row![
                         field(
                             if self.kind == DriverKind::Oracle {
@@ -868,14 +938,15 @@ impl ConnectionForm {
                             },
                             input(database, &self.database, FormMessage::Database)
                         ),
-                        field("User", input(user, &self.user, FormMessage::User)),
+                        (!self.windows_auth)
+                            .then(|| field("User", input(user, &self.user, FormMessage::User))),
                     ]
                     .spacing(6)),
-                    field(
+                    (!self.windows_auth).then(|| field(
                         if token { "Auth token" } else { "Password" },
                         input(password_hint, &self.password, FormMessage::Password).secure(true)
-                    ),
-                    remember,
+                    )),
+                    (!self.windows_auth || self.ssh.enabled).then_some(remember),
                     row![
                         text("SSL").size(12),
                         ui::pick_list(&SslMode::ALL[..], Some(self.ssl_mode), |mode| {
@@ -1163,6 +1234,59 @@ fn non_empty_or(value: &str, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sql_server_instance_round_trips_and_rejects_ssh_until_a_port_is_used() {
+        let mut form = ConnectionForm::default();
+        form.update(FormMessage::PastedUrl(r"sqlserver://app@db\SHOP/sales".into()));
+        form.port.clear();
+        let profile = form.to_profile("shop".into()).unwrap();
+        assert_eq!(profile.detail(), r"app@db\SHOP/sales");
+        let mut form = ConnectionForm::from_profile(&profile);
+        assert_eq!(form.host, r"db\SHOP");
+        form.update(FormMessage::SshEnabled(true));
+        assert!(form.to_config(None, None).unwrap_err().contains("TCP port"));
+        form.update(FormMessage::Host("db".into()));
+        form.update(FormMessage::Port("50211".into()));
+        form.update(FormMessage::SshHost("bastion".into()));
+        form.update(FormMessage::SshUser("user".into()));
+        assert_eq!(form.to_config(None, None).unwrap().label(), "app@db:50211/sales");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_account_ignores_saved_sql_credentials_and_preserves_ssh_secrets() {
+        let mut form = ConnectionForm::default();
+        form.update(FormMessage::Kind(DriverKind::SqlServer));
+        form.update(FormMessage::Password("old".into()));
+        form.update(FormMessage::SavePassword(true));
+        form.update(FormMessage::WindowsAuth(true));
+        let profile = form.to_profile("windows".into()).unwrap();
+        assert!(!profile.save_password);
+        let text = toml::to_string(&profile).unwrap();
+        assert!(!text.contains("old"));
+        let mut form = ConnectionForm::from_profile(&toml::from_str(&text).unwrap());
+        assert!(form.windows_auth && form.password.is_empty() && !form.needs_stored_password());
+        assert_eq!(profile.detail(), "Windows@localhost:1433/master");
+        form.update(FormMessage::SshEnabled(true));
+        form.update(FormMessage::SshHost("jump".into()));
+        form.update(FormMessage::SshUser("user".into()));
+        form.update(FormMessage::SavePassword(true));
+        assert!(form.needs_stored_password());
+        let config = form
+            .to_config(Some("ignored".into()), Some("ssh".into()))
+            .unwrap();
+        let ConnectionConfig::SqlServer(server) = config else {
+            panic!("expected SQL Server")
+        };
+        assert!(server.windows_auth && server.password.is_none());
+        assert_eq!(
+            server.ssh.unwrap().auth,
+            castordb_core::SshAuth::Password("ssh".into())
+        );
+        form.update(FormMessage::PastedUrl("mssql://user@db/shop".into()));
+        assert!(!form.windows_auth);
+    }
 
     #[test]
     fn a_server_picked_after_a_file_gets_its_own_defaults() {

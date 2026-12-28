@@ -133,8 +133,7 @@ median startup time of 0.76 s and used 211 MiB of private memory.
 - **Connect.** Drop a SQLite or DuckDB file onto the window or use the file picker. For PostgreSQL,
   MySQL, MariaDB, SQL Server, [ClickHouse](#clickhouse), [Oracle Database](#oracle-database) and
   [Turso or libSQL](#turso-and-libsql), paste a URL or enter the host, port, database, user, password and SSL mode.
-  SQL Server connections use a SQL Server login; Windows authentication and named
-  instances (`host\instance`) are not supported, so give the instance's port.
+  The next release adds [SQL Server](#sql-server) named instances and Windows authentication.
 - **[Query files with DuckDB](docs/assets/workspace-duckdb.png)**. Choose **Start DuckDB in memory** on Home.
   Drop a Parquet or JSON file to prepare a preview, then review the SQL and click **Run**.
   You can also run `SELECT * FROM read_csv_auto('sales.csv') LIMIT 100;` or
@@ -753,6 +752,25 @@ computer or to give your team the same list.
   passwords and confirms the SSH server's key again.
 - **Nothing is replaced.** Import adds the connections you do not have yet and leaves yours as they are.
 - **Check the paths.** Database files, certificates and private keys may be in another place on the other computer.
+
+### SQL Server
+
+Choose **SQL Server** and enter the host, TCP port (1433 by default), database and SQL Server
+login. Existing profiles keep using their saved login and port.
+
+In the next release, you can also enter `db.example.com\REPORTS` in **Host or host\instance**.
+The port field disappears while an instance name is present. In a URL, use
+`sqlserver://app@db.example.com%5CREPORTS/sales` or `mssql://app@db.example.com\REPORTS/sales`.
+Quote the URL in a shell that interprets backslashes.
+
+CastorDB asks SQL Server Browser on UDP port 1434 for the instance's TCP port. If the service
+does not respond or you use an [SSH tunnel](#ssh-tunnels), remove `\REPORTS` and enter the
+instance's TCP port instead, for example `sqlserver://app@db.example.com:50211/sales`.
+
+On Windows, choose **Use my Windows account** in the [connection form](docs/assets/workspace-sqlserver-login.png)
+to sign in as the current Windows user. The server must grant that account access. CastorDB
+saves the login choice without a database password. SSH credentials remain separate.
+On Linux and macOS, use a SQL Server login.
 
 ### ClickHouse
 

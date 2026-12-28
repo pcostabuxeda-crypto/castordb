@@ -86,6 +86,8 @@ pub enum Target {
         ssh: Option<SshTunnel>,
     },
     Sqlserver {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        windows_auth: bool,
         host: String,
         port: u16,
         database: String,
@@ -240,14 +242,6 @@ impl Profile {
                 ssh,
                 ..
             }
-            | Target::Sqlserver {
-                host,
-                port,
-                database,
-                user,
-                ssh,
-                ..
-            }
             | Target::Clickhouse {
                 host,
                 port,
@@ -267,6 +261,13 @@ impl Profile {
                 Some(ssh) => format!("{user}@{host}:{port}/{database} via {}", ssh.host),
                 None => format!("{user}@{host}:{port}/{database}"),
             },
+            Target::Sqlserver { ssh, .. } => {
+                let label = self.to_config(None, None).label();
+                match ssh {
+                    Some(ssh) => format!("{label} via {}", ssh.host),
+                    None => label,
+                }
+            }
             Target::Libsql { host, port, ssh, .. } => {
                 let port = match *port {
                     LibSqlConfig::DEFAULT_PORT => String::new(),
@@ -336,6 +337,7 @@ impl Profile {
                 ssh,
             }),
             Target::Sqlserver {
+                windows_auth,
                 host,
                 port,
                 database,
@@ -344,11 +346,12 @@ impl Profile {
                 ca_file,
                 ..
             } => ConnectionConfig::SqlServer(SqlServerConfig {
+                windows_auth: *windows_auth,
                 host: host.clone(),
                 port: *port,
                 database: database.clone(),
                 user: user.clone(),
-                password,
+                password: password.filter(|_| !windows_auth),
                 ssl_mode: *ssl_mode,
                 ca_file: ca_file.clone(),
                 ssh,
@@ -622,6 +625,7 @@ mod tests {
                 name: "Warehouse".into(),
                 folder: String::new(),
                 target: Target::Sqlserver {
+                    windows_auth: false,
                     host: "sql.example.com".into(),
                     port: 1433,
                     database: "warehouse".into(),
@@ -705,6 +709,14 @@ mod tests {
             ConnectionConfig::MySql(_)
         ));
         assert!(text.contains("kind = \"sqlserver\""), "{text}");
+        assert!(!text.contains("windows_auth"));
+        let old = &store.load().unwrap()[3];
+        let ConnectionConfig::SqlServer(server) = old.to_config(Some("saved".into()), None) else {
+            panic!("expected SQL Server");
+        };
+        assert!(!server.windows_auth);
+        assert_eq!(server.password.as_deref(), Some("saved"));
+        assert_eq!(server.label(), "sa@sql.example.com:1433/warehouse");
         assert_eq!(samples()[3].kind(), DriverKind::SqlServer);
         assert!(matches!(
             samples()[3].to_config(None, None),

@@ -31,7 +31,7 @@ sqlx = { version = "0.9", default-features = false, features = [
     "mysql-rsa",
 ] }
 # SQL Server (TDS 7.3+, SQL Server 2008 and later). sqlx has no SQL Server driver.
-tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls"] }
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls", "sql-browser-tokio", "winauth"] }
 # Oracle Database 12.2 and later, by Oracle, without its client libraries. Betas can change: pin it.
 oracledb = "=26.0.0-beta.7"
 # ClickHouse, over its HTTP interface: a plain HTTP/1.1 client on the TLS stack tiberius already builds.

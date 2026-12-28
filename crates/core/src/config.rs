@@ -91,7 +91,7 @@ impl ConnectionConfig {
     }
 
     /// `user@host:port/database` (or the file), safe to display.
-    pub(crate) fn label(&self) -> String {
+    pub fn label(&self) -> String {
         match self {
             Self::Sqlite { path } | Self::DuckDb { path } => path.display().to_string(),
             Self::Postgres(c) => c.label(),
@@ -411,12 +411,14 @@ fn with_root_cert(mode: SslMode, ca_file: &Option<PathBuf>) -> SslMode {
     }
 }
 
-/// SQL Server login with a SQL Server account (not Windows authentication).
+/// SQL Server login. A host of the form `server\instance` uses SQL Browser
+/// instead of the TCP port. Only Windows can use the current session login.
 /// TLS follows libpq's meaning: `prefer` and `require` encrypt without
 /// verifying the certificate, so self-signed servers work.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SqlServerConfig {
     pub host: String,
+    pub windows_auth: bool,
     pub port: u16,
     pub database: String,
     pub user: String,
@@ -431,6 +433,7 @@ impl Default for SqlServerConfig {
     fn default() -> Self {
         Self {
             host: "localhost".into(),
+            windows_auth: false,
             port: Self::DEFAULT_PORT,
             database: String::new(),
             user: "sa".into(),
@@ -446,8 +449,12 @@ impl SqlServerConfig {
     pub const DEFAULT_PORT: u16 = 1433;
 
     pub fn from_url(input: &str) -> Result<Self, DbError> {
+        // A backslash is not a valid URL host character. Normalize the form
+        // typed in a shell as well as accepting a percent-encoded separator.
+        let input = input.replace('\\', "%5C");
         let defaults = MySqlConfig {
-            port: Self::DEFAULT_PORT,
+            // Distinguish an omitted port from an explicit :1433.
+            port: 0,
             user: "sa".into(),
             ..MySqlConfig::default()
         };
@@ -460,10 +467,20 @@ impl SqlServerConfig {
             ssl_mode,
             ca_file,
             ..
-        } = server_url(input, ["sqlserver", "mssql"], "SQL Server", defaults)?;
+        } = server_url(&input, ["sqlserver", "mssql"], "SQL Server", defaults)?;
+        let host = percent_decode_str(&host)
+            .decode_utf8()
+            .map_err(|_| DbError::InvalidConfig("Invalid SQL Server host encoding".into()))?
+            .into_owned();
+        if Self::server_parts(&host, false)?.1.is_some() && port != 0 {
+            return Err(DbError::InvalidConfig(
+                "Specify a SQL Server instance or a TCP port, not both.".into(),
+            ));
+        }
         Ok(Self {
             host,
-            port,
+            windows_auth: false,
+            port: if port == 0 { Self::DEFAULT_PORT } else { port },
             database,
             user,
             password,
@@ -473,8 +490,46 @@ impl SqlServerConfig {
         })
     }
 
+    /// Validate before opening a tunnel or looking up the server.
+    pub fn server_parts(host: &str, ssh: bool) -> Result<(&str, Option<&str>), DbError> {
+        let (server, instance) = match host.split_once('\\') {
+            Some((server, instance)) => (server, Some(instance)),
+            None => (host, None),
+        };
+        if server.is_empty()
+            || server.contains(['/', '@', '?', '#', '\0'])
+            || server.chars().any(char::is_whitespace)
+            || instance.is_some_and(|name| {
+                name.is_empty()
+                    || name.contains(['\\', '/', ':', '@', '?', '#', '\0'])
+                    || name.chars().any(char::is_whitespace)
+            })
+        {
+            return Err(DbError::InvalidConfig(
+                r"Enter a SQL Server host or server\instance.".into(),
+            ));
+        }
+        if instance.is_some() && ssh {
+            return Err(DbError::InvalidConfig(
+                "SQL Browser cannot discover a named instance through SSH. Remove the instance name and enter its TCP port.".into(),
+            ));
+        }
+        // SQL Server tools use .\INSTANCE for a local named instance.
+        let server = if server == "." && instance.is_some() {
+            "localhost"
+        } else {
+            server
+        };
+        Ok((server, instance))
+    }
+
     pub fn label(&self) -> String {
-        format!("{}@{}:{}/{}", self.user, self.host, self.port, self.database)
+        let login = if self.windows_auth { "Windows" } else { &self.user };
+        if self.host.contains('\\') {
+            format!("{login}@{}/{}", self.host, self.database)
+        } else {
+            format!("{login}@{}:{}/{}", self.host, self.port, self.database)
+        }
     }
 }
 
@@ -887,6 +942,30 @@ mod tests {
             assert_eq!((ora.ssl_mode, &ora.ca_file), (mode, &file), "{query}");
             let lib = LibSqlConfig::from_url(&format!("libsql://h?{query}")).unwrap();
             assert_eq!((lib.ssl_mode, &lib.ca_file), (mode, &file), "{query}");
+        }
+    }
+
+    #[test]
+    fn sql_server_instance_urls_keep_the_login_and_hide_credentials() {
+        assert_eq!(
+            SqlServerConfig::server_parts(r".\REPORTS", false).unwrap(),
+            ("localhost", Some("REPORTS"))
+        );
+        for url in [
+            r"mssql://app:p%40ss@db\REPORTS/shop?sslmode=require",
+            "sqlserver://app:p%40ss@db%5Creports/shop?sslmode=require",
+        ] {
+            let config = SqlServerConfig::from_url(url).unwrap();
+            assert!(config.host.eq_ignore_ascii_case(r"db\reports"));
+            assert!(!config.windows_auth);
+            assert_eq!(config.password.as_deref(), Some("p@ss"));
+            assert_eq!(config.ssl_mode, SslMode::Require);
+            assert_eq!(config.label(), format!("app@{}/shop", config.host));
+            assert!(!format!("{config:?}").contains("p@ss"));
+        }
+        for host in [r"db\", r"\reports", r"db\x\y", r"db\x:1433", "db%5C%20"] {
+            let error = SqlServerConfig::from_url(&format!("sqlserver://app:secret@{host}/db")).unwrap_err();
+            assert!(!error.to_string().contains("secret"));
         }
     }
 

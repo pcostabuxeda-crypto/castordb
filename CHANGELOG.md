@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Connect to SQL Server named instances using `server\instance` in the form or URL.
+  Windows users can sign in with their current Windows account. Use the instance's
+  TCP port when SQL Browser is unavailable or the connection uses an SSH tunnel.
+
 - Right-click a table or view in the explorer for a menu: open it, see its structure, copy its name,
   rename or modify it, empty it or drop it. Emptying and dropping show the SQL and ask first, and
   read-only connections do not offer them.
