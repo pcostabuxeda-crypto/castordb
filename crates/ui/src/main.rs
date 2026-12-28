@@ -30,6 +30,7 @@ mod rendering;
 mod routines;
 mod safety;
 mod sidebar;
+mod sizes;
 mod structure;
 mod test_data;
 mod value_search;

@@ -209,6 +209,12 @@ impl Palette {
                 "Explorer",
                 Message::ValueSearch(crate::value_search::Action::Open),
             );
+            command(
+                "Show table sizes and unused indexes",
+                Icon::Chart,
+                "Explorer",
+                Message::Sizes(crate::sizes::Action::Open),
+            );
             if !app.safety.read_only {
                 command(
                     "Create a table",

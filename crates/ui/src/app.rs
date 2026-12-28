@@ -56,6 +56,7 @@ use crate::profiles::{self, Profile, ProfileStore, Secret};
 use crate::query_tab::{ExportChoice, QueryTab};
 use crate::rendering::{self, Renderer};
 use crate::sidebar::{ColumnsState, ConnectionState, SidebarView, TableNode};
+use crate::sizes;
 use crate::structure;
 use crate::{backup, designer, routines, test_data, value_search};
 
@@ -75,6 +76,7 @@ pub enum Message {
     Structure(structure::Action),
     Activity(activity::Action),
     Permissions(permissions::Action),
+    Sizes(sizes::Action),
     Routines(routines::Action),
     ValueSearch(value_search::Action),
     Backup(backup::Action),
@@ -254,6 +256,7 @@ pub struct App {
     structure: Option<structure::View>,
     activity: Option<activity::View>,
     permissions: Option<permissions::View>,
+    sizes: Option<sizes::View>,
     /// Functions and procedures, while their list is open in the explorer.
     routines: Option<routines::List>,
     value_search: value_search::View,
@@ -428,6 +431,7 @@ impl App {
             structure: None,
             activity: None,
             permissions: None,
+            sizes: None,
             routines: None,
             value_search: Default::default(),
             backup: Default::default(),
@@ -762,17 +766,20 @@ impl App {
             || self.structure.is_some()
             || self.activity.is_some()
             || self.permissions.is_some()
+            || self.sizes.is_some()
         {
             match message {
                 Message::Cancel
                 | Message::Diagram(diagram::Action::Close)
                 | Message::Structure(structure::Action::Close)
                 | Message::Activity(activity::Action::Close)
-                | Message::Permissions(permissions::Action::Close) => {
+                | Message::Permissions(permissions::Action::Close)
+                | Message::Sizes(sizes::Action::Close) => {
                     self.diagram = None;
                     self.structure = None;
                     self.activity = None;
                     self.permissions = None;
+                    self.sizes = None;
                     return self.tab().grid.restore_scroll();
                 }
                 Message::CloseWindow(id) => {
@@ -780,6 +787,7 @@ impl App {
                     self.structure = None;
                     self.activity = None;
                     self.permissions = None;
+                    self.sizes = None;
                     return self.request_close_all(CloseTarget::Window(id));
                 }
                 Message::Diagram(_)
@@ -788,6 +796,7 @@ impl App {
                 | Message::TestData(_)
                 | Message::Activity(_)
                 | Message::Permissions(_)
+                | Message::Sizes(_)
                 | Message::ChartSaved(_)
                 | Message::Engine(_)
                 | Message::FileSaved { .. }
@@ -921,6 +930,7 @@ impl App {
                 self.routines_action(action);
                 Task::none()
             }
+            Message::Sizes(action) => self.sizes_action(action),
             Message::Activity(action) => {
                 self.activity_action(action);
                 Task::none()
@@ -1883,6 +1893,23 @@ impl App {
         }
     }
 
+    fn sizes_action(&mut self, action: sizes::Action) -> Task<Message> {
+        let Some((engine, kind)) = self.engine_and_kind() else {
+            return Task::none();
+        };
+        if let Some(view) = &mut self.sizes {
+            return view.update(action, engine);
+        }
+        // A table changed by an open transaction would keep the reader waiting.
+        if !matches!(action, sizes::Action::Open) || self.import.is_some() || self.blocked_by_transaction() {
+            return Task::none();
+        }
+        self.pending_edit = None;
+        let (view, task) = sizes::View::open(engine, kind);
+        self.sizes = Some(view);
+        task
+    }
+
     fn activity_action(&mut self, action: activity::Action) {
         let ConnectionState::Connected { kind, .. } = self.connection else {
             return;
@@ -2189,6 +2216,7 @@ impl App {
             self.structure = None;
             self.activity = None;
             self.permissions = None;
+            self.sizes = None;
             self.value_search = Default::default();
             self.backup = Default::default();
             self.designer = None;
@@ -3709,6 +3737,9 @@ impl App {
         }
         if let Some(permissions) = &self.permissions {
             return permissions.view();
+        }
+        if let Some(sizes) = &self.sizes {
+            return sizes.view();
         }
         if self.value_search.open {
             return self.value_search.view();

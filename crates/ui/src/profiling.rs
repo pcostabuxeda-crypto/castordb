@@ -448,7 +448,7 @@ fn split_bar(filled: usize, nulls: usize) -> Element<'static, Message> {
 }
 
 /// One frequency bar, scaled to the most frequent value.
-fn bar(n: usize, peak: usize) -> Element<'static, Message> {
+pub fn bar(n: usize, peak: usize) -> Element<'static, Message> {
     let filled = portion(n, peak);
     let mut parts = row![fill(ui::ACCENT, filled)].height(6).width(Fill);
     if filled < 1000 {

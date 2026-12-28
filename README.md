@@ -163,6 +163,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   takes too long or blocks others.
 - **[Users and permissions](#users-and-permissions)**. In the next release, see the users and roles
   of the server and what each one can do on every table.
+- **[Table sizes](#table-sizes)**. In the next release, see which tables take the most space and which
+  indexes no query reads.
 - **[Check the server's certificate](#encryption-and-certificates)**. Refuse a server that is not
   the one you asked for, with the system's certificates or your own CA.
 - **[Connect through SSH](#ssh-tunnels)**. Reach a database server behind a bastion
@@ -594,6 +596,28 @@ one after another, so changes made meanwhile can leave them out of step: for a b
 database, use the backup tool of its server.
 
 ![Backing up the sample database](docs/assets/workspace-backup.png)
+
+### Table sizes
+
+In the next release, click **Table sizes** in the explorer to see how much space each table and its indexes
+take, the largest first.
+
+![Tables of a PostgreSQL database by size, with their data, indexes and rows](docs/assets/workspace-table-sizes.png)
+
+**Unused indexes** lists the ones that no query has read since the server began to count, and says
+when that was. They take space and make each write slower. Keys and unique indexes are left out, because
+the data needs them. CastorDB only shows the list: it drops nothing. Before you drop one, think of the reports that run once
+a month and of the replicas, which count on their own.
+
+| Engine | Sizes | Unused indexes |
+| --- | --- | --- |
+| PostgreSQL | Data, indexes and estimated rows | Yes |
+| MySQL, MariaDB | Estimates, updated once a day in MySQL 8 | Yes, without their size. MariaDB needs `performance_schema` on |
+| SQL Server | Data, indexes and rows | Yes, with the `VIEW SERVER STATE` permission |
+| Oracle | Your own tables | Yes, with `SELECT_CATALOG_ROLE`. Oracle samples their use, so a rarely used one can appear |
+| ClickHouse | Compressed data and rows | No |
+| SQLite, Turso, libSQL | Data and indexes. It reads the whole file | No |
+| DuckDB | Data and estimated rows, once saved to the file | No |
 
 ### Active queries
 
