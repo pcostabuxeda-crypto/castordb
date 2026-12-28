@@ -7,7 +7,7 @@ use castordb_core::engine::QueryId;
 use castordb_core::schema::Schema;
 use castordb_core::transfer::{self, Outcome, Plan, Status};
 use castordb_core::DriverKind;
-use iced::widget::{button, checkbox, column, container, pick_list, row, scrollable, text, Column};
+use iced::widget::{button, checkbox, column, container, row, scrollable, text, Column};
 use iced::{Center, Element, Fill};
 use std::fmt;
 use std::sync::Arc;
@@ -253,7 +253,7 @@ impl Comparison {
             .spacing(10);
         if copy.schemas.len() > 1 && !running {
             line = line.push(text("Into schema").size(13).color(ui::SOFT)).push(
-                pick_list(&copy.schemas[..], copy.into.clone(), |into| {
+                ui::pick_list(&copy.schemas[..], copy.into.clone(), |into| {
                     msg(Event::Into(into))
                 })
                 .text_size(13)

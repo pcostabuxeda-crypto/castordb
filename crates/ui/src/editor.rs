@@ -106,6 +106,16 @@ impl Undo {
     }
 }
 
+/// Performs `action`. If it leaves one line of many, the text starts again at
+/// the top: Iced would hide the first rows of a wrapped line.
+pub fn perform(content: &mut Content, action: Action) {
+    let many = content.line_count() > 1;
+    content.perform(action);
+    if many && content.line_count() == 1 {
+        Snapshot::of(content).restore(content);
+    }
+}
+
 /// What a run command covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunScope {

@@ -8,7 +8,7 @@ use castordb_core::engine::EngineHandle;
 use castordb_core::schema::{Entity, Schema};
 use castordb_core::sync::{self, Changes};
 use castordb_core::{ColumnInfo, DriverKind, Row as DataRow, TableRef, Value};
-use iced::widget::{button, column, container, pick_list, row, scrollable, text, Column, Row};
+use iced::widget::{button, column, container, row, scrollable, text, Column, Row};
 use iced::{Center, Element, Fill, Length};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -301,7 +301,7 @@ impl Comparison {
                 .iter()
                 .map(|entity| Choice(entity.table.clone()))
                 .collect();
-            pick_list(choices, data.tables[side].clone().map(Choice), move |choice| {
+            ui::pick_list(choices, data.tables[side].clone().map(Choice), move |choice| {
                 cmd(Command::Data(Event::Table(side, choice)))
             })
             .placeholder("Choose a table")

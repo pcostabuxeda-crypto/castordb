@@ -2,9 +2,7 @@ use super::data::Script;
 pub(super) use super::label;
 use super::{summarize, Action, Command, Comparison, Counts, Difference, Export, Kind, Source, State, Tab};
 use crate::design::{self as ui, Icon};
-use iced::widget::{
-    button, column, container, pick_list, row, scrollable, space, text, text_input, Column, Row,
-};
+use iced::widget::{button, column, container, row, scrollable, space, text, text_input, Column, Row};
 use iced::{Center, Element, Fill, Length, Padding};
 use std::sync::atomic::Ordering;
 
@@ -86,7 +84,7 @@ impl Comparison {
         let source = |side: usize, title: &'static str| {
             column![
                 ui::heading(title),
-                pick_list(sources.clone(), Some(self.pair[side].clone()), move |s| cmd(
+                ui::pick_list(sources.clone(), Some(self.pair[side].clone()), move |s| cmd(
                     Command::Select(side, s.id)
                 ))
                 .width(Fill)

@@ -10,9 +10,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use castordb_core::engine::QueryId;
 use castordb_core::sql::{tokenize, LexState, TokenKind};
-use iced::widget::{
-    button, checkbox, column, container, pick_list, row, space, text, text_input, tooltip, Column,
-};
+use iced::widget::{button, checkbox, column, container, row, space, text, text_input, tooltip, Column};
 use iced::{Border, Element, Fill, Font, Theme};
 use serde::{Deserialize, Serialize};
 
@@ -455,7 +453,7 @@ impl History {
         connections.dedup();
         connections.insert(0, ConnectionChoice(None));
         let pickers = row![
-            pick_list(
+            ui::pick_list(
                 connections,
                 Some(ConnectionChoice(self.connection.clone())),
                 |choice| { Message::History(Action::Connection(choice.0)) }
@@ -463,7 +461,7 @@ impl History {
             .text_size(12)
             .padding(6)
             .width(Fill),
-            pick_list(&MinDuration::PRESETS[..], Some(self.min_duration), |min| {
+            ui::pick_list(&MinDuration::PRESETS[..], Some(self.min_duration), |min| {
                 Message::History(Action::MinDuration(min))
             })
             .text_size(12)

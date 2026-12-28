@@ -1,9 +1,14 @@
 //! Shared colour, typography and controls for the desktop workspace.
 
+use std::borrow::Borrow;
 use std::cell::Cell;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
-use iced::widget::{button, container, row, svg, text, text_input, tooltip, Button, Svg};
-use iced::{color, font, Border, Color, Element, Font, Theme};
+use iced::widget::{
+    button, container, pick_list as list, responsive, row, svg, text, text_input, tooltip, Button,
+    Responsive, Svg,
+};
+use iced::{color, font, Border, Color, Element, Font, Padding, Theme};
 
 use crate::app::Message;
 
@@ -193,6 +198,48 @@ pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
         placeholder: MUTED.get(),
         selection: SELECTION.get(),
     }
+}
+
+/// Holds an editor with rows `row` high and gives it the padding to show only
+/// whole ones. Iced's software renderer (0.14) draws a cut row over the padding
+/// and never cleans it.
+pub fn whole_rows<'a, M: 'a>(
+    padding: impl Into<Padding>,
+    row: f32,
+    editor: impl Fn(Padding) -> Element<'a, M> + 'a,
+) -> Responsive<'a, M> {
+    let padding = padding.into();
+    responsive(move |size| editor(fit_rows(padding, row, size.height)))
+}
+
+fn fit_rows(padding: Padding, row: f32, height: f32) -> Padding {
+    let spare = (height - padding.top - padding.bottom).max(0.0) % row;
+    padding.bottom(padding.bottom + spare)
+}
+
+/// Iced's list. Its software renderer (0.14) repaints only the lower half of the
+/// value when nothing else changes, so the border changes with it.
+pub fn pick_list<'a, T, L, V, M: Clone>(
+    options: L,
+    selected: Option<V>,
+    on_selected: impl Fn(T) -> M + 'a,
+) -> list::PickList<'a, T, L, V, M>
+where
+    T: ToString + PartialEq + Clone + 'a,
+    L: Borrow<[T]> + 'a,
+    V: Borrow<T> + 'a,
+{
+    let value = selected.as_ref().map(|value| value.borrow().to_string());
+    list(options, selected, on_selected).style(move |theme, status| picker(theme, status, value.as_deref()))
+}
+
+fn picker(theme: &Theme, status: list::Status, value: Option<&str>) -> list::Style {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    let mut style = list::default(theme, status);
+    // Up to a hundredth of a pixel: a repaint, but nothing to see.
+    style.border.radius.top_left += (hasher.finish() % 10_000) as f32 * 1e-6;
+    style
 }
 
 fn control(
@@ -391,6 +438,26 @@ pub fn tool(icon: Icon, hint: &'static str, message: Message) -> Element<'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_editor_shows_whole_rows() {
+        for height in [20.0, 100.0, 237.4, 900.0] {
+            let padding = fit_rows(Padding::from([14, 18]), 23.25, height);
+            let rows = (height - padding.top - padding.bottom).max(0.0) / 23.25;
+            assert!((rows - rows.round()).abs() < 0.001, "{rows} rows in {height}");
+            assert!((14.0..14.0 + 23.25).contains(&padding.bottom));
+        }
+    }
+
+    #[test]
+    fn a_list_repaints_when_only_its_value_changes() {
+        let border = |value| picker(&Theme::Dark, list::Status::Active, value).border;
+        assert_ne!(border(Some("1  shop.db")), border(Some("2  DuckDB")));
+        assert_ne!(border(None), border(Some("orders")));
+        assert_eq!(border(Some("orders")), border(Some("orders")));
+        let plain = list::default(&Theme::Dark, list::Status::Active).border;
+        assert!((border(Some("orders")).radius.top_left - plain.radius.top_left).abs() <= 0.01);
+    }
 
     #[test]
     fn zoom_moves_in_steps_and_ignores_unknown_values() {
