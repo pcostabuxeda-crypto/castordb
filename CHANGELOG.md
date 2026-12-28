@@ -19,6 +19,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Table sizes** in the explorer shows how much space each table and its indexes take, in every engine.
   On PostgreSQL, MySQL, SQL Server and Oracle it also lists the indexes that no query has read.
 - The core API adds the `sizes` module.
+- Run `castordb export` from a terminal to save a read-only query as CSV, JSON, JSON Lines,
+  Excel or Parquet. Use `--query` or `--file` and add `--force` to replace an existing file.
 
 ### Changed
 

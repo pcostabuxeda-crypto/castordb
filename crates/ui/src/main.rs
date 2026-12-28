@@ -5,6 +5,7 @@ mod activity;
 mod app;
 mod backup;
 mod chart;
+mod cli;
 mod completion;
 mod connection_form;
 mod design;
@@ -41,7 +42,11 @@ use app::Desktop;
 #[cfg(all(test, windows, target_env = "msvc", not(target_feature = "crt-static")))]
 compile_error!("keep `+crt-static` from .cargo/config.toml when setting RUSTFLAGS");
 
-fn main() -> iced::Result {
+fn main() -> Result<std::process::ExitCode, iced::Error> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "export") {
+        return Ok(cli::run(args));
+    }
     rendering::apply();
     // Iced scales these sizes too. Only the contents zoom, so that the window fits the screen.
     let size = |width: f32, height: f32| {
@@ -61,5 +66,6 @@ fn main() -> iced::Result {
             ..Default::default()
         })
         .antialiasing(true)
-        .run()
+        .run()?;
+    Ok(std::process::ExitCode::SUCCESS)
 }

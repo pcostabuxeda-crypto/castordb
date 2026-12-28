@@ -187,6 +187,8 @@ median startup time of 0.76 s and used 211 MiB of private memory.
   changed between two tables, even in different engines.
 - **[Copy tables](#copy-tables)**. Copy tables with their rows from one
   connection to another, even to a different engine.
+- **[Export from the command line](#export-from-the-command-line)**. In the next release,
+  run a read-only query without opening the window and save all its rows.
 - **Run SQL.** Each tab has its own editor, syntax highlighting and results. Run a selection,
   a single statement or a script. Each query of a script shows
   [its own result](#several-results). The status bar shows elapsed time and row counts.
@@ -409,6 +411,31 @@ The last result loads more rows as you scroll. The others keep up to 10,000 rows
 total, because the next statement can only run once they are read. If a result has
 more, the status bar says so: run its statement alone to see or export all of it. Up to 50
 results get a tab.
+
+### Export from the command line
+
+In the next release, use `castordb export` to run a single query without opening a window.
+Supply either `--query` or `--file` (a UTF-8 SQL file) and choose a destination with `--output`.
+
+```sh
+castordb export shop.db --query "SELECT * FROM products" --output products.csv
+castordb export shop.db --file report.sql --output report.xlsx
+castordb export "postgres://reader@localhost/shop" --file report.sql --output report.parquet --force
+```
+
+The extension selects CSV (`.csv`), JSON (`.json`), JSON Lines (`.jsonl` or `.ndjson`),
+Excel (`.xlsx`) or Parquet (`.parquet`). The export reads every page of the result.
+It uses a read-only connection to an existing SQLite or DuckDB file or a server URL
+supported by the desktop app. DuckDB read-only connections disable external file access.
+Avoid putting credentials on a command line that other people can see in shell history
+or process listings.
+
+An existing output file is preserved unless you specify `--force`. Even with `--force`,
+the new file replaces the old one only after the export succeeds. The exit code is zero
+on success. Errors go to standard error and return a nonzero exit code.
+On Windows, use `castordb.exe` and pipe to `Out-Null` in interactive PowerShell if you
+need the shell to wait for the GUI-subsystem executable, or run it from a script.
+Running `castordb shop.db` or `castordb <URL>` still opens the desktop app.
 
 ### Result grid layout and selection
 
