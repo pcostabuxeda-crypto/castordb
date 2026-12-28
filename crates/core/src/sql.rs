@@ -103,6 +103,18 @@ pub fn destructive_operation(sql: &str) -> Option<&'static str> {
         })
 }
 
+/// Whether a script may create, change or drop tables, so a list of them is old.
+/// shortcut: misses `SELECT ... INTO` and `EXEC sp_rename`, add them if their
+/// users have to refresh by hand too often.
+pub fn changes_tables(sql: &str) -> bool {
+    tokenize(sql, &mut LexState::Normal).into_iter().any(|token| {
+        matches!(token.kind, TokenKind::Keyword | TokenKind::Identifier)
+            && ["CREATE", "ALTER", "DROP", "RENAME"]
+                .iter()
+                .any(|word| sql[token.range.clone()].eq_ignore_ascii_case(word))
+    })
+}
+
 /// Lexer state at a line boundary: what construct is still open.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum LexState {
@@ -669,6 +681,14 @@ mod tests {
         assert_eq!(warning("DO $$ BEGIN DELETE FROM test; END $$;"), Some("DO"));
         assert_eq!(warning("INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING"), None);
         assert_eq!(warning("INSERT OR REPLACE INTO test VALUES(1)"), Some("REPLACE"));
+    }
+
+    #[test]
+    fn scripts_that_change_tables_are_told_apart() {
+        assert!(changes_tables("SELECT 1; -- new\ncreate table t (id int)"));
+        assert!(changes_tables("BEGIN; ALTER TABLE t ADD b int; COMMIT"));
+        assert!(!changes_tables("SELECT 'drop', \"create\" FROM t /* ALTER */"));
+        assert!(!changes_tables("INSERT INTO t VALUES (1)"));
     }
 
     use super::*;

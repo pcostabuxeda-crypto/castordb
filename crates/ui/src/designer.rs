@@ -8,8 +8,8 @@ use castordb_core::schema::Schema;
 use castordb_core::structure::Structure;
 use castordb_core::{DriverKind, TableRef};
 use iced::widget::{
-    button, checkbox, column, container, pick_list, row, scrollable, space, stack, text, text_editor,
-    text_input, Column, Row,
+    button, checkbox, column, container, row, scrollable, space, stack, text, text_editor, text_input,
+    Column, Row,
 };
 use iced::{Center, Element, Fill, Font, Task};
 
@@ -281,7 +281,7 @@ impl View {
             .align_y(Center);
         if design.table().is_none() && !self.schemas.is_empty() {
             name = name.push(
-                pick_list(&self.schemas[..], design.schema.clone(), |schema| {
+                ui::pick_list(&self.schemas[..], design.schema.clone(), |schema| {
                     edit(Edit::Schema(schema))
                 })
                 .placeholder("Default schema")
@@ -359,7 +359,7 @@ impl View {
         };
         // The list is as wide as its button, so the button lies behind the text.
         let data_type: Element<'_, Message> = if change {
-            let types = pick_list(design::types(design.kind()), None::<&str>, move |data_type| {
+            let types = ui::pick_list(design::types(design.kind()), None::<&str>, move |data_type| {
                 edit(Edit::Type(at, data_type.into()))
             })
             .placeholder("")
@@ -389,7 +389,7 @@ impl View {
             .width(44)
         };
         let references: Element<'_, Message> = if design.can_reference(column) {
-            pick_list(
+            ui::pick_list(
                 &self.links[..],
                 Some(Link(column.references.clone())),
                 move |link| edit(Edit::References(at, link)),
@@ -535,7 +535,7 @@ fn new_index<'a>(design: &'a Design, at: usize, index: &'a Index) -> Element<'a,
         .filter_map(|position| Some(Position(position, kept(position)?.name.clone())))
         .collect();
     line.push(
-        pick_list(free, None::<Position>, move |position| {
+        ui::pick_list(free, None::<Position>, move |position| {
             edit(Edit::IndexAdd(at, position.0))
         })
         .placeholder("Add a column")

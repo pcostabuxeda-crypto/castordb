@@ -9,7 +9,7 @@ use castordb_core::engine::QueryId;
 use castordb_core::{DriverKind, ExportFormat, Page, TableRef};
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text_editor::{self, Binding, KeyPress};
-use iced::widget::{button, column, container, pick_list, row, space, text, text_editor as editor_widget};
+use iced::widget::{button, column, container, row, space, text, text_editor as editor_widget};
 use iced::{Center, Element, Fill, Font, Task};
 
 use crate::app::{file_shortcut, run_shortcut, Message};
@@ -118,6 +118,8 @@ pub struct QueryTab {
     dropped: usize,
     /// The query whose results the grid shows, if any.
     pub query: Option<QueryId>,
+    /// The script that is running creates, changes or drops tables.
+    pub changes_tables: bool,
     pub status: QueryStatus,
     /// Rows written so far while an export runs.
     pub exporting: Option<u64>,
@@ -153,6 +155,7 @@ impl QueryTab {
             broken: false,
             dropped: 0,
             query: None,
+            changes_tables: false,
             status: QueryStatus::Idle,
             exporting: None,
             export_cut: false,
@@ -657,7 +660,7 @@ impl QueryTab {
             results = results
                 .push(ui::tool(Icon::Copy, "Copy selection", Message::CopyCell))
                 .push(
-                    pick_list(&CopyFormat::ALL[..], None::<CopyFormat>, Message::CopyRowAs)
+                    ui::pick_list(&CopyFormat::ALL[..], None::<CopyFormat>, Message::CopyRowAs)
                         .placeholder("Copy row as")
                         .text_size(12),
                 )
@@ -673,7 +676,7 @@ impl QueryTab {
             } else {
                 results = results
                     .push(
-                        pick_list(
+                        ui::pick_list(
                             ExportChoice::ALL,
                             Some(self.export_format),
                             Message::ExportFormatPicked,

@@ -13,8 +13,7 @@ use castordb_core::import::{
 use castordb_core::{ColumnInfo, DriverKind, TableKind, TableRef};
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::{
-    button, checkbox, column, container, pick_list, progress_bar, row, scrollable, space, text, text_input,
-    Column, Row,
+    button, checkbox, column, container, progress_bar, row, scrollable, space, text, text_input, Column, Row,
 };
 use iced::{Border, Center, Element, Fill, Font, Theme};
 
@@ -749,7 +748,7 @@ impl ImportWizard {
             options = options
                 .push(text("Separator").size(12).color(ui::SOFT))
                 .push(
-                    pick_list(
+                    ui::pick_list(
                         DELIMITERS.map(Separator).to_vec(),
                         Some(Separator(read_as.delimiter)),
                         |separator| Message::Import(ImportAction::Delimiter(separator)),
@@ -772,7 +771,7 @@ impl ImportWizard {
             options = options
                 .push(text("Sheet").size(12).color(ui::SOFT))
                 .push(
-                    pick_list(sheets, current, |sheet| {
+                    ui::pick_list(sheets, current, |sheet| {
                         Message::Import(ImportAction::Sheet(sheet))
                     })
                     .text_size(12),
@@ -866,7 +865,7 @@ impl ImportWizard {
         for (index, column) in self.new_columns.iter().enumerate() {
             let misfits = misfits(preview, index, column.kind);
             let kind = row![
-                pick_list(&ColumnType::ALL[..], Some(column.kind), move |kind| {
+                ui::pick_list(&ColumnType::ALL[..], Some(column.kind), move |kind| {
                     Message::Import(ImportAction::Kind(index, kind))
                 })
                 .text_size(12)
@@ -910,7 +909,7 @@ impl ImportWizard {
             .collect();
         let picker = row![
             text("Table").size(12).color(ui::SOFT).width(110),
-            pick_list(choices, self.table.clone().map(TableChoice), |table| {
+            ui::pick_list(choices, self.table.clone().map(TableChoice), |table| {
                 Message::Import(ImportAction::Table(table))
             })
             .placeholder("Choose a table")
@@ -951,14 +950,14 @@ impl ImportWizard {
                     ]
                     .spacing(1)
                     .width(200);
-                    let source = pick_list(sources.clone(), selected, move |source| {
+                    let source = ui::pick_list(sources.clone(), selected, move |source| {
                         Message::Import(ImportAction::Map(index, source))
                     })
                     .text_size(12)
                     .width(220);
                     let kind: Element<'_, Message> = match mapping.source {
                         Some(source) => row![
-                            pick_list(&ColumnType::ALL[..], Some(mapping.kind), move |kind| {
+                            ui::pick_list(&ColumnType::ALL[..], Some(mapping.kind), move |kind| {
                                 Message::Import(ImportAction::MapKind(index, kind))
                             })
                             .text_size(12)

@@ -7,7 +7,7 @@ use crate::app::Message;
 use crate::design::{self as ui, Icon};
 use crate::grid::ResultGrid;
 use castordb_core::Value;
-use iced::widget::{button, column, container, mouse_area, pick_list, responsive, row, space, svg, text};
+use iced::widget::{button, column, container, mouse_area, responsive, row, space, svg, text};
 use iced::{Center, Element, Fill, Task};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,14 +241,14 @@ impl Chart {
         );
         let mut fields = row![
             ui::heading("X"),
-            pick_list(&self.fields[..], Some(&self.fields[self.x]), |f| msg(Action::X(
+            ui::pick_list(&self.fields[..], Some(&self.fields[self.x]), |f| msg(Action::X(
                 f.0
             )))
             .text_size(13)
             .padding(7)
             .width(Fill),
             ui::heading("Y"),
-            pick_list(&self.fields[1..], Some(&self.fields[self.y]), |f| msg(Action::Y(
+            ui::pick_list(&self.fields[1..], Some(&self.fields[self.y]), |f| msg(Action::Y(
                 f.0
             )))
             .text_size(13)
