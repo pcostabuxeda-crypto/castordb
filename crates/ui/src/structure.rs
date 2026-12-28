@@ -107,13 +107,14 @@ impl View {
                     .width(360)
                     .height(Fill)
                     .style(ui::surface(ui::PANEL));
-                let mut source = column![text_editor(&self.sql)
+                let mut source = column![ui::whole_rows(16, 14.0 * 1.3, |padding| text_editor(&self.sql)
                     .height(Fill)
-                    .padding(16)
+                    .padding(padding)
                     .size(14)
                     .font(Font::MONOSPACE)
                     .on_action(|action| msg(Action::Editor(action)))
-                    .highlight_with::<SqlHighlighter>(Default::default(), highlighter::format)];
+                    .highlight_with::<SqlHighlighter>(Default::default(), highlighter::format)
+                    .into())];
                 if structure.rebuilt {
                     source = source.push(
                         container(

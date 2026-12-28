@@ -478,28 +478,32 @@ impl QueryTab {
             };
             crate::find::view(find, current, found.len())
         });
-        let sql_editor = editor_widget(&self.editor)
-            .id("sql-editor")
-            .placeholder("Write a SQL query…")
-            .on_action(Message::EditorAction)
-            .font(Font::MONOSPACE)
-            .padding([14, 18])
-            .size(15)
-            .line_height(iced::widget::text::LineHeight::Relative(1.55))
-            .style(|_, _| text_editor::Style {
-                background: ui::BASE.into(),
-                border: Default::default(),
-                placeholder: ui::MUTED.get(),
-                value: ui::TEXT.get(),
-                selection: ui::SELECTION.get(),
-            })
-            .height(if expanded {
-                Fill
-            } else {
-                iced::Length::FillPortion(2)
-            })
-            .key_binding(|key| editor_key_binding(key, self.completion.as_ref()))
-            .highlight_with::<SqlHighlighter>(search, highlighter::format);
+        let sql_editor = ui::whole_rows([14, 18], 15.0 * 1.55, move |padding| {
+            editor_widget(&self.editor)
+                .id("sql-editor")
+                .placeholder("Write a SQL query…")
+                .on_action(Message::EditorAction)
+                .font(Font::MONOSPACE)
+                .padding(padding)
+                .size(15)
+                .line_height(iced::widget::text::LineHeight::Relative(1.55))
+                .style(|_, _| text_editor::Style {
+                    background: ui::BASE.into(),
+                    border: Default::default(),
+                    placeholder: ui::MUTED.get(),
+                    value: ui::TEXT.get(),
+                    selection: ui::SELECTION.get(),
+                })
+                .height(Fill)
+                .key_binding(|key| editor_key_binding(key, self.completion.as_ref()))
+                .highlight_with::<SqlHighlighter>(search.clone(), highlighter::format)
+                .into()
+        })
+        .height(if expanded {
+            Fill
+        } else {
+            iced::Length::FillPortion(2)
+        });
 
         let run = button(
             row![

@@ -4,8 +4,11 @@ use std::borrow::Borrow;
 use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use iced::widget::{button, container, pick_list as list, row, svg, text, text_input, tooltip, Button, Svg};
-use iced::{color, font, Border, Color, Element, Font, Theme};
+use iced::widget::{
+    button, container, pick_list as list, responsive, row, svg, text, text_input, tooltip, Button,
+    Responsive, Svg,
+};
+use iced::{color, font, Border, Color, Element, Font, Padding, Theme};
 
 use crate::app::Message;
 
@@ -195,6 +198,23 @@ pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
         placeholder: MUTED.get(),
         selection: SELECTION.get(),
     }
+}
+
+/// Holds an editor with rows `row` high and gives it the padding to show only
+/// whole ones. Iced's software renderer (0.14) draws a cut row over the padding
+/// and never cleans it.
+pub fn whole_rows<'a, M: 'a>(
+    padding: impl Into<Padding>,
+    row: f32,
+    editor: impl Fn(Padding) -> Element<'a, M> + 'a,
+) -> Responsive<'a, M> {
+    let padding = padding.into();
+    responsive(move |size| editor(fit_rows(padding, row, size.height)))
+}
+
+fn fit_rows(padding: Padding, row: f32, height: f32) -> Padding {
+    let spare = (height - padding.top - padding.bottom).max(0.0) % row;
+    padding.bottom(padding.bottom + spare)
 }
 
 /// Iced's list. Its software renderer (0.14) repaints only the lower half of the
@@ -418,6 +438,16 @@ pub fn tool(icon: Icon, hint: &'static str, message: Message) -> Element<'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_editor_shows_whole_rows() {
+        for height in [20.0, 100.0, 237.4, 900.0] {
+            let padding = fit_rows(Padding::from([14, 18]), 23.25, height);
+            let rows = (height - padding.top - padding.bottom).max(0.0) / 23.25;
+            assert!((rows - rows.round()).abs() < 0.001, "{rows} rows in {height}");
+            assert!((14.0..14.0 + 23.25).contains(&padding.bottom));
+        }
+    }
 
     #[test]
     fn a_list_repaints_when_only_its_value_changes() {

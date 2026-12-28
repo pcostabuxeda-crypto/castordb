@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   goes for any list whose value changes on its own.
 - The explorer lists the tables again after a script that creates, changes or drops them, or when its
   transaction ends.
+- Scrolling a SQL editor no longer leaves part of an old row over the first one.
 - Pasting one long line over a longer script shows it from its first row.
 
 ## [0.7.0] - 2026-12-27

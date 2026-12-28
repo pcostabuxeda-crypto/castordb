@@ -456,13 +456,17 @@ impl View {
         ]
         .spacing(12)
         .align_y(Center);
-        let sql = text_editor(&self.sql)
-            .height(190)
-            .padding(12)
-            .size(13)
-            .font(Font::MONOSPACE)
-            .on_action(|action| msg(Action::Sql(action)))
-            .highlight_with::<SqlHighlighter>(Default::default(), highlighter::format);
+        let sql = ui::whole_rows(12, 13.0 * 1.3, |padding| {
+            text_editor(&self.sql)
+                .height(Fill)
+                .padding(padding)
+                .size(13)
+                .font(Font::MONOSPACE)
+                .on_action(|action| msg(Action::Sql(action)))
+                .highlight_with::<SqlHighlighter>(Default::default(), highlighter::format)
+                .into()
+        })
+        .height(190);
         column![container(bar).padding([10, 16]), sql].into()
     }
 }
