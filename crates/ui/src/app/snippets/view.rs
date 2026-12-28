@@ -292,14 +292,15 @@ impl Draft {
                     .color(ui::SOFT)
             ]
             .spacing(14),
-            text_editor(&self.editor)
+            ui::whole_rows(14, 15.0 * 1.3, |padding| text_editor(&self.editor)
                 .height(Fill)
-                .padding(14)
+                .padding(padding)
                 .size(15)
                 .font(Font::MONOSPACE)
                 .placeholder("SELECT * FROM {{table}};")
                 .on_action(|a| msg(Action::Sql(a)))
-                .highlight_with::<highlighter::SqlHighlighter>(Default::default(), highlighter::format),
+                .highlight_with::<highlighter::SqlHighlighter>(Default::default(), highlighter::format)
+                .into()),
             row![
                 text("Saved locally in plain text. Keep credentials out of snippets.")
                     .size(13)

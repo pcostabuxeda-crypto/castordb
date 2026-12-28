@@ -7,7 +7,7 @@ use castordb_core::{
     ClickHouseConfig, ConnectionConfig, DriverKind, LibSqlConfig, MySqlConfig, OracleConfig, PostgresConfig,
     SqlServerConfig, SslMode,
 };
-use iced::widget::{button, checkbox, column, pick_list, row, text, text_input, TextInput};
+use iced::widget::{button, checkbox, column, row, text, text_input, TextInput};
 use iced::{Element, Fill};
 
 use crate::app::Message;
@@ -878,7 +878,7 @@ impl ConnectionForm {
                     remember,
                     row![
                         text("SSL").size(12),
-                        pick_list(&SslMode::ALL[..], Some(self.ssl_mode), |mode| {
+                        ui::pick_list(&SslMode::ALL[..], Some(self.ssl_mode), |mode| {
                             Message::Form(FormMessage::SslMode(mode))
                         })
                         .text_size(12),
@@ -950,7 +950,7 @@ impl ConnectionForm {
             row![
                 field(
                     "Environment",
-                    pick_list(
+                    ui::pick_list(
                         &[
                             Environment::Development,
                             Environment::Staging,

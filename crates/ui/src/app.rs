@@ -248,6 +248,8 @@ pub struct App {
     table_menu: Option<table_menu::Popup>,
     /// What to say when the tables arrive after a change.
     changed_table: Option<String>,
+    /// A script changed tables that the explorer has not listed again.
+    stale_tables: bool,
     files: data_files::Browser,
     editing: Option<Editing>,
     pending_edit: Option<QueryId>,
@@ -417,6 +419,7 @@ impl App {
             test_data: None,
             table_menu: None,
             changed_table: None,
+            stale_tables: false,
             files: Default::default(),
             editing: None,
             pending_edit: None,
@@ -511,6 +514,17 @@ impl App {
 
     fn tab_of_query(&mut self, id: QueryId) -> Option<&mut QueryTab> {
         self.tabs.iter_mut().find(|tab| tab.query == Some(id))
+    }
+
+    /// Lists the tables again after a script that changed them. An open
+    /// transaction hides its changes from the explorer: that waits for its end.
+    fn run_over(&mut self, id: QueryId) {
+        self.stale_tables |= self
+            .tab_of_query(id)
+            .is_some_and(|tab| std::mem::take(&mut tab.changes_tables));
+        if self.transaction.is_none() && std::mem::take(&mut self.stale_tables) {
+            self.send(Request::RefreshTables);
+        }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -1427,7 +1441,7 @@ impl App {
                 }
                 let tab = self.tab_mut();
                 tab.undo.record(&tab.editor, &action);
-                tab.editor.perform(action);
+                crate::editor::perform(&mut tab.editor, action);
                 if edit {
                     self.tab_mut().refresh_dirty();
                 }
@@ -2264,22 +2278,29 @@ impl App {
             // Query events go to the tab that owns the query; events of
             // queries replaced or closed meanwhile find no tab and are dropped.
             Event::Page { id, page } => {
+                let over = page.done || !page.complete;
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.on_page(page);
                     if tab.preview_of.is_some() {
                         self.load_keys();
                     }
                 }
+                if over {
+                    self.run_over(id);
+                }
             }
+            // Some engines keep part of a script that stopped.
             Event::QueryFailed { id, error } => {
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.on_failed(error);
                 }
+                self.run_over(id);
             }
             Event::QueryCancelled { id } => {
                 if let Some(tab) = self.tab_of_query(id) {
                     tab.on_cancelled();
                 }
+                self.run_over(id);
             }
             Event::Transaction(status) => return self.on_transaction(status),
             Event::Backup { id, status } => {
@@ -3252,6 +3273,8 @@ impl App {
         let id = self.next_query_id;
         let task = self.dispatch(bound);
         if self.tab().query == Some(id) {
+            self.tab_mut().changes_tables =
+                !self.safety.read_only && castordb_core::sql::changes_tables(&sql);
             if let ConnectionState::Connected { label, .. } = &self.connection {
                 self.history.start(id, &sql, label);
             }

@@ -189,6 +189,10 @@ impl App {
             Task::none()
         };
         self.notice = (!notice.is_empty()).then(|| notice.into());
+        if std::mem::take(&mut self.stale_tables) {
+            self.changed_table.clone_from(&self.notice);
+            self.send(Request::RefreshTables);
+        }
         task
     }
 

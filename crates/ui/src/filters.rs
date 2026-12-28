@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use castordb_core::browse::{Browse, Operator};
 use castordb_core::{ColumnMeta, Row, Value};
-use iced::widget::{button, column, container, pick_list, row, space, text, text_input};
+use iced::widget::{button, column, container, row, space, text, text_input};
 use iced::{Center, Element, Fill};
 
 use crate::app::Message;
@@ -74,7 +74,7 @@ impl Filters {
         .spacing(9)
         .align_y(Center);
         let mut fields = row![
-            pick_list(choices, current, |c| Message::Filter(Action::Column(c.0)))
+            ui::pick_list(choices, current, |c| Message::Filter(Action::Column(c.0)))
                 .width(132)
                 .text_size(13)
                 .padding(6)
@@ -83,7 +83,7 @@ impl Filters {
         .spacing(6);
         if self.draft.column.is_some() {
             fields = fields.push(
-                pick_list(OPS, Some(self.draft.operator), |op| {
+                ui::pick_list(OPS, Some(self.draft.operator), |op| {
                     Message::Filter(Action::Compare(op))
                 })
                 .text_size(12)

@@ -6,7 +6,7 @@ use castordb_core::fake::{Field, Maker, Plan, Status, MAX_ROWS};
 use castordb_core::schema::Schema;
 use castordb_core::structure::Structure;
 use castordb_core::{DriverKind, TableRef};
-use iced::widget::{button, column, container, pick_list, row, scrollable, space, text, text_input, Column};
+use iced::widget::{button, column, container, row, scrollable, space, text, text_input, Column};
 use iced::{Center, Element, Fill};
 
 use crate::app::Message;
@@ -228,7 +228,7 @@ impl View {
                 .width(220)
                 .into()
         } else {
-            pick_list(&field.choices[..], Some(field.maker), move |maker| {
+            ui::pick_list(&field.choices[..], Some(field.maker), move |maker| {
                 msg(Action::Choose(at, maker))
             })
             .text_size(13)

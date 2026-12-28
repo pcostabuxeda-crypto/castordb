@@ -132,3 +132,35 @@ fn a_transaction_that_ended_by_itself_waits_to_be_closed() {
     let _ = app.on_transaction(Status::Restarted { failed: false });
     assert!(state(&app) == Some(State::Committing));
 }
+
+#[tokio::test]
+async fn the_explorer_follows_scripts_that_change_tables() -> Result<()> {
+    let listed = |app: &App, name: &str| app.tables.iter().any(|node| node.info.table.name == name);
+    let temp = tempfile::tempdir()?;
+    let (mut app, _) = App::with_startup(None);
+    let app = &mut app;
+    let (handle, mut events) = engine::spawn(PAGE_SIZE);
+    let events = &mut events;
+    handle.send(Request::OpenSample {
+        path: temp.path().join(SAMPLE_FILE_NAME),
+    })?;
+    let _ = app.update(Message::EngineReady(handle));
+    until(app, events, App::can_begin).await?;
+
+    // Also when a later statement fails, as the first one stays.
+    run(app, events, "CREATE TABLE made (id INTEGER); SELECT * FROM nope").await?;
+    until(app, events, |app| listed(app, "made")).await?;
+
+    // A transaction hides its changes until the commit.
+    let _ = app.update(msg(Action::Begin));
+    until(app, events, |app| state(app) == Some(State::Open)).await?;
+    run(app, events, "DROP TABLE made; CREATE TABLE later (id INTEGER)").await?;
+    let _ = app.update(Message::ConfirmRun);
+    until(app, events, |app| !app.tab().is_busy()).await?;
+    assert!(app.stale_tables && listed(app, "made"));
+    let _ = app.update(msg(Action::Commit));
+    until(app, events, |app| listed(app, "later")).await?;
+    assert!(!app.stale_tables && !listed(app, "made"));
+    assert_eq!(app.notice.as_deref(), Some("Changes committed."));
+    Ok(())
+}

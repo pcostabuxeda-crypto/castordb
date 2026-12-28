@@ -663,6 +663,36 @@ ORDER BY o.id;",
     capture(&app, &mut renderer, "profile")
 }
 
+/// A wrapped line that replaces a long script shows its first row too.
+#[tokio::test]
+async fn a_short_query_pasted_over_a_long_one_starts_at_the_top() -> Result<()> {
+    use iced::advanced::renderer::Headless;
+    use text_editor::{Action, Content, Edit, Motion};
+    let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.0), Some("tiny-skia"))
+        .await
+        .ok_or("Missing headless renderer")?;
+    let (mut app, _) = App::with_startup(None);
+    app.home = false;
+    let line = "SELECT id, name, email, country, signup_date FROM customers WHERE id > 1; ".repeat(4);
+    let mut paint = |app: &App, name| -> Result<Vec<u8>> {
+        draw(app.view(), &mut renderer, name)?;
+        Ok(renderer.screenshot(Size::new(1280, 820), 1.0, ui::BASE.get()))
+    };
+
+    app.tab_mut().editor = Content::with_text(&line);
+    app.tab_mut().editor.perform(Action::Move(Motion::DocumentEnd));
+    app.tab_mut().refresh_dirty();
+    let fresh = paint(&app, "paste-fresh")?;
+
+    app.tab_mut().editor = Content::with_text(&"SELECT 1;\n".repeat(3000));
+    for action in [Action::SelectAll, Action::Edit(Edit::Paste(line.into()))] {
+        paint(&app, "paste-before")?;
+        let _ = app.update(Message::EditorAction(action));
+    }
+    assert!(paint(&app, "paste-after")? == fresh);
+    Ok(())
+}
+
 /// Hovering a menu button repaints only that button. tiny-skia ignores the repainted
 /// region when it draws a shadow, so shadows pile up until the window turns black.
 #[tokio::test]
