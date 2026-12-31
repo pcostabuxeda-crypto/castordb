@@ -1254,7 +1254,7 @@ impl App {
             }
             Message::Connect => self.connect(),
             Message::StoredPasswordLoaded(Ok((password, ssh_secret))) => {
-                if password.is_none() && self.form.password.is_empty() {
+                if !self.form.windows_auth && password.is_none() && self.form.password.is_empty() {
                     self.notice = Some(String::from("No saved password found: type it and connect again"));
                 }
                 self.connect_with(password, ssh_secret);
@@ -2870,10 +2870,15 @@ impl App {
         if self.form.needs_stored_password() {
             if let Some(id) = self.form.profile_id.clone() {
                 self.connection = ConnectionState::Connecting;
+                let database_password = !self.form.windows_auth;
                 return Task::perform(
                     profiles::run_blocking(move || {
                         Ok((
-                            profiles::load_password(&id, Secret::Database)?,
+                            if database_password {
+                                profiles::load_password(&id, Secret::Database)?
+                            } else {
+                                None
+                            },
                             profiles::load_password(&id, Secret::Ssh)?,
                         ))
                     }),
@@ -2925,6 +2930,7 @@ impl App {
         };
         let had_password = self.profiles.iter().any(|p| p.id == id && p.save_password);
         let save_password = profile.save_password;
+        let database_password = !self.form.windows_auth;
         let password = self.form.password.clone();
         let has_ssh = profile.ssh().is_some();
         let ssh_secret = self.form.ssh.secret.clone();
@@ -2943,7 +2949,7 @@ impl App {
                 let mut secret = Ok(());
                 // A removed tunnel takes its stored SSH secret with it.
                 for (kind, value, used) in [
-                    (Secret::Database, &password, true),
+                    (Secret::Database, &password, database_password),
                     (Secret::Ssh, &ssh_secret, has_ssh),
                 ] {
                     let result = if save_password && used && !value.is_empty() {

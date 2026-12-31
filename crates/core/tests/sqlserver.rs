@@ -31,6 +31,23 @@ mod transaction;
 #[path = "common/transfer.rs"]
 mod transfer;
 
+#[tokio::test]
+async fn named_instances_fail_before_opening_an_ssh_tunnel() {
+    use castordb_core::{SshAuth, SshConfig};
+    let mut config = SqlServerConfig::from_url(r"mssql://db\SHOP/master").unwrap();
+    config.ssh = Some(SshConfig {
+        host: "invalid.invalid".into(),
+        user: "test".into(),
+        port: 22,
+        auth: SshAuth::Password(String::new()),
+        host_key: None,
+    });
+    let result = connect(&ConnectionConfig::SqlServer(config)).await;
+    assert!(
+        matches!(result, Err(DbError::InvalidConfig(msg)) if msg.contains("SSH") && msg.contains("TCP port"))
+    );
+}
+
 fn mssql_url() -> Option<String> {
     std::env::var("CASTORDB_MSSQL_URL")
         .ok()
